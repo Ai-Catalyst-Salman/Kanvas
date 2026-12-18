@@ -1,7 +1,8 @@
-// Browser smoke test for Milestone 1 + Batch 2 (left-rail creative tools) + Batch 3 (images, frames, templates) + Batch 4 (export, present, view-only) + 4A (pro canvas) + 4B (tables, grids, charts) + 4C (animations, transitions). Usage: node scripts/smoke.mjs [baseUrl]
+// Browser smoke test for Milestone 1 + Batch 2 (left-rail creative tools) + Batch 3 (images, frames, templates) + Batch 4 (export, present, view-only) + 4A (pro canvas) + 4B (tables, grids, charts) + 4C (animations, transitions) + 4D (find & replace, stock media, presenter view, SVG / GIF export) + 4E-1 (Elements pills, graphics library, stickers, recents). Usage: node scripts/smoke.mjs [baseUrl]
 // Uses the locally installed Google Chrome (channel "chrome") with a throwaway profile.
 import { chromium } from "@playwright/test";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { deflateSync, crc32 } from "node:zlib";
 import { join } from "node:path";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
@@ -17,6 +18,49 @@ const check = (name, ok, detail = "") => {
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
 await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+
+// Batch 4D: the stock providers are routed to local fixtures, so the run is hermetic (no real Openverse / Iconify calls).
+function makePng(w, h, [r, g, b]) {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set([r, g, b, 255], y * (w * 4 + 1) + 1 + x * 4);
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+const FOX_PNG = makePng(320, 200, [249, 115, 22]);
+const CORS = { "access-control-allow-origin": "*" };
+const stockHits = { openverse: 0, iconify: 0 };
+await context.route("https://api.openverse.org/**", (route) => {
+  const url = new URL(route.request().url());
+  if (url.pathname.endsWith("/thumb/")) return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/png" }, body: FOX_PNG });
+  stockHits.openverse++;
+  const q = url.searchParams.get("q") ?? "";
+  const results =
+    q === "fox"
+      ? [{ id: "fox-1", title: "Red fox", url: "https://images.fixture.test/fox.png", thumbnail: "https://api.openverse.org/v1/images/fox-1/thumb/", width: 1600, height: 1000, creator: "Ana", license: "by", license_version: "2.0", license_url: "https://creativecommons.org/licenses/by/2.0/", foreign_landing_url: "https://www.flickr.com/photos/example/1" }]
+      : [];
+  return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ result_count: results.length, page_count: results.length ? 1 : 0, results }) });
+});
+await context.route("https://images.fixture.test/**", (route) => route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/png" }, body: FOX_PNG }));
+await context.route("https://api.iconify.design/**", (route) => {
+  const url = new URL(route.request().url());
+  if (url.pathname === "/search") {
+    stockHits.iconify++;
+    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ icons: ["mdi:home", "mdi:star"], total: 2, collections: { mdi: { name: "Material Design Icons", license: { title: "Apache 2.0" } } } }) });
+  }
+  return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/svg+xml" }, body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" onload="alert(1)"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' });
+});
+
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
@@ -34,7 +78,7 @@ await page.getByRole("banner").waitFor();
 
 // 1. Shell
 check("4 landmarks", (await page.getByRole("banner").count()) === 1 && (await page.getByRole("complementary").count()) === 1 && (await page.getByRole("main").count()) === 1 && (await page.getByRole("contentinfo").count()) === 1);
-check("9 rail tabs", (await page.getByRole("tab").count()) === 9);
+check("9 rail tabs", (await page.getByRole("tablist", { name: "Side Panel" }).getByRole("tab").count()) === 9);
 await page.getByRole("tab", { name: "Elements" }).click(); // toggles closed (default tab)
 check("drawer collapses", (await page.getByRole("tabpanel").count()) === 0);
 await page.getByRole("tab", { name: "Elements" }).click();
@@ -213,14 +257,15 @@ await page.keyboard.press("Escape");
 await openTab("Elements");
 await page.getByRole("searchbox", { name: "Search elements" }).fill("star");
 const tabNames = await page.getByRole("tablist", { name: "Result type" }).getByRole("tab").allInnerTexts();
-check("B1 elements search shows All/Shapes/Lines/Icons/Frames tabs", tabNames.join(",") === "All,Shapes,Lines,Icons,Frames", tabNames.join(","));
+check("B1 elements search shows the category pills as result tabs", tabNames.join(",") === "All,Graphics,Photos,Shapes,Lines,Frames,Grids,Charts,Stickers", tabNames.join(","));
 let c0 = await count();
 await page.getByRole("button", { name: "Add 5-Point Star graphic to the canvas" }).first().click();
 check("B1 star preset inserted as SVG path", (await count()) === c0 + 1 && (await els().last().locator("svg path").count()) === 1);
 
 // B2. Lucide icon picker inserts sanitized inline SVG
 await page.getByRole("button", { name: "Clear" }).click();
-await page.getByRole("button", { name: "Icons", exact: true }).click();
+await page.getByRole("tab", { name: "Graphics", exact: true }).click(); // batch 4E-1: icons live under Graphics
+await page.getByRole("button", { name: "See all icons" }).click();
 await page.getByRole("searchbox", { name: "Search icons" }).fill("heart");
 const heartBtn = page.getByRole("button", { name: "Add Heart icon to the canvas" });
 await heartBtn.waitFor({ timeout: 10000 });
@@ -230,6 +275,7 @@ const iconEl = els().last();
 check("B2 icon inserted as inline svg element", (await count()) === c0 + 1 && (await iconEl.locator(".easel-svg > svg").count()) === 1);
 check("B2 icon markup is sanitized (no script/handlers)", await iconEl.evaluate((n) => !/<script|on\w+=/i.test(n.innerHTML)));
 await page.getByRole("button", { name: "Go back" }).click();
+await page.getByRole("tab", { name: "All", exact: true }).click();
 
 // B3. Text box + Effects panel (one undo step), curve
 await openTab("Text");
@@ -497,7 +543,7 @@ await shareDialog().getByRole("button", { name: "Download", exact: true }).click
 check("D2 download view with Back + File type (PDF suggested)", (await dlDialog().getByRole("button", { name: "Back" }).count()) === 1 && (await dlDialog().getByRole("combobox", { name: "File type" }).innerText()).includes("PDF"));
 await dlDialog().getByRole("combobox", { name: "File type" }).click();
 const optNames = await page.getByRole("listbox", { name: "File type" }).getByRole("option").allInnerTexts();
-check("D2 file types: PDF, PPTX, PNG, JPG, JSON", optNames.map((t) => t.split("\n")[0].trim()).join(",") === "PDF,PPTX,PNG,JPG,JSON", optNames.map((t) => t.split("\n")[0]).join(","));
+check("D2 file types: PDF, PPTX, PNG, JPG, SVG, GIF, JSON", optNames.map((t) => t.split("\n")[0].trim()).join(",") === "PDF,PPTX,PNG,JPG,SVG,GIF,JSON", optNames.map((t) => t.split("\n")[0]).join(","));
 await page.keyboard.press("Escape");
 check("D2 Esc closes only the listbox", (await page.getByRole("listbox").count()) === 0 && (await dlDialog().count()) === 1);
 
@@ -659,7 +705,7 @@ await vctx.close();
 // D10. Present split menu + full-screen controls
 await page.getByRole("menuitem", { name: "All present modes" }).click();
 const modeNames = await page.getByRole("menu", { name: "Present modes" }).getByRole("menuitem").allInnerTexts();
-check("D10 present modes menu: Full screen, Client view", modeNames.map((t) => t.split("\n")[0]).join(",") === "Full screen,Client view", modeNames.join(","));
+check("D10 present modes menu: Full screen, Presenter view, Client view", modeNames.map((t) => t.split("\n")[0]).join(",") === "Full screen,Presenter view,Client view", modeNames.join(","));
 await page.getByRole("menuitem", { name: /^Full screen/ }).click();
 const pres = page.getByRole("dialog", { name: "Presentation" });
 await pres.waitFor();
@@ -1113,6 +1159,8 @@ await v8.goto(BASE + "/view");
 await v8.evaluate((s) => localStorage.setItem("easel:preview:v1", s), snap8);
 await v8.goto(vurl.replace(/^https?:\/\/[^/]+/, BASE));
 await v8.getByText(/^Page 1 \/ \d+$/).waitFor();
+// The counter can paint before the page body: wait for the content, not a fixed moment.
+await v8.waitForFunction(() => document.querySelectorAll("table").length === 1 && document.querySelectorAll('[data-slot-state="filled"]').length === 2, null, { timeout: 10000 }).catch(() => {});
 const v8c = [await v8.getByRole("table").count(), await v8.locator('[data-slot-state="filled"]').count(), await v8.locator('[data-chart="donut"]').count(), await v8.locator("[data-track-handle]").count()];
 check("F8 view-only renders table, grid and chart (no editing affordances)", v8c.join() === "1,2,1,0", v8c.join());
 await vctx8.close();
@@ -1236,6 +1284,7 @@ await v9.goto(BASE + "/view");
 await v9.evaluate((s) => localStorage.setItem("easel:preview:v1", s), snap9);
 await v9.goto(vurl9.replace(/^https?:\/\/[^/]+/, BASE));
 await v9.getByText(/^Page 1 \/ \d+$/).waitFor();
+await v9.waitForFunction(() => document.querySelectorAll("[data-chart]").length === 6, null, { timeout: 10000 }).catch(() => {});
 check("G9 view-only renders all 6 charts", (await v9.locator("[data-chart]").count()) === 6);
 await vctx9.close();
 await page.screenshot({ path: join(OUT, "batch4b2-editor.png") });
@@ -1261,7 +1310,7 @@ await h_heading.click({ position: { x: 8, y: 8 } });
 await h_selToolbar().getByRole("button", { name: /^Animate/ }).click();
 const h_anim = page.getByRole("region", { name: "Animate", exact: true });
 await h_anim.waitFor();
-await page.waitForTimeout(400); // drawer width transition
+await page.waitForTimeout(400); // drawer content slide-in (width itself switches at once)
 const h_animBox = await h_anim.boundingBox();
 check(
   "H1 Animate panel: Page | Text tabs, Text tiles, 10 General tiles, 340 px",
@@ -1459,6 +1508,512 @@ const h_sx10 = await (await JSZip.loadAsync(h_ppt10.bytes)).file("ppt/slides/sli
 check("H10 PPTX exports the animated slide's shapes", (h_sx10.match(/<p:sp>/g) ?? []).length >= 2 && !/p:timing/.test(h_sx10));
 await page.keyboard.press("Escape");
 await page.screenshot({ path: join(OUT, "batch4c-editor.png") });
+
+// ================= Batch 4D: find & replace, stock media, presenter view, SVG / GIF export =================
+const NOW4D = new Date().toISOString();
+const b4 = (id, x, y, w, h) => ({ id, x, y, width: w, height: h, rotation: 0, opacity: 1, locked: false, lockAspect: false });
+const doc4d = {
+  schemaVersion: 1,
+  id: "doc-4d",
+  title: "Batch 4D",
+  size: { width: 1920, height: 1080 },
+  createdAt: NOW4D,
+  updatedAt: NOW4D,
+  pages: [
+    {
+      id: "p4d-1",
+      title: "",
+      background: "#ffffff",
+      notes: "Remember the plan",
+      elements: [
+        { ...b4("t4d-1", 200, 150, 1200, 120), type: "text", html: "Quarterly plan for plan B", fontSize: 80, fontWeight: 700, color: "#111827" },
+        { ...b4("s4d-1", 1300, 600, 300, 300), type: "shape", shape: "rect", fill: "#2563eb" },
+        { ...b4("tb4d-1", 200, 500, 600, 200), type: "table", cells: [[{ text: "plan" }, { text: "x" }], [{ text: "y" }, { text: "z" }]], colWidths: [0.5, 0.5], rowHeights: [0.5, 0.5] },
+      ],
+    },
+    {
+      id: "p4d-2",
+      title: "",
+      background: "#fef3c7",
+      notes: "",
+      elements: [
+        { ...b4("t4d-2", 200, 150, 1200, 120), type: "text", html: "plan ahead", fontSize: 80 },
+        { ...b4("s4d-2", 800, 500, 300, 300), type: "shape", shape: "ellipse", fill: "#16a34a", animation: { kind: "fade", speed: 0.5 } },
+      ],
+    },
+  ],
+};
+await page.keyboard.press("Escape");
+await page.evaluate((d) => localStorage.setItem("easel:document:v1", JSON.stringify(d)), doc4d);
+await page.reload();
+await page.getByRole("banner").waitFor();
+await page.getByRole("button", { name: "Fit to screen" }).click();
+await settle();
+const findBar = () => page.getByRole("dialog", { name: "Find and replace" });
+const findInput = () => findBar().getByRole("textbox", { name: "Find", exact: true });
+const matchCount = () => findBar().getByLabel("Match count").innerText();
+const activeLabel = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+const blankCanvas = () => page.locator("#canvas").click({ position: { x: 5, y: 300 } });
+
+// I1. Ctrl+F opens the bar (top-right of the canvas) with Find focused
+await blankCanvas();
+await page.keyboard.press("Control+f");
+await findBar().waitFor();
+const fb = await findBar().boundingBox();
+const mainBox = await page.locator("main#canvas").boundingBox();
+check("I1 Ctrl+F opens Find (focused), pinned top-right inside the canvas area", (await activeLabel()) === "Find" && Math.abs(fb.width - 372) < 3 && fb.x > mainBox.x + mainBox.width / 2 && fb.x + fb.width <= mainBox.x + mainBox.width, `${fb.x},${fb.width}`);
+
+// I2. Search across text, table cell, notes and page 2
+await page.keyboard.type("plan");
+await page.waitForTimeout(150);
+check("I2 'plan' matches text x2, table cell, notes and page 2 (1 of 5)", (await matchCount()) === "1 of 5", await matchCount());
+const hl = await page.evaluate(() => (CSS.highlights?.get("easel-find")?.size ?? 0) + (CSS.highlights?.get("easel-find-current")?.size ?? 0));
+check("I2 matches are highlighted on the canvas", hl === 2, `${hl}`);
+
+// I3. Enter steps through matches: element, table cell, notes, next page
+await findInput().press("Enter");
+check("I3 first Enter selects the text element", (await page.getByRole("toolbar", { name: "Selection toolbar" }).count()) === 1 && (await matchCount()) === "1 of 5");
+await findInput().press("Enter");
+await findInput().press("Enter");
+check("I3 table match selects the cell", (await matchCount()) === "3 of 5" && (await page.locator('[data-cell="0,0"]').count()) >= 1);
+await findInput().press("Enter");
+check("I3 notes match opens the Notes panel", (await page.getByRole("textbox", { name: "Notes", exact: true }).count()) === 1);
+await findInput().press("Enter");
+await settle();
+check("I3 last match switches to page 2", (await matchCount()) === "5 of 5" && (await page.locator("main [data-element-id]").first().innerText()).includes("plan ahead"));
+await findInput().press("Shift+Enter");
+check("I3 Shift+Enter goes back", (await matchCount()) === "4 of 5");
+
+// I4. Options
+await findInput().fill("Plan");
+await findBar().getByRole("button", { name: "Match case" }).click();
+check("I4 Match case: 'Plan' has no results", (await matchCount()) === "No results");
+await findBar().getByRole("button", { name: "Match case" }).click();
+await findInput().fill("pla");
+await findBar().getByRole("button", { name: "Whole words" }).click();
+check("I4 Whole words: 'pla' has no results", (await matchCount()) === "No results");
+await findBar().getByRole("button", { name: "Whole words" }).click();
+await findInput().fill("plan");
+await findBar().getByRole("radio", { name: "This page" }).click();
+check("I4 This page scope (page 1 after Shift+Enter) = 4 matches", (await matchCount()) === "1 of 4", await matchCount());
+await findBar().getByRole("radio", { name: "All pages" }).click();
+check("I4 All pages = 5 matches", (await matchCount()) === "1 of 5");
+
+// I5. Ctrl+H shows Replace and focuses it (Find has a query)
+await page.keyboard.press("Control+h");
+await findBar().getByRole("textbox", { name: "Replace with" }).waitFor();
+check("I5 Ctrl+H opens Replace with the replace field focused", (await activeLabel()) === "Replace with");
+
+// I6. Replace current (one step) and undo / redo
+await page.getByRole("button", { name: /^Page 1/ }).click();
+await findInput().fill("plan");
+await findBar().getByRole("textbox", { name: "Replace with" }).fill("goal");
+await findBar().getByRole("button", { name: "Replace", exact: true }).click();
+let d4 = await savedDoc();
+check("I6 Replace changes only the current match", d4.pages[0].elements[0].html === "Quarterly goal for plan B" && d4.pages[0].notes === "Remember the plan", d4.pages[0].elements[0].html);
+check("I6 count drops to 4", (await matchCount()).endsWith("of 4"));
+await blankCanvas();
+await page.keyboard.press("Control+z");
+d4 = await savedDoc();
+check("I6 one Ctrl+Z undoes the replace", d4.pages[0].elements[0].html === "Quarterly plan for plan B");
+
+// I7. Replace all: one undo step over text, table, notes and page 2
+await findBar().getByRole("button", { name: "Replace all" }).click();
+check("I7 Replace all reports 5 replacements", (await findBar().getByRole("status").innerText()).startsWith("Replaced 5 matches"));
+d4 = await savedDoc();
+check(
+  "I7 Replace all edits text, table cell, notes and page 2",
+  d4.pages[0].elements[0].html === "Quarterly goal for goal B" && d4.pages[0].elements[2].cells[0][0].text === "goal" && d4.pages[0].notes === "Remember the goal" && d4.pages[1].elements[0].html === "goal ahead",
+);
+check("I7 replaced text keeps its element (no new elements)", d4.pages[0].elements.length === 3 && d4.pages[1].elements.length === 2);
+await blankCanvas();
+await page.keyboard.press("Control+z");
+d4 = await savedDoc();
+check("I7 a single Ctrl+Z restores every replacement", d4.pages[0].elements[0].html === "Quarterly plan for plan B" && d4.pages[0].elements[2].cells[0][0].text === "plan" && d4.pages[0].notes === "Remember the plan" && d4.pages[1].elements[0].html === "plan ahead");
+await page.keyboard.press("Control+Shift+z");
+d4 = await savedDoc();
+check("I7 Ctrl+Shift+Z redoes it", d4.pages[1].elements[0].html === "goal ahead");
+await page.keyboard.press("Control+z");
+
+// I8. Esc closes and clears highlights; File > Find and replace reopens
+await findInput().press("Escape");
+const hlAfter = await page.evaluate(() => (CSS.highlights?.get("easel-find")?.size ?? 0) + (CSS.highlights?.get("easel-find-current")?.size ?? 0));
+check("I8 Esc closes the bar and clears highlights", (await findBar().count()) === 0 && hlAfter === 0);
+await page.getByRole("menuitem", { name: "File" }).click();
+await page.getByRole("menuitem", { name: /^Find and replace/ }).click();
+check("I8 File > Find and replace opens the bar", (await findBar().count()) === 1);
+await findInput().press("Escape");
+
+// J1. Elements: Photos section (instant curated) and Photos category
+await page.getByRole("button", { name: /^Page 1/ }).click();
+await openTab("Elements");
+const photosRegion = () => page.getByRole("tabpanel").getByRole("region", { name: "Photos" });
+await photosRegion().waitFor();
+const hits0 = stockHits.openverse;
+check("J1 Elements shows 4 curated photos instantly (no network)", (await photosRegion().getByRole("button", { name: /^Add photo / }).count()) === 4 && stockHits.openverse === hits0);
+await photosRegion().getByRole("button", { name: "See all" }).click();
+await page.getByRole("searchbox", { name: "Search photos" }).waitFor();
+check("J1 Photos category: search, 8 topic chips, 16 curated items", (await page.getByRole("group", { name: "Photo topics" }).getByRole("button").count()) === 8 && (await page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Add photo / }) }).count()) === 16);
+
+// J2. Search (Openverse fixture) with attribution
+await page.getByRole("searchbox", { name: "Search photos" }).fill("fox");
+const foxBtn = page.getByRole("button", { name: "Add photo Red fox" });
+await foxBtn.waitFor({ timeout: 10000 });
+check("J2 search returns the stock photo with creator + licence on the tile", (await page.getByText("Ana · CC BY 2.0").count()) === 1 && (await page.getByRole("link", { name: "Openverse" }).count()) === 1);
+
+// J3. Click inserts an embedded (data URL) image with its credit, one step
+const before34d = (await savedDoc()).pages[0].elements.length;
+await foxBtn.click();
+await page.waitForFunction((n) => JSON.parse(localStorage.getItem("easel:document:v1")).pages[0].elements.length === n + 1, before34d, { timeout: 10000 });
+d4 = await savedDoc();
+const fox = d4.pages[0].elements.at(-1);
+check("J3 photo inserted as embedded JPEG with credit and name", fox.type === "image" && fox.src.startsWith("data:image/jpeg") && fox.credit?.creator === "Ana" && fox.credit?.license === "CC BY 2.0" && fox.name === "Red fox", JSON.stringify(fox.credit));
+
+// J4. Photo grid: click fills the selected grid's first empty slot; drag fills another slot
+await page.keyboard.press("Escape");
+await page.getByRole("button", { name: "Go back" }).click();
+await page.locator('[data-layout="2-cols"]').click();
+const grid4 = page.locator("[data-element-id]").filter({ has: page.locator("[data-slot]") });
+await photosRegion().getByRole("button", { name: "See all" }).click();
+await page.getByRole("button", { name: "Add photo Ocean waves" }).click();
+await page.waitForTimeout(300);
+check("J4 click fills the selected grid's slot", (await grid4.locator('[data-slot="0"][data-slot-state="filled"]').count()) === 1);
+await page.getByRole("button", { name: "Add photo Pine forest" }).dragTo(grid4.locator('[data-slot="1"]'));
+await page.waitForTimeout(300);
+d4 = await savedDoc();
+const g44d = d4.pages[0].elements.find((e) => e.type === "grid");
+check("J4 drag onto a slot fills it; slots keep their credits", g44d.slots[0]?.credit?.title === "Ocean waves" && g44d.slots[1]?.credit?.title === "Pine forest", JSON.stringify(g44d.slots.map((x) => x?.credit?.title)));
+await blankCanvas();
+await page.keyboard.press("Control+z");
+await page.keyboard.press("Control+z");
+await page.keyboard.press("Control+z");
+d4 = await savedDoc();
+check("J4 grid + both fills undo in 3 steps", !d4.pages[0].elements.some((e) => e.type === "grid"));
+
+// J5. Offline: curated fallback with an explanation
+await page.getByRole("searchbox", { name: "Search photos" }).fill("");
+await context.setOffline(true);
+await page.getByRole("searchbox", { name: "Search photos" }).fill("ocean");
+await page.getByText(/You're offline/).waitFor({ timeout: 5000 });
+check("J5 offline search explains and shows curated matches", (await page.getByRole("button", { name: "Add photo Ocean waves" }).count()) === 1);
+await context.setOffline(false);
+
+// J6. Iconify icons (sanitized) after the built-in set
+await page.getByRole("button", { name: "Go back" }).click();
+await page.getByRole("tab", { name: "Graphics", exact: true }).click();
+await page.getByRole("button", { name: "See all icons" }).click();
+await page.getByRole("searchbox", { name: "Search icons" }).fill("home");
+const ifyBtn = page.getByRole("button", { name: "Add home icon from Material Design Icons" });
+await ifyBtn.waitFor({ timeout: 10000 });
+const c64d = (await savedDoc()).pages[0].elements.length;
+await ifyBtn.click();
+await page.waitForFunction((n) => JSON.parse(localStorage.getItem("easel:document:v1")).pages[0].elements.length === n + 1, c64d, { timeout: 10000 });
+d4 = await savedDoc();
+const icon6 = d4.pages[0].elements.at(-1);
+check("J6 Iconify icon inserted as sanitized inline SVG", icon6.type === "svg" && icon6.markup.includes("<path") && !/onload|script/i.test(icon6.markup) && icon6.recolor === true);
+await page.keyboard.press("Delete");
+await page.getByRole("button", { name: "Go back" }).click();
+await page.getByRole("tab", { name: "All", exact: true }).click();
+
+// K. Presenter view
+await page.getByRole("button", { name: /^Page 1/ }).click();
+await page.getByRole("menuitem", { name: "All present modes" }).click();
+await page.getByRole("menuitem", { name: /^Presenter view/ }).click();
+const pres4 = page.getByRole("dialog", { name: "Presentation" });
+await pres4.locator("[data-presenter-view]").waitFor();
+check(
+  "K1 presenter view: current slide, next-slide preview, notes, elapsed + countdown, controls",
+  (await pres4.getByRole("region", { name: "Current slide" }).locator("[data-slide-player]").count()) === 1 &&
+    (await pres4.getByRole("region", { name: "Next slide" }).locator("[data-page-id]").count()) === 1 &&
+    (await pres4.getByRole("textbox", { name: "Slide notes" }).inputValue()) === "Remember the plan" &&
+    (await pres4.getByRole("timer", { name: "Elapsed" }).count()) === 1 &&
+    (await pres4.getByRole("timer", { name: "Countdown" }).count()) === 1 &&
+    (await pres4.getByRole("toolbar", { name: "Presenter controls" }).getByRole("button").count()) === 2,
+);
+const pg4d = await pres4.getByRole("region", { name: "Current slide" }).boundingBox();
+const nx = await pres4.getByRole("region", { name: "Next slide" }).boundingBox();
+check("K1 layout: current slide left and larger, next slide right", pg4d.x < nx.x && pg4d.width > nx.width, `${pg4d.width} vs ${nx.width}`);
+await page.waitForTimeout(1300);
+check("K2 elapsed time runs", (await pres4.getByRole("timer", { name: "Elapsed" }).innerText()) !== "00:00");
+await pres4.getByRole("textbox", { name: "Slide notes" }).click();
+await page.keyboard.press("End");
+await page.keyboard.type(" now");
+check("K3 typing notes (incl. Space) does not change slides", (await pres4.getByLabel("Slide counter").innerText()).trim() === "1 / 2");
+await page.keyboard.press("Escape");
+await pres4.getByRole("button", { name: "Next slide" }).click();
+check("K4 Next moves on; preview shows the end", (await pres4.getByLabel("Slide counter").innerText()).trim() === "2 / 2" && (await pres4.getByText("End of presentation").count()) === 1);
+check("K4 notes follow the slide", (await pres4.getByRole("textbox", { name: "Slide notes" }).inputValue()) === "");
+await page.keyboard.press("p");
+check("K5 P switches to the audience view", (await pres4.locator("[data-presenter-view]").count()) === 0 && (await pres4.getByRole("button", { name: "Presenter view (P)" }).count()) === 1);
+await page.keyboard.press("p");
+check("K5 and back to presenter view", (await pres4.locator("[data-presenter-view]").count()) === 1);
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+check("K6 Esc exits", (await pres4.count()) === 0);
+d4 = await savedDoc();
+check("K6 notes typed in presenter view are saved", d4.pages[0].notes === "Remember the plan now", d4.pages[0].notes);
+
+// L1. SVG (vector) export of page 1
+await page.getByRole("button", { name: /^Page 1/ }).click();
+await openDownload("SVG");
+check("L1 SVG options: transparent switch + explanation", (await dlDialog().getByRole("switch", { name: "Transparent background" }).count()) === 1);
+check("L1 media credits listed for stock photos in the design", (await dlDialog().getByText(/^Media credits \(1\)/).count()) === 1);
+await dlDialog().getByRole("button", { name: "Select pages" }).click();
+await dlDialog().getByRole("checkbox", { name: /^All pages/ }).uncheck();
+await dlDialog().getByRole("checkbox", { name: "Page 1", exact: true }).check();
+await dlDialog().getByRole("button", { name: "Done" }).click();
+const svg1 = await runDownload();
+const svgText = Buffer.from(svg1.bytes).toString("utf8");
+check("L1 downloads a .svg file", svg1.name.endsWith(".svg") && svgText.startsWith("<?xml") && /<svg[^>]+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/.test(svgText), svg1.name);
+check("L1 SVG is vector (no foreignObject / script), text stays text", !/foreignObject|<script/i.test(svgText) && /<text[^>]*>[\s\S]*Quarterly/.test(svgText) && (svgText.match(/data-element="/g) ?? []).length >= 4);
+check("L1 photo embedded as data URL, no remote references", /href="data:image\/jpeg;base64,/.test(svgText) && !/href="https?:/.test(svgText));
+const px1 = await page.evaluate(async (svg) => {
+  const i = new Image();
+  i.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await i.decode();
+  const c = document.createElement("canvas");
+  c.width = 1920;
+  c.height = 1080;
+  const x = c.getContext("2d");
+  x.drawImage(i, 0, 0, 1920, 1080);
+  const at = (a, b) => [...x.getImageData(a, b, 1, 1).data];
+  return { shape: at(1450, 750), bg: at(1800, 60) };
+}, svgText);
+check("L1 SVG renders the shape colour and page background", Math.abs(px1.shape[0] - 0x25) < 8 && Math.abs(px1.shape[1] - 0x63) < 8 && Math.abs(px1.shape[2] - 0xeb) < 8 && px1.bg.slice(0, 3).every((v) => v > 245), JSON.stringify(px1));
+
+// L2. Several pages -> zip of SVGs
+await dlDialog().getByRole("button", { name: "Select pages" }).click();
+await dlDialog().getByRole("checkbox", { name: /^All pages/ }).check();
+await dlDialog().getByRole("button", { name: "Done" }).click();
+const svgz = await runDownload();
+const svgZip = await JSZip.loadAsync(svgz.bytes);
+check("L2 all pages -> .zip with one SVG per page", svgz.name.endsWith("-svg.zip") && Object.keys(svgZip.files).filter((n) => n.endsWith(".svg")).length === 2);
+
+// L3. Animated GIF with size / frame-rate / hold controls
+await openDownload("GIF");
+check(
+  "L3 GIF options: 4 widths, 3 frame rates, hold slider, loop, frame summary",
+  (await dlDialog().getByRole("radiogroup", { name: "Width" }).getByRole("radio").count()) === 4 &&
+    (await dlDialog().getByRole("radiogroup", { name: "Frame rate" }).getByRole("radio").count()) === 3 &&
+    (await dlDialog().getByRole("slider", { name: "Seconds on each page" }).count()) === 1 &&
+    (await dlDialog().getByRole("switch", { name: "Loop forever" }).count()) === 1 &&
+    /frames · 640 × 360 px/.test(await dlDialog().getByLabel("GIF summary").innerText()),
+);
+await dlDialog().getByRole("radio", { name: "320px" }).click();
+await dlDialog().getByRole("radio", { name: "8 fps" }).click();
+const summary3 = await dlDialog().getByLabel("GIF summary").innerText();
+check("L3 summary follows the settings", /320 × 180 px/.test(summary3), summary3);
+const gif = await runDownload();
+const gb4d = gif.bytes;
+const gifHeader = Buffer.from(gb4d.slice(0, 6)).toString("ascii");
+const gw = gb4d[6] | (gb4d[7] << 8);
+const gh = gb4d[8] | (gb4d[9] << 8);
+let gce = 0;
+for (let i = 0; i + 2 < gb4d.length; i++) if (gb4d[i] === 0x21 && gb4d[i + 1] === 0xf9 && gb4d[i + 2] === 0x04) gce++;
+check("L3 GIF89a at 320×180, looping", gif.name.endsWith(".gif") && gifHeader === "GIF89a" && gw === 320 && gh === 180 && Buffer.from(gb4d).includes(Buffer.from("NETSCAPE2.0")), `${gifHeader} ${gw}x${gh}`);
+const framesExpected = Number(/^(\d+) frames?/.exec(summary3)?.[1]);
+check("L3 frame count matches the plan (animated page sampled, static page held)", gce === framesExpected && gce >= 3, `${gce} vs ${framesExpected}`);
+const firstFrame = await page.evaluate(async (b64) => {
+  if (!("ImageDecoder" in window)) return null;
+  const dec = new ImageDecoder({ data: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), type: "image/gif" });
+  await dec.tracks.ready;
+  const { image } = await dec.decode({ frameIndex: 0 });
+  const c = new OffscreenCanvas(image.displayWidth, image.displayHeight);
+  const x = c.getContext("2d");
+  x.drawImage(image, 0, 0);
+  const shape = [...x.getImageData(Math.round(1450 / 6), Math.round(750 / 6), 1, 1).data];
+  image.close(); // decoded frames must be closed, or Chrome logs a VideoFrame GC error later
+  const count = dec.tracks.selectedTrack.frameCount;
+  dec.close();
+  return { count, shape };
+}, Buffer.from(gb4d).toString("base64"));
+check("L3 GIF decodes; first frame shows page 1 (blue square)", !firstFrame || (firstFrame.count === gce && firstFrame.shape[2] > 180 && firstFrame.shape[0] < 90), JSON.stringify(firstFrame));
+check("L3 GIF stays small", gb4d.length < 2_000_000, `${gb4d.length} bytes`);
+await page.keyboard.press("Escape");
+await page.screenshot({ path: join(OUT, "batch4d-editor.png") });
+
+// ================= Batch 4E-1: Elements pills, Graphics library, palette tint, stickers, recents =================
+page.once("dialog", (d) => d.accept().catch(() => {}));
+await page.getByRole("menuitem", { name: "File" }).click();
+await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+await page.getByRole("button", { name: "Fit to screen" }).click();
+await settle();
+const nElTab = page.getByRole("tab", { name: "Elements" });
+if ((await nElTab.getAttribute("aria-selected")) === "true" && (await page.getByRole("tabpanel").count())) await nElTab.click();
+await nElTab.click();
+const nPanel = page.getByRole("tabpanel", { name: "Elements" });
+const nPill = (name) => nPanel.getByRole("tab", { name, exact: true });
+const nRegion = (name) => nPanel.getByRole("region", { name, exact: true });
+
+// N1. Pills + All view sections
+const pillNames = await nPanel.getByRole("tablist", { name: "Element categories" }).getByRole("tab").allInnerTexts();
+check("N1 category pills: All, Graphics, Photos, Shapes, Lines, Frames, Grids, Charts, Stickers", pillNames.join(",") === "All,Graphics,Photos,Shapes,Lines,Frames,Grids,Charts,Stickers", pillNames.join(","));
+const allSections = [];
+for (const n of ["Graphics", "Photos", "Basic shapes", "Lines", "Frames", "Stickers", "Tables", "Grids", "Charts"]) allSections.push(await nRegion(n).count());
+check("N1 All view: Graphics (8), Photos, Shapes, Lines, Frames, Stickers (4), Tables, Grids, Charts",
+  allSections.every((c) => c === 1) && (await nRegion("Graphics").locator("[data-graphic]").count()) === 8 && (await nRegion("Stickers").locator("[data-sticker]").count()) === 4, allSections.join(","));
+
+// N2. Graphics pill: 6 categories with SVG previews, See all expands in place, Icons section
+await nPill("Graphics").click();
+const gCats = ["Illustrations", "Badges", "Arrows", "Ribbons", "Dividers", "Decorative"];
+const gCounts = [];
+for (const n of gCats) gCounts.push(await nRegion(n).locator("[data-graphic] svg").count());
+check("N2 Graphics: 6 categories x 4 SVG previews", gCounts.every((c) => c === 4), gCounts.join(","));
+await nPanel.getByRole("button", { name: "See all badges" }).click();
+check("N2 See all expands a category in place (6 badges)", (await nRegion("Badges").locator("[data-graphic]").count()) === 6);
+await nRegion("Icons").getByRole("button", { name: /icon to the canvas$/ }).first().waitFor({ timeout: 10000 });
+check("N2 Icons section under Graphics", (await nRegion("Icons").getByRole("button", { name: /icon to the canvas$/ }).count()) === 18);
+
+// N3. Insert a graphic (one step) + multi-colour palette tint (one step per colour)
+let c4e = (await savedDoc()).pages[0].elements.length;
+await nPanel.getByRole("button", { name: "Add Star badge graphic to the canvas" }).click();
+let d4e = await savedDoc();
+const badge = d4e.pages[0].elements.at(-1);
+check("N3 graphic inserted as sanitized multi-colour SVG", d4e.pages[0].elements.length === c4e + 1 && badge.type === "svg" && badge.recolor === false && badge.name === "Star badge" && !/on\w+=|<script/i.test(badge.markup));
+const palGroup = page.getByRole("toolbar", { name: "Selection toolbar" }).getByRole("group", { name: "Graphic colours" });
+const swatchCount = await palGroup.locator('input[type="color"]').count();
+check("N3 toolbar shows one swatch per palette colour (star badge: blue + yellow)", swatchCount === 2, String(swatchCount));
+await palGroup.locator('input[type="color"]').first().fill("#13a5c8");
+d4e = await savedDoc();
+const badgeNode = els().last();
+check("N3 palette slot recoloured on canvas", d4e.pages[0].elements.at(-1).colors?.[0] === "#13a5c8" && (await badgeNode.locator('[fill="#13a5c8"]').count()) > 0 && (await badgeNode.locator('[fill="#1d4ed8"]').count()) === 0);
+await page.evaluate(() => document.activeElement?.blur());
+await page.keyboard.press("Control+z");
+d4e = await savedDoc();
+check("N3 recolour undone in one step", !d4e.pages[0].elements.at(-1).colors && d4e.pages[0].elements.length === c4e + 1);
+await page.keyboard.press("Control+z");
+check("N3 insert undone in one step", (await savedDoc()).pages[0].elements.length === c4e);
+await page.keyboard.press("Control+y");
+
+// N4. Drag a graphic onto a frame: fills it (no new element)
+await nPill("Frames").click();
+await nPanel.getByRole("button", { name: "Add Circle frame to the canvas" }).click();
+await page.keyboard.press("Escape");
+const nFrame = page.locator("[data-element-id]").filter({ has: page.locator('[data-frame="empty"]') });
+await nFrame.waitFor();
+c4e = (await savedDoc()).pages[0].elements.length;
+await nPill("Graphics").click();
+await nPanel.getByRole("button", { name: "Add Flower graphic to the canvas" }).dragTo(nFrame);
+await page.waitForTimeout(300);
+d4e = await savedDoc();
+const filledFrame = d4e.pages[0].elements.find((e) => e.type === "frame");
+check("N4 graphic dropped on a frame fills it with an SVG picture", d4e.pages[0].elements.length === c4e && filledFrame?.image?.src.startsWith("data:image/svg+xml") === true);
+
+// N5. Stickers carry an animation
+await nPill("Stickers").click();
+check("N5 Stickers pill lists 8 animated stickers", (await nPanel.locator("[data-sticker]").count()) === 8);
+await nPanel.getByRole("button", { name: "Add Pop heart sticker to the canvas" }).click();
+d4e = await savedDoc();
+check("N5 sticker inserted with its Pop animation", d4e.pages[0].elements.at(-1).type === "svg" && d4e.pages[0].elements.at(-1).animation?.kind === "pop");
+await page.keyboard.press("Escape");
+
+// N6. Instant search filtered by pill
+const nSearch = nPanel.getByRole("searchbox", { name: "Search elements" });
+await nPill("All").click();
+await nSearch.fill("arrow");
+check("N6 searching turns the pills into result tabs; arrow graphics found instantly",
+  (await nPanel.getByRole("tablist", { name: "Result type" }).count()) === 1 && (await nRegion("Graphics").locator("[data-graphic]").count()) === 6);
+await nPill("Graphics").click();
+check("N6 Graphics tab: only matching graphics", (await nPanel.locator("[data-graphic]").count()) === 6 && (await nRegion("Arrows").count()) === 1 && (await nRegion("Badges").count()) === 0);
+await nSearch.fill("pie");
+await nPill("Charts").click();
+const pieHits = await nPanel.locator("[data-chart-preset]").count();
+check("N6 Charts tab filters the chart library", pieHits > 0 && pieHits < 24, String(pieHits));
+await nPill("Grids").click();
+check("N6 no-match message", (await nPanel.getByText(/No grids or tables match/).count()) === 1);
+await nSearch.fill("");
+
+// N7. Charts pill: the whole library inline (24 types) + Start with data
+await nPill("Charts").click();
+check("N7 Charts pill: 24 chart types and Start with data", (await nPanel.locator("[data-chart-preset] svg[data-chart]").count()) === 24 && (await nPanel.getByRole("button", { name: "Start with data" }).count()) === 1);
+
+// N8. Recently used persists across reload
+await nPill("All").click();
+const recentKeys = () => nRegion("Recently used").locator("[data-recent]").evaluateAll((ns) => ns.map((n) => n.dataset.recent));
+const r8 = await recentKeys();
+await page.waitForTimeout(800);
+await page.reload();
+await page.getByRole("banner").waitFor();
+await page.getByRole("tab", { name: "Elements" }).waitFor();
+if ((await page.getByRole("tabpanel", { name: "Elements" }).count()) === 0) await page.getByRole("tab", { name: "Elements" }).click();
+const r8b = await recentKeys();
+const stored8 = await page.evaluate(() => JSON.parse(localStorage.getItem("easel:recents:v1") ?? "null"));
+check("N8 Recently used: newest first, persisted across reload (versioned envelope)",
+  r8[0] === "sticker:pop-heart" && r8.includes("graphic:star-badge") && r8b.join() === r8.join() && stored8?.version === 1, `before=${r8.join(",")} after=${r8b.join(",")} v=${stored8?.version}`);
+
+// N9. Switching pills never moves the stage, bars, search box or pill row
+async function pillSteps(act) {
+  await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    const pick = { stage: "main .overflow-auto", page: 'main [role="group"]', top: '[role="banner"]', bottom: '[role="contentinfo"]', search: '#rail-panel input[type="search"]', pills: '#rail-panel [role="tablist"]', drawer: "#rail-panel" };
+    const rows = [];
+    const t0 = performance.now();
+    let cls = 0;
+    new PerformanceObserver((l) => l.getEntries().forEach((e) => !e.hadRecentInput && (cls += e.value))).observe({ type: "layout-shift" });
+    window.__pillProbe = new Promise((done) => {
+      const tick = () => {
+        rows.push(Object.fromEntries(Object.entries(pick).map(([k, s]) => { const b = q(s)?.getBoundingClientRect(); return [k, b ? `${b.left.toFixed(1)},${b.top.toFixed(1)},${b.width.toFixed(1)},${b.height.toFixed(1)}` : ""]; })));
+        if (performance.now() - t0 < 500) requestAnimationFrame(tick);
+        else done({ rows, cls });
+      };
+      requestAnimationFrame(tick);
+    });
+  });
+  await act();
+  const { rows, cls } = await page.evaluate(() => window.__pillProbe);
+  const moved = Object.keys(rows[0]).filter((k) => rows.some((r) => r[k] !== rows[0][k]));
+  return { moved, cls };
+}
+// The drawer has just reopened after the reload: let its 160 ms content slide-in finish first.
+await page.waitForFunction(() => !document.querySelector("[data-drawer-content]")?.getAnimations().length, null, { timeout: 5000 });
+const n9 = [];
+for (const name of ["Graphics", "Photos", "Shapes", "Lines", "Frames", "Grids", "Charts", "Stickers", "All"]) n9.push([name, await pillSteps(() => nPill(name).click())]);
+const n9bad = n9.filter(([, r]) => r.moved.length || r.cls > 0.001);
+check("N9 switching Elements pills: stage, page, bars, drawer, search box and pills never move; CLS 0", n9bad.length === 0, n9bad.map(([n, r]) => `${n}:${r.moved.join("+")}/${r.cls}`).join(" ") || `${n9.length} switches`);
+await page.screenshot({ path: join(OUT, "batch4e1-elements.png") });
+
+// ================= Drawer stability: opening / switching panels never jitters the stage or bars =================
+// (Full probe: scripts/drawer-jitter.mjs.) Samples rects every frame after each toggle:
+// each box may move at most once (one layout step) and never return to an earlier value.
+async function drawerSteps(act) {
+  await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    const pick = { stage: 'main .overflow-auto', page: 'main [role="group"]', top: '[role="banner"]', bottom: '[role="contentinfo"]' };
+    const rows = [];
+    const t0 = performance.now();
+    window.__drawerProbe = new Promise((done) => {
+      const tick = () => {
+        rows.push(Object.fromEntries(Object.entries(pick).map(([k, s]) => { const b = q(s)?.getBoundingClientRect(); return [k, b ? `${b.left.toFixed(1)},${b.top.toFixed(1)},${b.width.toFixed(1)},${b.height.toFixed(1)}` : ""]; })));
+        if (performance.now() - t0 < 600) requestAnimationFrame(tick);
+        else done(rows);
+      };
+      requestAnimationFrame(tick);
+    });
+  });
+  await act();
+  const rows = await page.evaluate(() => window.__drawerProbe);
+  const out = {};
+  for (const k of ["stage", "page", "top", "bottom"]) {
+    const runs = rows.map((r) => r[k]).filter((v, i, a) => i === 0 || v !== a[i - 1]);
+    out[k] = { moves: runs.length - 1, revisits: runs.length - new Set(runs).size };
+  }
+  return out;
+}
+const m1 = [];
+for (const name of ["Elements", "Brand", "Templates", "Text", "Text", "Uploads"]) m1.push([name, await drawerSteps(() => page.getByRole("tab", { name }).click())]);
+const m1bad = m1.filter(([, r]) => r.stage.moves > 1 || r.page.moves > 1 || r.top.moves || r.bottom.moves || r.stage.revisits || r.page.revisits);
+check("M1 drawer open / close / switch: stage and page move at most once, bars never move, no oscillation", m1bad.length === 0, m1bad.map(([n, r]) => `${n}:${JSON.stringify(r)}`).join(" ") || `${m1.length} toggles`);
+const m2 = await page.evaluate(() => {
+  const d = document.querySelector("#rail-panel");
+  const body = d?.querySelector("[data-rail-body]");
+  const cs = body && getComputedStyle(body);
+  // transition-property defaults to "all" with a 0s duration: the durations are what matter.
+  const ds = d ? getComputedStyle(d) : null;
+  const animated = ds ? ds.transitionProperty.split(",").filter((_, i) => parseFloat(ds.transitionDuration.split(",")[i] ?? ds.transitionDuration) > 0).join(",") : "";
+  return { transition: animated, anchor: cs?.overflowAnchor, gutter: cs?.scrollbarGutter, contain: cs?.contain, willChange: d?.querySelector("[data-drawer-content]")?.style.willChange ?? "" };
+});
+check("M2 drawer: no width transition; body has overflow-anchor none, stable gutter, containment; will-change cleared at rest",
+  !/width|all/.test(m2.transition) && m2.anchor === "none" && /stable/.test(m2.gutter) && /layout|content|strict/.test(m2.contain) && m2.willChange === "", JSON.stringify(m2));
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 await browser.close();

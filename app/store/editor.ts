@@ -73,7 +73,18 @@ export interface CropSession {
   ratio: string;
 }
 
+export interface FindUi {
+  open: boolean;
+  mode: "find" | "replace";
+  focus: number;
+  /** Which field the last shortcut asked for (Ctrl+F: find, Ctrl+H: replace). */
+  field: "find" | "replace";
+}
+
 export type TemplateApplyMode = "replace-current" | "insert-after" | "append" | "replace-all" | "append-all";
+
+/** How many recently used elements are kept (and persisted, lib/recents). */
+export const RECENTS_MAX = 12;
 
 /** Serializable reference to something insertable from a panel (recents, drag & drop). */
 export interface RecentItem {
@@ -123,6 +134,10 @@ export interface EditorState {
   animateTab: "page" | "element";
   /** Batch 4C: page whose outgoing transition the Transitions panel edits. */
   transitionPageId: string | null;
+  /** Batch 4D: Find & Replace bar (Ctrl+F / Ctrl+H). `focus` bumps to re-focus an input. */
+  find: FindUi;
+  /** Batch 4D: Present mode shows the presenter view (current + next slide, notes, timers). */
+  presenterView: boolean;
 
   // ---- Document actions ----
   loadDocument: (doc: EditorDocument) => void;
@@ -204,6 +219,10 @@ export interface EditorState {
   setAnimateTab: (tab: "page" | "element") => void;
   /** Open the Transitions panel for the gap after this page. */
   openTransitions: (pageId: string) => void;
+  /** Open the Find & Replace bar in find or replace mode (focuses its first field). */
+  openFind: (mode: "find" | "replace") => void;
+  closeFind: () => void;
+  setPresenterView: (on: boolean) => void;
 
   // ---- History helpers ----
   beginGesture: () => void;
@@ -274,6 +293,8 @@ export const useEditor = create<EditorState>()(
         slotSel: null,
         animateTab: "element",
         transitionPageId: null,
+        find: { open: false, mode: "find", focus: 0, field: "find" },
+        presenterView: false,
 
         loadDocument: (doc) => {
           set({ doc, activePageId: doc.pages[0].id, selectedIds: [], editingId: null, styleSource: null, comments: null });
@@ -516,7 +537,7 @@ export const useEditor = create<EditorState>()(
           })),
         setDrawerOpen: (open) => set((s) => ({ drawerOpen: open, sidePanel: open ? s.sidePanel : null, crop: open ? s.crop : null })),
         setShowStrip: (show) => set({ showStrip: show }),
-        setPresenting: (presenting) => set({ presenting, selectedIds: [], editingId: null }),
+        setPresenting: (presenting) => set((s) => ({ presenting, selectedIds: [], editingId: null, presenterView: presenting ? s.presenterView : false })),
         setSaveState: (saveState) => set({ saveState }),
         addUpload: (u) => set((s) => ({ uploads: [u, ...s.uploads] })),
         setSidePanel: (sidePanel) =>
@@ -527,7 +548,7 @@ export const useEditor = create<EditorState>()(
           set(drawing ? { drawing, drawerOpen: false, sidePanel: null, selectedIds: [], editingId: null } : { drawing }),
         setBrush: (brush) => set({ brush }),
         updateBrush: (brush, patch) => set((s) => ({ brushes: { ...s.brushes, [brush]: { ...s.brushes[brush], ...patch } } })),
-        pushRecent: (item) => set((s) => ({ recents: [item, ...s.recents.filter((r) => r.key !== item.key)].slice(0, 8) })),
+        pushRecent: (item) => set((s) => ({ recents: [item, ...s.recents.filter((r) => r.key !== item.key)].slice(0, RECENTS_MAX) })),
         setView: (patch) => set((s) => ({ view: { ...s.view, ...patch } })),
         armCopyStyle: () => {
           const ids = get().selectedIds;
@@ -558,6 +579,10 @@ export const useEditor = create<EditorState>()(
         setAnimateTab: (animateTab) => set({ animateTab }),
         openTransitions: (pageId) =>
           set({ sidePanel: "transition", transitionPageId: pageId, drawerOpen: true, drawing: false, crop: null }),
+
+        openFind: (mode) => set((s) => ({ find: { open: true, mode: mode === "replace" ? "replace" : s.find.open ? s.find.mode : "find", focus: s.find.focus + 1, field: mode } })),
+        closeFind: () => set((s) => ({ find: { ...s.find, open: false } })),
+        setPresenterView: (presenterView) => set({ presenterView }),
 
         beginGesture: () => {
           const t = useEditor.temporal.getState();

@@ -45,3 +45,12 @@ input[type="number"]::-webkit-inner-spin-button {
 [data-painting] {
   cursor: copy !important;
 }
+
+/* Batch 4D: Find & Replace highlights on the canvas (CSS Custom Highlight API). */
+::highlight(easel-find) {
+  background-color: rgba(250, 204, 21, 0.45);
+}
+::highlight(easel-find-current) {
+  background-color: rgba(249, 115, 22, 0.75);
+  color: #ffffff;
+}

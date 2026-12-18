@@ -120,3 +120,75 @@ export function htmlToPlainText(html: string): string {
   tpl.innerHTML = sanitizeHtml(html.replace(/<br\s*\/?>/gi, " ").replace(/<\/(div|p|li)>/gi, " </$1>"));
   return (tpl.content.textContent ?? "").replace(/\s+/g, " ").trim();
 }
+
+// ---------------------------------------------------------------- exported SVG files (batch 4D)
+
+const EXPORT_STYLES = new Set([
+  ...SVG_STYLES,
+  "color",
+  "overflow",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "mix-blend-mode",
+  "letter-spacing",
+  "text-decoration",
+  "white-space",
+]);
+
+let exportPurifier: DOMPurify | null = null;
+
+function getExportPurifier(): DOMPurify {
+  if (exportPurifier) return exportPurifier;
+  const p = createDOMPurify(window);
+  p.addHook("uponSanitizeAttribute", (_node, data) => {
+    const name = data.attrName.toLowerCase();
+    if (name === "style") {
+      const kept = filterStyle(data.attrValue, EXPORT_STYLES);
+      if (kept) data.attrValue = kept;
+      else data.keepAttr = false;
+    }
+    // Same-document references and embedded raster images only: never remote URLs.
+    if (name === "href" || name === "xlink:href") {
+      const v = data.attrValue.trim();
+      if (!(v.startsWith("#") || /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(v))) data.keepAttr = false;
+      else data.forceKeepAttr = true;
+    }
+    if (/^on/.test(name)) data.keepAttr = false;
+  });
+  exportPurifier = p;
+  return p;
+}
+
+/**
+ * Sanitize a generated SVG file (vector export): SVG elements, embedded
+ * data:image rasters and internal references only. `fontCss` is inserted
+ * afterwards as a <style> holding @font-face rules only.
+ */
+export function sanitizeExportSvg(markup: string, fontCss = ""): string | null {
+  if (!hasDom()) return null;
+  const frag = getExportPurifier().sanitize(markup, {
+    USE_PROFILES: { svg: true, svgFilters: false },
+    ADD_TAGS: ["image"],
+    ADD_ATTR: ["xml:space", "preserveAspectRatio", "clipPathUnits", "href", "data-element"],
+    FORBID_TAGS: ["foreignObject", "script", "style", "a", "animate", "set", "animateMotion", "animateTransform", "iframe"],
+    FORBID_ATTR: ["class"],
+    ALLOW_DATA_ATTR: false,
+    RETURN_DOM_FRAGMENT: true,
+  }) as unknown as DocumentFragment;
+  const svg = Array.from(frag.childNodes).find((n) => n.nodeName.toLowerCase() === "svg") as SVGSVGElement | undefined;
+  if (!svg) return null;
+  // Only @font-face blocks with inlined data: fonts (built by lib/render from parsed faces).
+  const faces = (fontCss.match(/@font-face\s*\{[^{}]*\}/g) ?? []).filter((f) => !/url\(\s*["']?(?!data:font\/|data:application\/font|data:application\/octet-stream)/i.test(f) && !f.includes("<"));
+  if (faces.length) {
+    const NS = "http://www.w3.org/2000/svg";
+    const defs = svg.querySelector("defs") ?? svg.insertBefore(document.createElementNS(NS, "defs"), svg.firstChild);
+    const style = document.createElementNS(NS, "style");
+    style.textContent = faces.join("\n");
+    defs.insertBefore(style, defs.firstChild);
+  }
+  let xml = new XMLSerializer().serializeToString(svg);
+  if (!/^<svg[^>]*\sxmlns=/.test(xml)) xml = xml.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return xml;
+}

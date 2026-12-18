@@ -88,7 +88,7 @@ function appCss(): string {
 const fontCssCache = new Map<string, Promise<string>>();
 
 /** @font-face rules (with inlined font files) for the faces used by text on these pages. */
-async function embeddedFontCss(pages: Page[]): Promise<string> {
+export async function embeddedFontCss(pages: Page[]): Promise<string> {
   const byFamily = new Map<string, { uses: FaceUse[]; text: string }>();
   for (const p of pages)
     for (const e of p.elements) {
@@ -141,7 +141,7 @@ async function waitForImages(root: HTMLElement) {
   );
 }
 
-async function inlineImages(root: Element) {
+export async function inlineImages(root: Element) {
   const jobs: Promise<void>[] = [];
   for (const img of Array.from(root.querySelectorAll("img"))) {
     const src = img.getAttribute("src");
@@ -167,48 +167,74 @@ async function inlineImages(root: Element) {
   await Promise.all(jobs);
 }
 
-/** Render a page off-screen and serialize it as a self-contained SVG string. */
-export async function pageToSvg(page: Page, width: number, height: number, opts: RenderOptions = {}): Promise<string> {
-  const scale = opts.scale ?? 1;
-  const shown: Page = opts.transparent ? { ...page, background: "transparent" } : page;
-  // Fonts first, so curved text measures with the real face on its first render.
-  await loadDocumentFonts([shown]);
-  if ("fonts" in document) await document.fonts.ready;
+export interface MountedPage {
+  host: HTMLDivElement;
+  /** The rendered page node (PageView root). */
+  node: HTMLElement;
+  dispose: () => void;
+}
 
+/**
+ * Render a page off-screen with the editor's own PageView and wait until
+ * fonts and images are ready. `animTargets` tags element wrappers with
+ * data-anim-id (GIF frames, vector SVG measurement).
+ */
+export async function mountPage(page: Page, width: number, height: number, opts: { animTargets?: boolean } = {}): Promise<MountedPage> {
+  // Fonts first, so curved text measures with the real face on its first render.
+  await loadDocumentFonts([page]);
+  if ("fonts" in document) await document.fonts.ready;
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
   host.style.cssText = `position:fixed;left:${-(width + 4000)}px;top:0;width:${width}px;height:${height}px;pointer-events:none;contain:layout paint;`;
   document.body.appendChild(host);
   const root = createRoot(host);
+  const dispose = () => {
+    root.unmount();
+    host.remove();
+  };
   try {
-    flushSync(() => root.render(createElement(PageView, { page: shown, width, height })));
+    flushSync(() => root.render(createElement(PageView, { page, width, height, animTargets: opts.animTargets })));
     await waitForImages(host);
     await nextFrame();
     await nextFrame();
+  } catch (e) {
+    dispose();
+    throw e;
+  }
+  return { host, node: host.firstElementChild as HTMLElement, dispose };
+}
 
-    const pageNode = host.firstElementChild as HTMLElement;
-    const clone = pageNode.cloneNode(true) as HTMLElement;
+/** Serialize an already-cloned, image-inlined page node into a foreignObject SVG. */
+export function serializeClone(clone: HTMLElement, width: number, height: number, scale: number, fontCss: string): string {
+  const wrapper = document.createElement("div");
+  wrapper.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+  wrapper.setAttribute("style", `width:${width}px;height:${height}px;overflow:hidden;font-family:system-ui,sans-serif;line-height:1.5;-webkit-text-size-adjust:100%;`);
+  const style = document.createElement("style");
+  style.textContent = `${fontCss}\n${appCss()}`;
+  wrapper.appendChild(style);
+  wrapper.appendChild(clone);
+  const body = new XMLSerializer().serializeToString(wrapper);
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(width * scale)}" height="${Math.round(height * scale)}" viewBox="0 0 ${width} ${height}">` +
+    `<foreignObject x="0" y="0" width="${width}" height="${height}">${body}</foreignObject></svg>`
+  );
+}
+
+/** Render a page off-screen and serialize it as a self-contained SVG string. */
+export async function pageToSvg(page: Page, width: number, height: number, opts: RenderOptions = {}): Promise<string> {
+  const scale = opts.scale ?? 1;
+  const shown: Page = opts.transparent ? { ...page, background: "transparent" } : page;
+  const m = await mountPage(shown, width, height);
+  try {
+    const clone = m.node.cloneNode(true) as HTMLElement;
     const [fontCss] = await Promise.all([embeddedFontCss([shown]), inlineImages(clone)]);
-
-    const wrapper = document.createElement("div");
-    wrapper.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
-    wrapper.setAttribute("style", `width:${width}px;height:${height}px;overflow:hidden;font-family:system-ui,sans-serif;line-height:1.5;-webkit-text-size-adjust:100%;`);
-    const style = document.createElement("style");
-    style.textContent = `${fontCss}\n${appCss()}`;
-    wrapper.appendChild(style);
-    wrapper.appendChild(clone);
-    const body = new XMLSerializer().serializeToString(wrapper);
-    return (
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(width * scale)}" height="${Math.round(height * scale)}" viewBox="0 0 ${width} ${height}">` +
-      `<foreignObject x="0" y="0" width="${width}" height="${height}">${body}</foreignObject></svg>`
-    );
+    return serializeClone(clone, width, height, scale, fontCss);
   } finally {
-    root.unmount();
-    host.remove();
+    m.dispose();
   }
 }
 
-function loadSvgImage(svg: string): Promise<HTMLImageElement> {
+export function loadSvgImage(svg: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.decoding = "sync";

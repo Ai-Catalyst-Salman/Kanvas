@@ -48,12 +48,19 @@ function GridThumb({ l }: { l: GridLayout }) {
 
 const tile = "flex flex-col items-center gap-1 rounded-lg p-1.5 text-[11px] text-neutral-600 hover:bg-neutral-100";
 
-export function TablesSection() {
+const hit = (query: string | undefined, text: string) => !query?.trim() || query.toLowerCase().split(/\s+/).filter(Boolean).every((t) => text.toLowerCase().includes(t));
+
+export const tableHits = (query?: string) => TABLE_PRESETS.filter((p) => hit(query, `${p.label} table data rows columns`));
+export const gridHits = (query?: string) => GRID_LAYOUTS.filter((l) => hit(query, `${l.label} ${gridLabel(l.cells.length)} photo grid collage layout`));
+
+export function TablesSection({ query }: { query?: string } = {}) {
+  const items = tableHits(query);
+  if (!items.length) return null;
   return (
     <section aria-label="Tables">
       <SectionTitle>Tables</SectionTitle>
       <div className="grid grid-cols-3 gap-1">
-        {TABLE_PRESETS.map((p) => {
+        {items.map((p) => {
           const payload = { kind: "table" as const, preset: p.id };
           const recent = { key: `table:${p.id}`, label: p.label };
           return (
@@ -67,12 +74,14 @@ export function TablesSection() {
   );
 }
 
-export function GridsSection() {
+export function GridsSection({ query }: { query?: string } = {}) {
+  const items = gridHits(query);
+  if (!items.length) return null;
   return (
     <section aria-label="Grids">
       <SectionTitle>Grids</SectionTitle>
       <div className="grid grid-cols-3 gap-1">
-        {GRID_LAYOUTS.map((l) => {
+        {items.map((l) => {
           const payload = { kind: "grid" as const, layout: l.id };
           const name = gridLabel(l.cells.length);
           const recent = { key: `grid:${l.id}`, label: name };

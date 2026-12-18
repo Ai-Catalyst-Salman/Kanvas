@@ -1,3 +1,4 @@
+import type { MediaCredit } from "./schema";
 import { isImageSrcAllowed, readImageFile, readSvgFile } from "./io";
 
 /**
@@ -14,6 +15,8 @@ export interface MediaAsset {
   name: string;
   width: number;
   height: number;
+  /** Batch 4D: attribution for stock media. */
+  credit?: MediaCredit;
 }
 
 export interface MediaStore {

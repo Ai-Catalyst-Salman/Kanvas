@@ -127,8 +127,8 @@ export function resetCrop(id: string) {
 // ---------------------------------------------------------------- replace / fill frames
 
 /** Put an image into a frame (replacing any previous one) as one step. */
-export function fillFrame(frameId: string, asset: Pick<MediaAsset, "src" | "width" | "height">) {
-  useEditor.getState().updateElements([frameId], (e) => (e.type === "frame" ? { image: createImageFill(asset.src, asset.width, asset.height) } : {}));
+export function fillFrame(frameId: string, asset: Pick<MediaAsset, "src" | "width" | "height" | "credit">) {
+  useEditor.getState().updateElements([frameId], (e) => (e.type === "frame" ? { image: createImageFill(asset.src, asset.width, asset.height, asset.credit) } : {}));
 }
 
 /** Swap an image element's source, keeping its box; crop resets. One step. */

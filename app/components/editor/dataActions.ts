@@ -102,8 +102,8 @@ function setSlot(id: string, index: number, value: GridElement["slots"][number])
 }
 
 /** Put an image into one slot (one undo step). */
-export function fillSlot(id: string, index: number, asset: Pick<MediaAsset, "src" | "width" | "height">) {
-  setSlot(id, index, createImageFill(asset.src, asset.width, asset.height));
+export function fillSlot(id: string, index: number, asset: Pick<MediaAsset, "src" | "width" | "height" | "credit">) {
+  setSlot(id, index, createImageFill(asset.src, asset.width, asset.height, asset.credit));
 }
 
 export const clearSlot = (id: string, index: number) => setSlot(id, index, null);

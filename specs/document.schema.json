@@ -1208,6 +1208,41 @@
                         "short-dash",
                         "dots"
                       ]
+                    },
+                    "credit": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string",
+                          "maxLength": 40
+                        },
+                        "title": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 300
+                        },
+                        "creator": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "license": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 80
+                        },
+                        "licenseUrl": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "sourceUrl": {
+                          "type": "string",
+                          "maxLength": 1000
+                        }
+                      },
+                      "required": [
+                        "provider"
+                      ]
                     }
                   },
                   "required": [
@@ -1410,6 +1445,14 @@
                     "recolor": {
                       "default": true,
                       "type": "boolean"
+                    },
+                    "colors": {
+                      "maxItems": 16,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
                     }
                   },
                   "required": [
@@ -1933,6 +1976,41 @@
                           "default": "none",
                           "type": "string",
                           "maxLength": 32
+                        },
+                        "credit": {
+                          "type": "object",
+                          "properties": {
+                            "provider": {
+                              "type": "string",
+                              "maxLength": 40
+                            },
+                            "title": {
+                              "default": "",
+                              "type": "string",
+                              "maxLength": 300
+                            },
+                            "creator": {
+                              "default": "",
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "license": {
+                              "default": "",
+                              "type": "string",
+                              "maxLength": 80
+                            },
+                            "licenseUrl": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "sourceUrl": {
+                              "type": "string",
+                              "maxLength": 1000
+                            }
+                          },
+                          "required": [
+                            "provider"
+                          ]
                         }
                       },
                       "required": [
@@ -2830,6 +2908,41 @@
                                 "default": "none",
                                 "type": "string",
                                 "maxLength": 32
+                              },
+                              "credit": {
+                                "type": "object",
+                                "properties": {
+                                  "provider": {
+                                    "type": "string",
+                                    "maxLength": 40
+                                  },
+                                  "title": {
+                                    "default": "",
+                                    "type": "string",
+                                    "maxLength": 300
+                                  },
+                                  "creator": {
+                                    "default": "",
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "license": {
+                                    "default": "",
+                                    "type": "string",
+                                    "maxLength": 80
+                                  },
+                                  "licenseUrl": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "sourceUrl": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  }
+                                },
+                                "required": [
+                                  "provider"
+                                ]
                               }
                             },
                             "required": [

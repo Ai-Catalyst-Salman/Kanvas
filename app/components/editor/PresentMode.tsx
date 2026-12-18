@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, StickyNote, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, MonitorPlay, StickyNote, X } from "lucide-react";
 import type { Page } from "@/lib/schema";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { useEditor } from "@/store/editor";
 import { SlidePlayer } from "./SlidePlayer";
 import { formatClock } from "@/lib/presenter";
 import { useTimerRemaining } from "./TimerWidget";
+import { PresenterView } from "./PresenterView";
 
 const IDLE_MS = 2500;
 
@@ -28,6 +29,8 @@ export function Presentation({
   onExit,
   notes = false,
   clock,
+  presenter = false,
+  onPresenter,
 }: {
   pages: Page[];
   size: { width: number; height: number };
@@ -35,6 +38,10 @@ export function Presentation({
   onExit: () => void;
   notes?: boolean;
   clock?: React.ReactNode;
+  /** Batch 4D (editor only): show the presenter view instead of the audience slide. */
+  presenter?: boolean;
+  /** Toggle the presenter view (P). Undefined hides the control (client viewer). */
+  onPresenter?: (on: boolean) => void;
 }) {
   const [showNotes, setShowNotes] = useState(false);
   const [index, setIndex] = useState(() => Math.min(Math.max(0, startIndex), pages.length - 1));
@@ -88,21 +95,43 @@ export function Presentation({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       e.stopPropagation();
+      // Typing in the presenter notes: only Esc leaves the field.
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) {
+        if (e.key === "Escape") t.blur();
+        return;
+      }
       const k = e.key;
       if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) next();
       else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) prev();
       else if (k === "Escape") exit();
       else if (k === "Home") setIndex(0);
       else if (k === "End") setIndex(last);
-      else if (notes && (k === "n" || k === "N")) setShowNotes((v) => !v);
+      else if (notes && !presenter && (k === "n" || k === "N")) setShowNotes((v) => !v);
+      else if (onPresenter && (k === "p" || k === "P")) onPresenter(!presenter);
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [next, prev, exit, last, notes]);
+  }, [next, prev, exit, last, notes, presenter, onPresenter]);
 
   const page = pages[Math.min(index, last)];
+  if (presenter && onPresenter)
+    return (
+      <div ref={ref} role="dialog" aria-label="Presentation" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-[100] outline-none">
+        <PresenterView
+          pages={pages}
+          size={size}
+          index={Math.min(index, last)}
+          onPrev={prev}
+          onNext={next}
+          onGo={setIndex}
+          onExit={exit}
+          onAudience={() => onPresenter(false)}
+        />
+      </div>
+    );
   const notesOpen = notes && showNotes;
   const availH = notesOpen ? vw.h * 0.72 : vw.h;
   const scale = vw.w ? Math.min(vw.w / size.width, availH / size.height) : 0;
@@ -167,6 +196,11 @@ export function Presentation({
           <ChevronRight size={18} />
         </button>
         <span className="mx-1 h-5 w-px bg-white/25" />
+        {onPresenter && (
+          <button type="button" aria-label="Presenter view (P)" onClick={() => onPresenter(true)} className={btn}>
+            <MonitorPlay size={16} />
+          </button>
+        )}
         {notes && (
           <button type="button" aria-label={showNotes ? "Hide notes (N)" : "Show notes (N)"} aria-pressed={showNotes} onClick={() => setShowNotes((v) => !v)} className={btn}>
             <StickyNote size={16} />
@@ -183,15 +217,20 @@ export function Presentation({
 /** Editor wrapper: present the current document from the active page. */
 export function PresentMode() {
   const doc = useEditor((s) => s.doc);
+  const presenter = useEditor((s) => s.presenterView);
   const [start] = useState(() => {
     const s = useEditor.getState();
     return Math.max(0, s.doc.pages.findIndex((p) => p.id === s.activePageId));
   });
-  return <Presentation pages={doc.pages} size={doc.size} startIndex={start} notes clock={<PresentClock />} onExit={() => useEditor.getState().setPresenting(false)} />;
+  return <Presentation pages={doc.pages} size={doc.size} startIndex={start} notes
+      clock={<PresentClock />}
+      presenter={presenter}
+      onPresenter={(on) => useEditor.getState().setPresenterView(on)}
+      onExit={() => useEditor.getState().setPresenting(false)} />;
 }
 
 /** The bottom-bar countdown, shown while presenting if the timer is visible or running. */
-function PresentClock() {
+export function PresentClock() {
   const t = useEditor((s) => s.timer);
   const left = useTimerRemaining();
   if (!t.visible && t.startedAt === null) return null;

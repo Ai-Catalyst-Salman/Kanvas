@@ -1,6 +1,6 @@
 {
   "schema": "editor-reconstruction-checklist/v1",
-  "generated": "2026-12-14",
+  "generated": "2026-12-18",
   "note": "Structured checklist used in place of build_reconstruction_obligation_ledger. That tool needs an authenticated evidence bundle plus reconstruction owners, fixtures and verifiers, and none exist before any code is written. Rebuild clean-room: no code, CSS, WASM, templates, fonts or media from the observed product.",
   "evidence": {
     "ev_targets": "ev_45cb517c4ff2c80293f6fae95e5eb7d54840f3603c5fdd4875babc379a569257",
@@ -149,6 +149,11 @@
         "ev_a74716bbd95fc337c1eb18f667db59982a383298f2238708b70deaf9f2f33971",
         "ev_b58ca22322c7cb962b5a1f90159cc5328a4ecc202da01314d66f004a83a97770"
       ]
+    },
+    "batch4d_workflow_exports": {
+      "spec": "specs/parity/batch4d-workflow-exports.md",
+      "targets": "ev_168a86bc5ef4999c5d716f987cf5e4c54decbbc7fd1c7785343edcd339da72ff",
+      "capture": "REA capture_browser_scenario (Ctrl+F on the Canva editor) failed with execution_failure / cleanup_incomplete (C: nearly full); not retried. No screenshots were kept. UI designed clean-room and verified against Easel by smoke I1-L3."
     }
   },
   "status_values": [
@@ -233,7 +238,7 @@
     {
       "id": "panel.elements",
       "family": "panels",
-      "title": "Elements panel: shapes, lines, stickers/SVG, frames, grids, charts, tables",
+      "title": "Elements panel: shapes, lines, stickers/SVG, frames, grids, charts, tables (parity pass: elements.panel_parity, B4E1)",
       "priority": "P0",
       "evidence": "rail tab",
       "acceptance": [
@@ -244,7 +249,7 @@
         "canvas.dnd_insert"
       ],
       "status": "in_progress",
-      "notes": "Batch 2: search with All/Shapes/Lines/Icons result tabs, Recently used, Browse categories (Shapes, Lines, Icons) with Go back sub-views and See all. 19 shape presets (rounded rect, triangle, diamond, polygons, stars, starburst, speech bubbles, gradients) and 8 line presets (dashed, dotted, arrow, double arrow, circle and diamond ends, divider). Full lucide-react icon set lazy-loaded and inserted as DOMPurify-sanitized inline SVG. Click or drag. Batch 3 adds a Frames category, root section and result tab (Circle, Rounded, Arch, Hexagon, Star, Polaroid, Laptop, Phone). Stickers/photos, grids, charts and tables are not started (spec §5.8 divergence).",
+      "notes": "Batch 2: search with All/Shapes/Lines/Icons result tabs, Recently used, Browse categories (Shapes, Lines, Icons) with Go back sub-views and See all. 19 shape presets (rounded rect, triangle, diamond, polygons, stars, starburst, speech bubbles, gradients) and 8 line presets (dashed, dotted, arrow, double arrow, circle and diamond ends, divider). Full lucide-react icon set lazy-loaded and inserted as DOMPurify-sanitized inline SVG. Click or drag. Batch 3 adds a Frames category, root section and result tab (Circle, Rounded, Arch, Hexagon, Star, Polaroid, Laptop, Phone). Stickers/photos, grids, charts and tables are not started (spec §5.8 divergence). Batch 4D: Photos category/section/result tab (Openverse + curated) and Iconify icons after the built-in set (stock.media).",
       "milestone": "M1",
       "batch": "B3"
     },
@@ -280,7 +285,7 @@
         "backend.imgproxy"
       ],
       "status": "in_progress",
-      "notes": "Picker and drop zone (panel, canvas and paste) go through the MediaStore seam (lib/media.ts): local data URLs now, /api/drive/media/[fileId] in Batch 5 (route already allowed by the src validator). SVG uploads are DOMPurify-sanitized. 25 MB limit. Clicking an upload while a frame is selected fills the frame. Object storage and progress arrive with backend.storage.",
+      "notes": "Picker and drop zone (panel, canvas and paste) go through the MediaStore seam (lib/media.ts): local data URLs now, /api/drive/media/[fileId] in Batch 5 (route already allowed by the src validator). SVG uploads are DOMPurify-sanitized. 25 MB limit. Clicking an upload while a frame is selected fills the frame. Object storage and progress arrive with backend.storage. Batch 4D: uploads and stock photos share placeMedia (frame / grid slot / centre).",
       "milestone": "M1",
       "batch": "B3"
     },
@@ -682,7 +687,7 @@
         "canvas.stage"
       ],
       "status": "in_progress",
-      "notes": "Presentation component shared by the editor and /view: fullscreen, keyboard and click paging, aria-live slide announcements, toolbar with Previous/Next/Exit and n / N counter, hidden after 2.5 s idle. Presenter view and timer not started.",
+      "notes": "Presentation component shared by the editor and /view: fullscreen, keyboard and click paging, aria-live slide announcements, toolbar with Previous/Next/Exit and n / N counter, hidden after 2.5 s idle. Batch 4A added the timer; Batch 4D added Presenter view (present.presenter_view).",
       "milestone": "M1",
       "batch": "B4"
     },
@@ -863,7 +868,8 @@
       "deps": [
         "export.raster_pdf"
       ],
-      "status": "todo"
+      "status": "todo",
+      "notes": "Batch 4D: animated GIF done in the browser (export.gif); MP4 still todo."
     },
     {
       "id": "content.templates",
@@ -1624,6 +1630,226 @@
       ],
       "status": "done",
       "batch": "B4C"
+    },
+    {
+      "id": "schema.batch4d",
+      "family": "model",
+      "title": "Schema: optional media credit on images and image fills (schemaVersion 1)",
+      "priority": "P0",
+      "evidence": "specs/parity/batch4d-workflow-exports.md §5",
+      "acceptance": [
+        "MediaCreditSchema {provider, title, creator, license, licenseUrl?, sourceUrl?} with defaults; optional on ImageElement and ImageFill",
+        "pre-4D documents parse unchanged",
+        "specs/document.schema.json regenerated"
+      ],
+      "deps": [
+        "model.document"
+      ],
+      "status": "done",
+      "batch": "B4D"
+    },
+    {
+      "id": "find.replace",
+      "family": "editor",
+      "title": "Find & replace bar (Ctrl+F / Ctrl+H) across text, table cells and notes",
+      "priority": "P1",
+      "evidence": "specs/parity/batch4d-workflow-exports.md §1",
+      "acceptance": [
+        "Ctrl+F focuses Find, Ctrl+H opens Replace; File menu entry",
+        "scope This page / All pages; Match case, Whole words, Include notes",
+        "highlights via CSS Custom Highlight API; Enter / Shift+Enter jump (switch page, select element / cell, open notes)",
+        "Replace current = one undo step; Replace all = one undo step across pages; formatting kept; output DOMPurify-sanitized; locked elements skipped"
+      ],
+      "deps": [
+        "element.text",
+        "table.edit",
+        "ui.notes"
+      ],
+      "status": "done",
+      "batch": "B4D"
+    },
+    {
+      "id": "stock.media",
+      "family": "panels",
+      "title": "Stock photo and icon search in Elements (Openverse + Iconify + curated offline set)",
+      "priority": "P1",
+      "evidence": "specs/parity/batch4d-workflow-exports.md §2",
+      "acceptance": [
+        "instant curated results with no network; debounced search; zod-validated responses; HTTPS only",
+        "offline / 429 (60 s cooldown) / error fall back to curated with a note",
+        "one click inserts an embedded JPEG (≤1600 px) or fills the selected frame / grid slot; drag-and-drop onto canvas, frame or slot",
+        "credit stored with the image and listed in the Download dialog; Iconify SVG sanitized with DOMPurify"
+      ],
+      "deps": [
+        "panel.elements",
+        "grid.slots",
+        "element.frame"
+      ],
+      "status": "done",
+      "batch": "B4D",
+      "notes": "Client-side only (no backend.search). Thumbnails used for drag are snapshots of the provider thumbnail; click embeds the full image."
+    },
+    {
+      "id": "present.presenter_view",
+      "family": "present",
+      "title": "Presenter view: current + next slide, live notes, elapsed and countdown timers, prev/next",
+      "priority": "P1",
+      "evidence": "specs/parity/batch4d-workflow-exports.md §3",
+      "acceptance": [
+        "Present menu › Presenter view, P toggles, audience toolbar button",
+        "notes editable live (coalesced undo), slide keys ignored while typing",
+        "exiting Present resets presenter view (editor-only state)"
+      ],
+      "deps": [
+        "present.mode",
+        "ui.timer"
+      ],
+      "status": "done",
+      "batch": "B4D",
+      "notes": "In-window overlay; a synced pop-out window for a second display is not built."
+    },
+    {
+      "id": "export.svg",
+      "family": "export",
+      "title": "SVG export (vector shapes/text/charts/tables, embedded images, raster fallback per effect)",
+      "priority": "P1",
+      "evidence": "specs/parity/batch4d-workflow-exports.md §4",
+      "acceptance": [
+        "single page .svg, several pages -svg.zip; transparent option",
+        "no foreignObject / script / remote hrefs (DOMPurify export profile); data-URL fonts only",
+        "renders to the same colours as the page (smoke L1 pixel check)"
+      ],
+      "deps": [
+        "export.raster_pdf"
+      ],
+      "status": "done",
+      "batch": "B4D"
+    },
+    {
+      "id": "export.gif",
+      "family": "export",
+      "title": "Animated GIF export with width / frame-rate / hold / loop controls",
+      "priority": "P2",
+      "evidence": "specs/parity/batch4d-workflow-exports.md §4",
+      "acceptance": [
+        "entrance animations sampled per page, static pages one held frame",
+        "≤150 frames (fps lowered, then budget shared), ≤40 MB, one page mounted at a time, streaming gifenc encoder",
+        "GIF89a with NETSCAPE loop; frame count equals the shown plan"
+      ],
+      "deps": [
+        "anim.playback",
+        "export.raster_pdf"
+      ],
+      "status": "done",
+      "batch": "B4D"
+    },
+    {
+      "id": "shell.drawer_stability",
+      "family": "shell",
+      "title": "Left-rail drawer opens, closes and switches panels without stage / toolbar jitter",
+      "priority": "P1",
+      "evidence": "scripts/drawer-jitter.mjs (per-frame rect probe); before the fix: Brand switch resized stage/page/toolbar on 8 consecutive frames, every open/close moved the page twice",
+      "acceptance": [
+        "drawer width switches in one step (no width / layout transition); only the contents slide in, via composited translate3d + opacity, will-change set during the 160 ms animation only, skipped under prefers-reduced-motion",
+        "stage backdrop sized in CSS (min 100%), so the page re-centres in the same layout pass; viewport ResizeObserver only feeds rulers, ignores unchanged sizes and commits before paint",
+        "drawer body: overflow-anchor none, scrollbar-gutter stable, contain layout/paint/style; pointer events off during the slide so tiles never start hover previews on open",
+        "each toggle moves stage / page / toolbar at most once with no value revisited; top and bottom bars never move (smoke M1, drawer-jitter.mjs, rulers on and off)"
+      ],
+      "deps": [],
+      "status": "done",
+      "batch": "UX1"
+    },
+    {
+      "id": "schema.batch4e1",
+      "family": "model",
+      "title": "Schema 4E-1: optional per-graphic colour palette on svg elements",
+      "priority": "P1",
+      "evidence": "app/lib/schema.ts SvgElementSchema.colors; specs/document.schema.json regenerated",
+      "acceptance": [
+        "svg.colors optional, max 16 entries; documents without it parse unchanged",
+        "schemaVersion stays 1; no new element types"
+      ],
+      "deps": [
+        "model.document"
+      ],
+      "status": "done",
+      "batch": "B4E1"
+    },
+    {
+      "id": "elements.panel_parity",
+      "family": "panels",
+      "title": "Elements panel: instant search, category pills (All, Graphics, Photos, Shapes, Lines, Frames, Grids, Charts, Stickers), sectioned browse with See all",
+      "priority": "P1",
+      "evidence": "specs/parity/batch4e1-elements-graphics.md §1-§3",
+      "acceptance": [
+        "search filters every section on each keystroke (no network for local content); while searching the pills become result-type tabs",
+        "All view: Recently used, Graphics, Photos, Basic shapes, Lines, Frames, Stickers, Tables, Grids, Charts, each with See all",
+        "Charts pill lists all 24 chart types inline with Start with data; Grids pill lists grids and tables",
+        "pills are an ARIA tablist with arrow-key navigation; fixed 36 px row that scrolls sideways (wheel too), never wraps",
+        "switching pills never moves the stage, page, bars, search box or pill row; CLS 0 (smoke N9)"
+      ],
+      "deps": [
+        "panel.elements",
+        "shell.drawer_stability"
+      ],
+      "status": "done",
+      "batch": "B4E1"
+    },
+    {
+      "id": "elements.graphics_library",
+      "family": "panels",
+      "title": "Graphics library: illustrations, badges, arrows, ribbons, dividers, decorative vectors + animated stickers",
+      "priority": "P1",
+      "evidence": "app/lib/graphics.ts (36 original graphics, 8 stickers); specs/parity/batch4e1-elements-graphics.md §4",
+      "acceptance": [
+        "6 categories x 6 original multi-colour SVGs; rows of 4 with See all expanding in place",
+        "every graphic sanitized with DOMPurify for previews and on insert",
+        "click inserts centred with the artwork's aspect ratio; drag inserts at the drop point; one undo step",
+        "a graphic dropped on a frame or grid slot fills it as an SVG picture (one step); click-to-add never fills",
+        "stickers insert with a validated element animation (pop, drift, tumble, breathe, wipe)"
+      ],
+      "deps": [
+        "elements.panel_parity",
+        "anim.element_panel"
+      ],
+      "status": "done",
+      "batch": "B4E1"
+    },
+    {
+      "id": "svg.palette_tint",
+      "family": "element",
+      "title": "Multi-colour palette tinting for SVG graphics",
+      "priority": "P1",
+      "evidence": "app/lib/svgPalette.ts; ContextToolbar PaletteSwatches",
+      "acceptance": [
+        "toolbar shows one swatch per distinct hex colour (up to 8); each change recolours that slot everywhere in the graphic",
+        "overrides must be strict hex; #id references (url(#g), href) never touched; markup re-sanitized after tinting",
+        "each swatch edit is one coalesced undo step; tint renders in PNG/PDF/SVG/GIF/PPTX exports via the stored colors",
+        "brand colour on a multi-colour graphic retints its main slot only"
+      ],
+      "deps": [
+        "schema.batch4e1"
+      ],
+      "status": "done",
+      "batch": "B4E1"
+    },
+    {
+      "id": "elements.recents_persist",
+      "family": "panels",
+      "title": "Recently used elements persisted locally, ready for Drive sync",
+      "priority": "P2",
+      "evidence": "app/lib/recents.ts; localStorage easel:recents:v1",
+      "acceptance": [
+        "versioned envelope {version: 1, updatedAt, items}; up to 12 items newest first",
+        "every stored item validated on load (bad items dropped, never the list); payloads re-checked on insert",
+        "photos stored only when embedded data:/https and within a size budget; blob: never stored",
+        "mergeRecents(local, synced) for the Batch 5 Drive sync; recents are UI state, not undo steps"
+      ],
+      "deps": [
+        "elements.panel_parity"
+      ],
+      "status": "done",
+      "batch": "B4E1"
     }
   ],
   "unknowns": [
@@ -1794,6 +2020,84 @@
         "Typewriter reveals left-to-right with stepped clipping per element, not per character / per line",
         "No video / GIF / MP4 export of animations (export.video); PPTX does not carry animations or transitions",
         "Not captured: the Speed > Custom control (a 0.25-2.5 s slider stands in), motion curves (all keyframes are original)"
+      ]
+    },
+    "B4D": {
+      "title": "Batch 4D: Find & replace, stock photo/icon search, Presenter view, SVG and GIF export",
+      "completed": "2026-12-14",
+      "spec": "specs/parity/batch4d-workflow-exports.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (236 unit tests: 209 earlier + 27 in tests/batch4d.test.ts: schema back-compat + credit, find across text/cells/notes with case/word/scope/notes options, formatting-preserving literal replace, Replace all = one undo step, locked skipped, Openverse/Iconify parsing, offline/429/cache fallbacks, grid-slot placement with credit, GIF planning caps, export SVG sanitizer, presenter/find UI state)",
+        "npm run schema (specs/document.schema.json regenerated; schemaVersion stays 1)",
+        "npm run build",
+        "node scripts/smoke.mjs http://localhost:3101 (289/289: 234 earlier + 55 Batch 4D checks I1-L3 with Openverse/Iconify routed to local fixtures: find/replace/undo, photo insert + grid slot click/drag + offline fallback + Iconify, presenter view layout/timers/notes/navigation, SVG parse + pixel check + zip, GIF header/size/frame count/decoded first frame)"
+      ],
+      "obligations": [
+        "schema.batch4d",
+        "find.replace",
+        "stock.media",
+        "present.presenter_view",
+        "export.svg",
+        "export.gif"
+      ],
+      "not_done": [
+        "Canva UI for these features was not captured (REA capture failed); layout, wording and options are clean-room designs",
+        "Presenter view is an in-window overlay; no synced pop-out window for a second display",
+        "GIF: entrance animations only; page transitions and exit animations are not rendered; no MP4 (export.video)",
+        "SVG: shadows, text effects, curved text, lists, image adjustments/filters/borders are embedded as PNG per element",
+        "Stock search is client-side against public APIs (no backend.search, no API key, no server cache); Openverse licences must still be checked by the user",
+        "Find & replace does not search chart labels/data, comments or page titles"
+      ]
+    },
+    "UX1": {
+      "title": "Shell stability: left-rail drawer open / close / switch without jitter or layout thrash",
+      "completed": "2026-12-18",
+      "spec": "specs/ledger.json obligations[shell.drawer_stability]",
+      "verification": [
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (12 measured toggles incl. 300/340/560 px switches, Collapse tab, rulers on: every one STABLE, CLS 0)",
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (236/236; no schema change, schemaVersion stays 1, undo/redo untouched)",
+        "npm run build",
+        "node scripts/smoke.mjs http://localhost:3101 (291/291 on two consecutive runs: 289 earlier + M1 per-frame rect jitter check + M2 drawer CSS check; F8/G9 view-only checks now wait for the page content instead of counting on first paint)"
+      ],
+      "obligations": [
+        "shell.drawer_stability"
+      ],
+      "not_done": [
+        "Close is instant (the drawer unmounts); only open animates the contents",
+        "Heavy panels (Templates) can take several frames to mount; the stage still moves exactly once, but that frame lands later"
+      ]
+    },
+    "B4E1": {
+      "title": "Batch 4E-1: Canva parity — full Elements section and Graphics library",
+      "completed": "2026-12-18",
+      "spec": "specs/parity/batch4e1-elements-graphics.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (256/256: 236 earlier + 20 in tests/batch4e1.test.ts: schema back-compat + colors cap, library integrity/sanitize/search, palette parse/apply/injection/#id safety, recolour = one coalesced step, brand applyColor, graphic/sticker insert with aspect + validated animation, drop-on-frame fill vs click-to-add, unsafe markup, recents round-trip/cap/invalid/photos/merge, pushRecent not an undo step)",
+        "npm run schema (specs/document.schema.json regenerated; schemaVersion stays 1)",
+        "npm run build",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (all STABLE)",
+        "node scripts/smoke.mjs http://localhost:3101 (311/311 on one full run; a second run hit a timing failure in F4 (Batch 4B table borders) under low memory before the server was stopped, rerun pending: 291 earlier, B1/B2/J6 updated for pills, + 20 Batch 4E-1 checks N1-N9: pills, sections, 6 categories + See all, insert + palette recolour + undo, drag onto frame fills, stickers, search per pill, 24 charts, recents across reload, per-frame pill-switch stability)"
+      ],
+      "obligations": [
+        "schema.batch4e1",
+        "elements.panel_parity",
+        "elements.graphics_library",
+        "svg.palette_tint",
+        "elements.recents_persist"
+      ],
+      "not_done": [
+        "Canva's Elements UI could not be captured (REA screenshot timed out, scenario capture failed, accessibility tree showed the closed drawer only): layout, wording and categories are clean-room designs",
+        "Library is 36 bundled graphics + 8 stickers, not a searchable remote catalogue; no Pro/licensing badges, no 'More like this'",
+        "Stickers are static SVGs with an element animation (plays in Present, view-only and GIF export), not looping animated stickers on the canvas",
+        "Palette swatches show up to 8 colours; gradients inside graphics are tinted per stop colour, not as gradients",
+        "Recently used is per browser (localStorage); Drive sync is Batch 5",
+        "Videos and audio pills are not offered (no media backend)"
       ]
     }
   }

@@ -360,7 +360,7 @@ function SwitchRow({ label, on, onChange }: { label: string; on: boolean; onChan
         onClick={() => onChange(!on)}
         className={cx("relative h-5 w-9 rounded-full transition-colors", on ? "bg-violet-600" : "bg-neutral-300")}
       >
-        <span className={cx("absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[left]", on ? "left-[18px]" : "left-0.5")} />
+        <span className={cx("absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform", on ? "translate-x-4" : "translate-x-0")} />
       </button>
     </div>
   );

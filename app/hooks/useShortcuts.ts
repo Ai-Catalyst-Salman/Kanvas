@@ -95,9 +95,17 @@ export function useShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = useEditor.getState();
-      if (s.presenting || isTypingTarget(e.target)) return;
+      if (s.presenting) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      // Batch 4D: Ctrl+F focuses Find, Ctrl+H opens Replace (even while typing; replaces the browser's find).
+      if (mod && !e.altKey && !e.shiftKey && (key === "f" || key === "h")) {
+        e.preventDefault();
+        if ((e.target as HTMLElement | null)?.isContentEditable) (e.target as HTMLElement).blur();
+        s.openFind(key === "h" ? "replace" : "find");
+        return;
+      }
+      if (isTypingTarget(e.target)) return;
 
       // Crop mode: Enter applies, Esc cancels; other editing keys are inert (parity §3).
       if (s.crop) {

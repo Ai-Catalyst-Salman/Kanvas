@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { NO_SHADOW } from "./schema";
+import { NO_SHADOW, type MediaCredit } from "./schema";
 import {
   SCHEMA_VERSION,
   type EditorDocument,
@@ -195,8 +195,8 @@ export function imageDefaults(): Omit<ImageElement, "id" | "x" | "y" | "width" |
 }
 
 /** Image fill for a frame, centred and cover-fitted. */
-export function createImageFill(src: string, naturalWidth: number, naturalHeight: number): ImageFill {
-  return { src, naturalWidth, naturalHeight, scale: 1, focusX: 0.5, focusY: 0.5, flipX: false, flipY: false, adjust: { ...DEFAULT_ADJUST }, filter: "none" };
+export function createImageFill(src: string, naturalWidth: number, naturalHeight: number, credit?: MediaCredit): ImageFill {
+  return { src, naturalWidth, naturalHeight, scale: 1, focusX: 0.5, focusY: 0.5, flipX: false, flipY: false, adjust: { ...DEFAULT_ADJUST }, filter: "none", ...(credit ? { credit } : {}) };
 }
 
 /** Empty frame (placeholder) of the given mask, centred at (cx, cy). */
@@ -217,10 +217,15 @@ export function createFrame(mask: FrameMaskKind, cx: number, cy: number, props: 
 }
 
 /** Inline SVG graphic. `markup` must already be sanitized (sanitizeSvg). */
-export function createSvg(markup: string, cx: number, cy: number, opts: { name?: string; size?: number; color?: string; strokeWidth?: number; recolor?: boolean } = {}): SvgElement {
+export function createSvg(markup: string, cx: number, cy: number, opts: { name?: string; size?: number; color?: string; strokeWidth?: number; recolor?: boolean; aspect?: number } = {}): SvgElement {
   const size = opts.size ?? 240;
+  // Batch 4E-1: non-square artwork keeps its aspect; the longer side is `size` (wide dividers / ribbons a bit larger).
+  const a = opts.aspect && Number.isFinite(opts.aspect) ? Math.min(12, Math.max(1 / 12, opts.aspect)) : 1;
+  const long = a > 2 ? size * 1.6 : size;
+  const w = a >= 1 ? long : long * a;
+  const h = a >= 1 ? long / a : long;
   return {
-    ...base(cx - size / 2, cy - size / 2, size, size),
+    ...base(cx - w / 2, cy - h / 2, w, h),
     type: "svg",
     name: opts.name,
     markup,

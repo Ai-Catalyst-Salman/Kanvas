@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "dompurify": "^3.5.1",
+    "gifenc": "^1.0.3",
     "jszip": "^3.10.2",
     "lucide-react": "^1.90.0",
     "nanoid": "^6.0.2",

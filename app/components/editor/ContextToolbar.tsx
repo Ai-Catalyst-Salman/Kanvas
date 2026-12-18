@@ -25,7 +25,8 @@ import {
   Unlock,
 } from "lucide-react";
 import { useActivePage, useEditor } from "@/store/editor";
-import type { EditorElement, ShapeElement, TextElement } from "@/lib/schema";
+import type { EditorElement, ShapeElement, SvgElement, TextElement } from "@/lib/schema";
+import { effectivePalette } from "@/lib/svgPalette";
 import { displayName, hasBold, hasItalic, nearestWeight } from "@/lib/fonts";
 import { isLineLike } from "@/lib/shapes";
 import { applyList, sliderGesture } from "./actions";
@@ -141,6 +142,7 @@ export function ContextToolbar() {
       {allType === "svg" && first.type === "svg" && (
         <>
           {first.recolor && <ColorSwatch label="Graphic colour" value={first.color} onChange={(v) => update({ color: v }, "color")} />}
+          {!first.recolor && selected.length === 1 && <PaletteSwatches el={first} update={update} />}
           <NumberField label="Line weight" short="Weight" value={first.strokeWidth} min={0} max={16} step={0.5} onChange={(v) => update({ strokeWidth: v }, "sw")} />
           <Divider />
         </>
@@ -326,6 +328,29 @@ function TextControls({
       </button>
       <Divider />
     </>
+  );
+}
+
+/** Batch 4E-1: one swatch per palette colour of a multi-colour graphic (each pick = one undo step). */
+function PaletteSwatches({ el, update }: { el: SvgElement; update: (p: Partial<EditorElement>, c?: string) => void }) {
+  const palette = effectivePalette(el.markup, el.colors);
+  if (!palette.length) return null;
+  const shown = palette.slice(0, 8);
+  return (
+    <div role="group" aria-label="Graphic colours" className="flex items-center gap-0.5">
+      {shown.map((c, i) => (
+        <ColorSwatch
+          key={i}
+          label={`Graphic colour ${i + 1} of ${palette.length}`}
+          value={c}
+          onChange={(v) => {
+            const next = palette.slice();
+            next[i] = v;
+            update({ colors: next } as Partial<EditorElement>, `pal-${i}`);
+          }}
+        />
+      ))}
+    </div>
   );
 }
 

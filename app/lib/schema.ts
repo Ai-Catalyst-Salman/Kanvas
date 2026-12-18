@@ -6,7 +6,7 @@ import * as z from "zod";
  * degrees about the element centre. Array order of `elements` is z-order
  * (index 0 is the bottom layer).
  *
- * Batch 2, 3, 4A, 4B and 4C added fields and element types without bumping
+ * Batch 2, 3, 4A, 4B, 4C and 4D added fields and element types without bumping
  * the version: every new field is optional or has a default, so documents
  * written by M1 still parse and gain the defaults on load.
  */
@@ -213,6 +213,22 @@ export const CropSchema = z.object({
   height: z.number().min(0.001).max(1).default(1),
 });
 
+/**
+ * Attribution for stock media (batch 4D §2). Optional on images and image
+ * fills (frames, grid slots); plain text, rendered as text, never HTML.
+ */
+export const MediaCreditSchema = z.object({
+  /** "openverse" | "iconify" | "curated" … (informational). */
+  provider: z.string().max(40),
+  title: z.string().max(300).default(""),
+  creator: z.string().max(200).default(""),
+  /** Licence name, e.g. "CC BY 2.0". */
+  license: z.string().max(80).default(""),
+  licenseUrl: z.string().max(500).optional(),
+  /** Page that credits the work (landing page). */
+  sourceUrl: z.string().max(1000).optional(),
+});
+
 export const BorderStyle = z.enum(["solid", "long-dash", "short-dash", "dots"]);
 
 export const ImageElementSchema = BaseElement.extend({
@@ -232,6 +248,8 @@ export const ImageElementSchema = BaseElement.extend({
   borderWidth: z.number().min(0).max(1000).default(0),
   borderColor: color.default("#111827"),
   borderStyle: BorderStyle.default("solid"),
+  // Batch 4D (optional)
+  credit: MediaCreditSchema.optional(),
 });
 
 // ---------------------------------------------------------------- frames
@@ -252,6 +270,8 @@ export const ImageFillSchema = z.object({
   flipY: z.boolean().default(false),
   adjust: ImageAdjustSchema.default({ brightness: 0, contrast: 0, saturation: 0, hue: 0, blur: 0, grayscale: 0, sepia: 0 }),
   filter: z.string().max(32).default("none"),
+  // Batch 4D (optional)
+  credit: MediaCreditSchema.optional(),
 });
 
 export const FrameElementSchema = BaseElement.extend({
@@ -274,6 +294,12 @@ export const SvgElementSchema = BaseElement.extend({
   /** Overrides the root stroke width when > 0 (line icons). */
   strokeWidth: z.number().min(0).max(16).default(0),
   recolor: z.boolean().default(true),
+  /**
+   * Batch 4E-1: multi-colour tint. `colors[i]` replaces the i-th distinct hex
+   * colour of the markup (lib/svgPalette); invalid entries keep the original.
+   * Absent on older documents and single-colour icons.
+   */
+  colors: z.array(color).max(16).optional(),
 });
 
 /**
@@ -557,6 +583,7 @@ export type FrameMaskKind = z.infer<typeof FrameMask>;
 export type ImageFill = z.infer<typeof ImageFillSchema>;
 export type ImageAdjust = z.infer<typeof ImageAdjustSchema>;
 export type Crop = z.infer<typeof CropSchema>;
+export type MediaCredit = z.infer<typeof MediaCreditSchema>;
 export type EditorElement = z.infer<typeof ElementSchema>;
 export type ElementShadow = z.infer<typeof ElementShadowSchema>;
 export type ShadowKindName = z.infer<typeof ShadowKind>;

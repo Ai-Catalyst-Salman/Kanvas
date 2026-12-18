@@ -121,11 +121,24 @@ function CategorySection({ id, label }: { id: ChartCategory; label: string }) {
   );
 }
 
+/** Chart presets matching a query (Elements search results). */
+export function ChartResults({ query, limit }: { query: string; limit?: number }) {
+  const hits = useMemo(() => searchPresets(query), [query]);
+  if (!hits.length) return null;
+  return (
+    <div className="grid grid-cols-3 gap-1">
+      {(limit ? hits.slice(0, limit) : hits).map((p) => (
+        <ChartTile key={p.id} preset={p} theme="classic" label={p.label} />
+      ))}
+    </div>
+  );
+}
+
+export const chartHitCount = (query: string) => searchPresets(query).length;
+
 /** The "← Charts" library view. */
 export function ChartLibrary({ onBack }: { onBack: () => void }) {
   const [query, setQuery] = useState("");
-  const hits = useMemo(() => searchPresets(query), [query]);
-  const searching = query.trim().length > 0;
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
@@ -135,6 +148,17 @@ export function ChartLibrary({ onBack }: { onBack: () => void }) {
         <h3 className="text-sm font-semibold">Charts</h3>
       </div>
       <SearchBox label="Search charts" value={query} onChange={setQuery} />
+      <ChartLibraryBody query={query} />
+    </div>
+  );
+}
+
+/** Start with data + categories (or results for `query`): the Charts library body. */
+export function ChartLibraryBody({ query }: { query: string }) {
+  const hits = useMemo(() => searchPresets(query), [query]);
+  const searching = query.trim().length > 0;
+  return (
+    <div className="space-y-4">
       <button
         type="button"
         onClick={() => void startWithData()}

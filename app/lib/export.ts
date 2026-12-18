@@ -3,7 +3,9 @@
 import type { EditorDocument } from "./schema";
 import { safeFilename, serializeDocument } from "./io";
 import { base64FromBytes, buildPdf, buildPptx, buildZip, type EncodedPage } from "./exportFormats";
-import { canvasToBytes, renderBackgroundToCanvas, renderElementToCanvas, renderPageToCanvas } from "./render";
+import { canvasToBytes, embeddedFontCss, inlineImages, loadSvgImage, mountPage, renderBackgroundToCanvas, renderElementToCanvas, renderPageToCanvas, serializeClone } from "./render";
+import { DEFAULT_GIF, GIF_MAX_BYTES, planGif, type GifSettings } from "./gifExport";
+import type { Page } from "./schema";
 
 /**
  * Export engine (parity spec batch 4 §5.2–5.4): PNG / JPG (single file or a
@@ -12,7 +14,7 @@ import { canvasToBytes, renderBackgroundToCanvas, renderElementToCanvas, renderP
  * look like the editor.
  */
 
-export type ExportFormat = "pdf" | "pptx" | "png" | "jpg" | "json";
+export type ExportFormat = "pdf" | "pptx" | "png" | "jpg" | "svg" | "gif" | "json";
 export type PdfPreset = "compressed" | "print";
 
 export interface ExportOptions {
@@ -26,6 +28,8 @@ export interface ExportOptions {
   /** PNG only. */
   transparent?: boolean;
   pdfPreset?: PdfPreset;
+  /** Batch 4D: GIF output settings. */
+  gif?: Partial<GifSettings>;
 }
 
 export interface ExportProgress {
@@ -49,6 +53,8 @@ const MIME: Record<ExportFormat, string> = {
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   png: "image/png",
   jpg: "image/jpeg",
+  svg: "image/svg+xml",
+  gif: "image/gif",
   json: "application/json",
 };
 
@@ -94,6 +100,35 @@ export async function exportDesign(
     progress(total, "Zipping pages…");
     const zip = await buildZip(files);
     return { filename: `${base}-${opts.format}.zip`, blob: new Blob([zip as BlobPart], { type: "application/zip" }) };
+  }
+
+  if (opts.format === "svg") {
+    const { pageToVectorSvg } = await import("./svgExport");
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    for (const [i, idx] of pages.entries()) {
+      abortIf(signal);
+      progress(i, `Converting page ${i + 1} of ${total} to SVG…`);
+      const { svg } = await pageToVectorSvg(doc.pages[idx], width, height, { transparent: !!opts.transparent, scale: opts.scale ?? 1 });
+      files.push({ name: `${base}-${pad2(idx + 1, doc.pages.length)}.svg`, bytes: new TextEncoder().encode(svg) });
+    }
+    abortIf(signal);
+    if (files.length === 1) {
+      progress(total, "Done");
+      return { filename: doc.pages.length === 1 ? `${base}.svg` : files[0].name, blob: new Blob([files[0].bytes as BlobPart], { type: MIME.svg }) };
+    }
+    progress(total, "Zipping pages…");
+    return { filename: `${base}-svg.zip`, blob: new Blob([(await buildZip(files)) as BlobPart], { type: "application/zip" }) };
+  }
+
+  if (opts.format === "gif") {
+    const bytes = await renderGif(
+      pages.map((i) => doc.pages[i]),
+      doc.size,
+      { ...DEFAULT_GIF, ...opts.gif },
+      (done, all, label) => onProgress?.({ done, total: all, label }),
+      signal,
+    );
+    return { filename: `${base}.gif`, blob: new Blob([bytes as BlobPart], { type: MIME.gif }) };
   }
 
   if (opts.format === "pdf") {
@@ -142,4 +177,82 @@ export function downloadBlob(filename: string, blob: Blob) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+// ---------------------------------------------------------------- GIF (batch 4D §4)
+
+/** Computed animation styles copied from the live (paused) node onto its clone for each frame. */
+const ANIMATED_PROPS = ["opacity", "transform", "clip-path", "filter", "translate", "scale", "rotate"] as const;
+
+/**
+ * Render pages to an animated GIF. One page is mounted at a time; its enter
+ * animations are created paused and scrubbed to each sample time, the
+ * computed styles are copied onto a clone, and the clone is rasterized with
+ * the same foreignObject path as PNG export. Each frame is quantized and
+ * written straight into the GIF stream.
+ */
+export async function renderGif(
+  pages: Page[],
+  size: { width: number; height: number },
+  settings: GifSettings,
+  onProgress?: (done: number, total: number, label: string) => void,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const { GIFEncoder, quantize, applyPalette } = await import("gifenc");
+  const { layerFinder, playPhase, cancelAll } = await import("@/components/editor/animationPlayer");
+  const plan = planGif(pages, size, settings);
+  const { width: W, height: H } = plan;
+  const gif = GIFEncoder({ initialCapacity: 1 << 20 });
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  let done = 0;
+  let first = true;
+  for (const [pi, page] of pages.entries()) {
+    abortIf(signal);
+    const p = plan.pages[pi];
+    const m = await mountPage(page, size.width, size.height, { animTargets: true });
+    let anims: Animation[] = [];
+    try {
+      await inlineImages(m.node);
+      const fontCss = await embeddedFontCss([page]);
+      anims = p.times.length > 1 ? playPhase(page, "enter", layerFinder(m.host)) : [];
+      for (const a of anims) a.pause();
+      const targets = Array.from(m.host.querySelectorAll<HTMLElement>("[data-anim-id]"));
+      for (const [fi, t] of p.times.entries()) {
+        abortIf(signal);
+        onProgress?.(done, plan.frames, `Rendering frame ${done + 1} of ${plan.frames}…`);
+        for (const a of anims) a.currentTime = t;
+        const clone = m.node.cloneNode(true) as HTMLElement;
+        if (anims.length) {
+          const copies = clone.querySelectorAll<HTMLElement>("[data-anim-id]");
+          targets.forEach((node, k) => {
+            const cs = getComputedStyle(node);
+            for (const prop of ANIMATED_PROPS) {
+              const v = cs.getPropertyValue(prop);
+              if (v && v !== "none" && !(prop === "opacity" && v === "1")) copies[k]?.style.setProperty(prop, v);
+            }
+          });
+        }
+        const img = await loadSvgImage(serializeClone(clone, size.width, size.height, W / size.width, fontCss));
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(img, 0, 0, W, H);
+        const { data } = ctx.getImageData(0, 0, W, H);
+        const palette = quantize(data, 256);
+        const index = applyPalette(data, palette);
+        gif.writeFrame(index, W, H, { palette, delay: p.delays[fi], ...(first ? { repeat: settings.loop ? 0 : -1 } : {}) });
+        first = false;
+        done++;
+        if (gif.bytesView().length > GIF_MAX_BYTES) throw new Error("This GIF would be larger than 40 MB. Choose a smaller width, a lower frame rate or fewer pages.");
+      }
+    } finally {
+      cancelAll(anims);
+      m.dispose();
+    }
+  }
+  onProgress?.(plan.frames, plan.frames, "Encoding GIF…");
+  gif.finish();
+  return gif.bytes();
 }

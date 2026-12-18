@@ -41,7 +41,8 @@ export function applyColor(color: string, opts?: { coalesce?: string }) {
         case "shape":
           return e.shape === "line" || e.shape === "arrow" || e.shape === "divider" ? { stroke: color } : { fill: color, gradient: undefined };
         case "svg":
-          return e.recolor ? { color } : {};
+          // Multi-colour graphics (batch 4E-1): the colour replaces the main (first) palette slot.
+          return e.recolor ? { color } : { colors: [color, ...(e.colors ?? []).slice(1)] };
         case "path":
           return { stroke: color };
         default:

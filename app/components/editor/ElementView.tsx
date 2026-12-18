@@ -5,6 +5,7 @@ import type { EditorElement, FrameElement, ImageElement, PathElement, ShapeEleme
 import { adjustToCssFilter, coverPlacement, croppedImageRect, isFullCrop } from "@/lib/imageFilters";
 import { frameLayout } from "@/lib/frames";
 import { htmlToPlainText, sanitizeHtml, sanitizeSvg } from "@/lib/sanitize";
+import { applySvgPalette } from "@/lib/svgPalette";
 import { useEditor } from "@/store/editor";
 import { dashArray, linearVector, shapeGeometry } from "@/lib/shapes";
 import { curveLayout, effectCss, measureTextWidth } from "@/lib/textEffects";
@@ -344,7 +345,8 @@ function ShapeView({ el }: { el: ShapeElement }) {
 
 function SvgView({ el }: { el: SvgElement }) {
   // Markup is sanitized on the way in; sanitize again at render as defence in depth.
-  const markup = useMemo(() => sanitizeSvg(el.markup) ?? "", [el.markup]);
+  // Batch 4E-1: palette overrides are applied first (strict hex only), then sanitized.
+  const markup = useMemo(() => sanitizeSvg(applySvgPalette(el.markup, el.colors)) ?? "", [el.markup, el.colors]);
   return (
     <div
       className="easel-svg h-full w-full"

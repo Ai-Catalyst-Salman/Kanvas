@@ -1,4 +1,7 @@
-import { useEditor } from "@/store/editor";
+import { getSelectedElements, useEditor } from "@/store/editor";
+import type { MediaAsset } from "@/lib/media";
+import { fillFrame } from "../imageActions";
+import { fillSlot } from "../dataActions";
 import { stageApi } from "../stageApi";
 import { insertPayloadAt, DND_MIME, type InsertPayload } from "../Stage";
 
@@ -20,4 +23,28 @@ export function dragProps(payload: InsertPayload, recent?: { key: string; label:
       if (recent) useEditor.getState().pushRecent({ ...recent, payload });
     },
   };
+}
+
+/**
+ * Use an image from a panel (uploads, stock photos): fills the selected frame,
+ * or the selected (else first empty) slot of a selected photo grid; otherwise
+ * adds an image at the visible centre. Each path is one history step.
+ */
+export function placeMedia(asset: Pick<MediaAsset, "src" | "width" | "height" | "credit"> & { name?: string }) {
+  const sel = getSelectedElements();
+  if (sel.length === 1 && sel[0].type === "frame" && !sel[0].locked) {
+    fillFrame(sel[0].id, asset);
+    return;
+  }
+  if (sel.length === 1 && sel[0].type === "grid" && !sel[0].locked) {
+    const g = sel[0];
+    const st = useEditor.getState();
+    const index = st.slotSel?.id === g.id ? st.slotSel.index : g.cells.findIndex((_, i) => !g.slots[i]);
+    if (index >= 0) {
+      fillSlot(g.id, index, asset);
+      st.setSlotSel({ id: g.id, index });
+      return;
+    }
+  }
+  void insertAtCenter({ kind: "image", src: asset.src, width: asset.width, height: asset.height, name: asset.name, credit: asset.credit });
 }

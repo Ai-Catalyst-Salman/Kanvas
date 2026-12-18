@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CloudOff, Eye, Home, Loader2, Maximize, MessageSquare, Play, Redo2, Undo2 } from "lucide-react";
+import { Check, ChevronDown, CloudOff, Eye, Home, Loader2, Maximize, MessageSquare, MonitorPlay, Play, Redo2, Undo2 } from "lucide-react";
 import { useEditor, useHistory, undo, redo } from "@/store/editor";
 import { writePreviewSnapshot } from "@/lib/viewSource";
 import { Menu } from "./ui";
@@ -32,6 +32,15 @@ function PresentSplit() {
   }, [open]);
   const modes = [
     { label: "Full screen", desc: "Present in full screen", Icon: Maximize, run: () => useEditor.getState().setPresenting(true) },
+    {
+      label: "Presenter view",
+      desc: "Current and next slide, notes, timers and controls (P)",
+      Icon: MonitorPlay,
+      run: () => {
+        useEditor.getState().setPresenterView(true);
+        useEditor.getState().setPresenting(true);
+      },
+    },
     { label: "Client view", desc: "Open the view-only preview in a new tab", Icon: Eye, run: () => window.open(writePreviewSnapshot(useEditor.getState().doc), "_blank", "noopener") },
   ];
   return (
@@ -131,6 +140,8 @@ export function TopBar() {
             items={[
               { label: "New presentation (1920×1080)", onSelect: () => confirmReplace() && useEditor.getState().newDocument(1920, 1080) },
               { label: "New poster (1414×2000)", onSelect: () => confirmReplace() && useEditor.getState().newDocument(1414, 2000) },
+              "divider",
+              { label: "Find and replace", hint: "Ctrl+F", onSelect: () => useEditor.getState().openFind("find") },
               "divider",
               {
                 label: "Rulers and guides",

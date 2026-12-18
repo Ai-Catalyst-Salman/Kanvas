@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import { ArrowLeft, ChevronLeft, FolderOpen, LayoutGrid, LayoutTemplate, Palette, Shapes, Sparkles, Type, Upload, Wrench } from "lucide-react";
 import { useEditor, type RailTab } from "@/store/editor";
 import { cx } from "./ui";
@@ -55,6 +56,43 @@ function PanelBody({ tab }: { tab: RailTab }) {
   }
 }
 
+/**
+ * Drawer contents. On open the drawer takes its final width at once (the stage
+ * resizes exactly once) and only the contents slide in, using a GPU-composited
+ * transform + opacity animation. `will-change` is set for the animation alone.
+ * Pointer events are off while it runs, so tiles sliding under a still cursor
+ * cannot start hover previews. Reduced motion skips the animation.
+ */
+function DrawerContent({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const n = ref.current;
+    if (!n || typeof n.animate !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    n.style.willChange = "transform, opacity";
+    n.style.pointerEvents = "none";
+    const a = n.animate(
+      [
+        { transform: "translate3d(-12px, 0, 0)", opacity: 0 },
+        { transform: "translate3d(0, 0, 0)", opacity: 1 },
+      ],
+      { duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+    );
+    const clear = () => {
+      n.style.willChange = "";
+      n.style.pointerEvents = "";
+    };
+    a.onfinish = clear;
+    a.oncancel = clear;
+    return () => a.cancel();
+  }, []);
+  return (
+    <div ref={ref} data-drawer-content="" className="flex min-h-0 flex-1 flex-col">
+      {children}
+    </div>
+  );
+}
+
 export function LeftRail() {
   const railTab = useEditor((s) => s.railTab);
   const drawerOpen = useEditor((s) => s.drawerOpen);
@@ -108,8 +146,12 @@ export function LeftRail() {
           id="rail-panel"
           role={sidePanel ? "region" : "tabpanel"}
           aria-label={title}
-          className={cx("relative flex flex-col transition-[width]", wide ? "w-[560px]" : mid || sidePanel === "image" || sidePanel === "crop" || sidePanel === "chart" || sidePanel === "animate" || sidePanel === "transition" ? "w-[340px]" : "w-[300px]")}
+          // Width switches in one step (never animated: animating width reflows the
+          // stage every frame). The scrolling body below carries the containment;
+          // the frame itself must not, or the Collapse tab loses its z-order over the stage.
+          className={cx("relative flex flex-col", wide ? "w-[560px]" : mid || sidePanel === "image" || sidePanel === "crop" || sidePanel === "chart" || sidePanel === "animate" || sidePanel === "transition" ? "w-[340px]" : "w-[300px]")}
         >
+          <DrawerContent>
           <div className="flex h-12 shrink-0 items-center gap-2 px-4">
             {sidePanel && (
               <button
@@ -123,7 +165,7 @@ export function LeftRail() {
             )}
             <h2 className="text-sm font-semibold">{title}</h2>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          <div data-rail-body="" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 [contain:layout_style_paint] [overflow-anchor:none] [scrollbar-gutter:stable]">
             {sidePanel === "effects" ? (
               <EffectsPanel />
             ) : sidePanel === "font" ? (
@@ -146,6 +188,7 @@ export function LeftRail() {
               <PanelBody tab={railTab} />
             )}
           </div>
+          </DrawerContent>
           <button
             type="button"
             aria-label="Collapse"

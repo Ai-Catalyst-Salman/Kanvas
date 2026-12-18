@@ -1,28 +1,45 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import type { FrameMaskKind, ShapeElement } from "@/lib/schema";
 import { FRAME_MASKS } from "@/lib/frames";
 import { FrameGraphic } from "../ElementView";
 import { SHAPE_PRESETS, SHAPE_SECTIONS, searchPresets, shapeGeometry, linearVector, type ShapePreset } from "@/lib/shapes";
 import { createFrame, shapeDefaults } from "@/lib/factory";
+import { chartPreset } from "@/lib/chartCatalog";
+import { searchGraphics, searchStickers } from "@/lib/graphics";
+import { sanitizeSvg } from "@/lib/sanitize";
 import { useEditor } from "@/store/editor";
 import type { InsertPayload } from "../Stage";
 import { SearchBox, SectionTitle, cx } from "../ui";
-import { GridsSection, TablesSection } from "./DataElements";
-import { ChartLibrary, ChartsSection } from "./ChartLibrary";
+import { GridsSection, TablesSection, gridHits, tableHits } from "./DataElements";
+import { ChartLibrary, ChartLibraryBody, ChartResults, ChartThumb, ChartsSection, chartHitCount } from "./ChartLibrary";
+import { GRAPHIC_SAMPLER, GraphicCategories, GraphicGrid, STICKERS, SeeAll, StickerGrid } from "./GraphicsLibrary";
 import { dragProps, insertAtCenter } from "./insert";
 import { IconGrid, useIconSearch } from "./IconPicker";
+import { PhotoGrid, StockIconResults, TopicChips, usePhotoSearch } from "./StockMedia";
 
-type View = { kind: "root" } | { kind: "charts" } | { kind: "category"; id: "shapes" | "lines" | "icons" | "frames" };
-
-const CATEGORIES = [
+/**
+ * Elements drawer (batch 4E-1 layout): a sticky search box with category
+ * pills (All, Graphics, Photos, Shapes, Lines, Frames, Grids, Charts,
+ * Stickers). The pills filter both browsing and search results. Photos,
+ * Icons and the full Charts library open as sub-views with a back button.
+ */
+export const ELEMENT_PILLS = [
+  { id: "all", label: "All" },
+  { id: "graphics", label: "Graphics" },
+  { id: "photos", label: "Photos" },
   { id: "shapes", label: "Shapes" },
   { id: "lines", label: "Lines" },
-  { id: "icons", label: "Icons" },
   { id: "frames", label: "Frames" },
+  { id: "grids", label: "Grids" },
+  { id: "charts", label: "Charts" },
+  { id: "stickers", label: "Stickers" },
 ] as const;
+
+type Pill = (typeof ELEMENT_PILLS)[number]["id"];
+type View = { kind: "root" } | { kind: "charts" } | { kind: "photos" } | { kind: "icons" };
 
 /** Mini rendering of an empty frame with the real frame geometry. */
 function FrameThumb({ mask, box = 64 }: { mask: FrameMaskKind; box?: number }) {
@@ -174,13 +191,36 @@ function Section({ title, items, limit = 5, onSeeAll }: { title: string; items: 
   );
 }
 
+/** Sanitized thumbnail for a recent SVG (recents are read back from storage). */
+function RecentSvg({ markup }: { markup: string }) {
+  const clean = useMemo(() => sanitizeSvg(markup) ?? "", [markup]);
+  return <span className="h-9 w-9 text-neutral-800 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: clean }} />;
+}
+
+function RecentThumb({ payload, label }: { payload: InsertPayload; label: string }) {
+  switch (payload.kind) {
+    case "shape":
+      return <ShapeThumb shape={payload.shape} props={payload.props} size={36} />;
+    case "frame":
+      return <FrameThumb mask={payload.mask} box={38} />;
+    case "svg":
+      return <RecentSvg markup={payload.markup} />;
+    case "chart": {
+      const preset = payload.preset ? chartPreset(payload.preset) : undefined;
+      return preset ? <ChartThumb preset={preset} theme={payload.theme} w={48} h={34} /> : <span className="text-[10px]">{label}</span>;
+    }
+    default:
+      return <span className="line-clamp-2 px-1 text-center text-[10px] leading-tight text-neutral-600">{label}</span>;
+  }
+}
+
 function RecentRow() {
   const recents = useEditor((s) => s.recents);
   if (!recents.length) return null;
   return (
     <section aria-label="Recently used">
       <SectionTitle>Recently used</SectionTitle>
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]">
         {recents.map((r) => {
           const payload = r.payload as InsertPayload;
           return (
@@ -189,19 +229,12 @@ function RecentRow() {
               type="button"
               aria-label={`Add ${r.label} graphic to the canvas`}
               title={r.label}
+              data-recent={r.key}
               onClick={() => void insertAtCenter(payload, { key: r.key, label: r.label })}
               {...dragProps(payload)}
-              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
+              className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-100 text-neutral-800 transition-colors hover:bg-neutral-200"
             >
-              {payload.kind === "shape" ? (
-                <ShapeThumb shape={payload.shape} props={payload.props} size={36} />
-              ) : payload.kind === "frame" ? (
-                <FrameThumb mask={payload.mask} box={38} />
-              ) : payload.kind === "svg" ? (
-                <span className="h-8 w-8 text-neutral-800 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: payload.markup }} />
-              ) : (
-                <span className="text-xs">{r.label}</span>
-              )}
+              <RecentThumb payload={payload} label={r.label} />
             </button>
           );
         })}
@@ -210,275 +243,354 @@ function RecentRow() {
   );
 }
 
-function CategoryArt({ id }: { id: (typeof CATEGORIES)[number]["id"] }) {
-  if (id === "shapes")
-    return (
-      <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden>
-        <rect x="6" y="8" width="26" height="26" rx="6" fill="#8b5cf6" />
-        <circle cx="44" cy="22" r="13" fill="#f59e0b" />
-        <polygon points="20,58 34,34 48,58" fill="#10b981" />
-      </svg>
-    );
-  if (id === "frames")
-    return (
-      <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden>
-        <path d="M6 58 V30 A14 14 0 0 1 34 30 V58 Z" fill="#c4b5fd" />
-        <circle cx="47" cy="20" r="12" fill="#fda4af" />
-        <rect x="38" y="38" width="20" height="22" rx="2" fill="#ffffff" stroke="#a3a3a3" strokeWidth="1.5" />
-        <rect x="41" y="41" width="14" height="12" fill="#7dd3fc" />
-      </svg>
-    );
-  if (id === "lines")
-    return (
-      <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden fill="none" strokeLinecap="round" strokeWidth="4">
-        <path d="M8 16 H56" stroke="#0ea5e9" />
-        <path d="M8 32 H56" stroke="#f43f5e" strokeDasharray="6 6" />
-        <path d="M8 48 H48" stroke="#111827" />
-        <path d="M44 41 L54 48 L44 55" stroke="#111827" />
-      </svg>
-    );
+/** Category pills: a single-row, sideways-scrolling tab list (fixed height, no reflow). */
+function PillBar({ value, onChange, label }: { value: Pill; onChange: (p: Pill) => void; label: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Mouse wheels scroll the row sideways (only the row: never the drawer).
+  useEffect(() => {
+    const n = ref.current;
+    if (!n) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || n.scrollWidth <= n.clientWidth) return;
+      e.preventDefault();
+      n.scrollLeft += e.deltaY;
+    };
+    n.addEventListener("wheel", onWheel, { passive: false });
+    return () => n.removeEventListener("wheel", onWheel);
+  }, []);
+  // Keep the selected pill visible by moving the row's own scrollLeft (no scrollIntoView: it could scroll the drawer).
+  useLayoutEffect(() => {
+    const n = ref.current;
+    const pill = n?.querySelector<HTMLElement>(`[data-pill="${value}"]`);
+    if (!n || !pill) return;
+    const left = pill.offsetLeft; // the row is the pills' offsetParent (relative)
+    if (left < n.scrollLeft) n.scrollLeft = Math.max(0, left - 8);
+    else if (left + pill.offsetWidth > n.scrollLeft + n.clientWidth) n.scrollLeft = left + pill.offsetWidth - n.clientWidth + 8;
+  }, [value]);
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const i = ELEMENT_PILLS.findIndex((p) => p.id === value);
+    const next = ELEMENT_PILLS[(i + (e.key === "ArrowRight" ? 1 : -1) + ELEMENT_PILLS.length) % ELEMENT_PILLS.length];
+    onChange(next.id);
+    (e.currentTarget.querySelector(`[data-pill="${next.id}"]`) as HTMLElement | null)?.focus();
+  }
   return (
-    <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden fill="none" stroke="#7c3aed" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M32 10 l6 13 14 2 -10 10 2 14 -12 -7 -12 7 2 -14 -10 -10 14 -2z" />
-      <circle cx="14" cy="50" r="5" stroke="#10b981" />
-      <path d="M46 46 h10 v10 h-10z" stroke="#f59e0b" />
-    </svg>
+    <div ref={ref} role="tablist" aria-label={label} onKeyDown={onKeyDown} className="relative -mx-1 flex h-9 items-center gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {ELEMENT_PILLS.map((p) => (
+        <button
+          key={p.id}
+          role="tab"
+          type="button"
+          data-pill={p.id}
+          aria-selected={value === p.id}
+          tabIndex={value === p.id ? 0 : -1}
+          onClick={() => onChange(p.id)}
+          className={cx(
+            "h-8 shrink-0 rounded-full border px-3 text-[13px] font-medium transition-colors",
+            value === p.id ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100",
+          )}
+        >
+          {p.label}
+        </button>
+      ))}
+    </div>
   );
 }
+
+function SubHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <div className="mb-3 flex items-center gap-2">
+      <button type="button" aria-label="Go back" onClick={onBack} className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-neutral-100">
+        <ArrowLeft size={18} />
+      </button>
+      <h3 className="text-sm font-semibold">{title}</h3>
+    </div>
+  );
+}
+
+function Titled({ title, onSeeAll, children, seeAllLabel }: { title: string; onSeeAll?: () => void; children: React.ReactNode; seeAllLabel?: string }) {
+  return (
+    <section aria-label={title}>
+      <SectionTitle action={onSeeAll ? <SeeAll onClick={onSeeAll} label={seeAllLabel} /> : undefined}>{title}</SectionTitle>
+      {children}
+    </section>
+  );
+}
+
+function LinesGrid({ items }: { items: ShapePreset[] }) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {items.map((p) => (
+        <PresetTile key={p.id} preset={p} />
+      ))}
+    </div>
+  );
+}
+
+function ShapesGrid({ items, limit }: { items: ShapePreset[]; limit?: number }) {
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      {(limit ? items.slice(0, limit) : items).map((p) => (
+        <PresetTile key={p.id} preset={p} large />
+      ))}
+    </div>
+  );
+}
+
+const NoMatch = ({ what, query }: { what: string; query: string }) => <p className="text-sm text-neutral-500">No {what} match “{query}”.</p>;
 
 export function ElementsPanel() {
   const [view, setView] = useState<View>({ kind: "root" });
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<"all" | "shapes" | "lines" | "icons" | "frames">("all");
+  const [pill, setPillState] = useState<Pill>("all");
+  const rootRef = useRef<HTMLDivElement>(null);
   const searching = query.trim().length > 0;
+
+  // Switching pills starts the list at the top (the sticky header stays put).
+  const setPill = (p: Pill) => {
+    setPillState(p);
+    const body = rootRef.current?.closest("[data-rail-body]");
+    if (body) body.scrollTop = 0;
+  };
 
   const shapes = useMemo(() => SHAPE_PRESETS.filter((p) => p.section !== "Lines"), []);
   const lines = useMemo(() => SHAPE_PRESETS.filter((p) => p.section === "Lines"), []);
   const shapeHits = useMemo(() => searchPresets(query, shapes), [query, shapes]);
   const lineHits = useMemo(() => searchPresets(query, lines), [query, lines]);
-  const iconSearch = useIconSearch(searching || (view.kind === "category" && view.id === "icons") ? query : null);
   const frameHits = useMemo(() => searchFrames(query), [query]);
+  const graphicHits = useMemo(() => searchGraphics(query), [query]);
+  const stickerHits = useMemo(() => searchStickers(query), [query]);
+  // Icons load lazily: only where they are shown (Graphics, search All, the Icons view).
+  const wantIcons = view.kind === "icons" || (view.kind === "root" && (pill === "graphics" || (searching && pill === "all")));
+  const iconSearch = useIconSearch(wantIcons ? query : null);
+  const wantPhotos = view.kind === "photos" || (view.kind === "root" && (pill === "all" || pill === "photos"));
+  const photoSearch = usePhotoSearch(wantPhotos ? query : null);
 
-  const header =
-    view.kind === "category" ? (
-      <div className="mb-3 flex items-center gap-2">
-        <button
-          type="button"
-          aria-label="Go back"
-          onClick={() => {
-            setView({ kind: "root" });
-            setQuery("");
-          }}
-          className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-neutral-100"
-        >
-          <ArrowLeft size={18} />
-        </button>
-        <h3 className="text-sm font-semibold">{CATEGORIES.find((c) => c.id === view.id)!.label}</h3>
-      </div>
-    ) : null;
+  const onQuery = (v: string) => setQuery(v);
 
-  const search = (
-    <SearchBox
-      label={view.kind === "category" && view.id === "icons" ? "Search icons" : "Search elements"}
-      value={query}
-      onChange={(v) => {
-        setQuery(v);
-        setTab("all");
-      }}
-    />
-  );
-
-  // ---- Charts library (batch 4B-2)
+  // ---- Sub-views
   if (view.kind === "charts") return <ChartLibrary onBack={() => setView({ kind: "root" })} />;
 
-  // ---- Icons category: full searchable picker
-  if (view.kind === "category" && view.id === "icons") {
+  if (view.kind === "photos") {
     return (
       <div className="space-y-3">
-        {header}
-        {search}
+        <SubHeader title="Photos" onBack={() => { setView({ kind: "root" }); setQuery(""); }} />
+        <SearchBox label="Search photos" value={query} onChange={onQuery} />
+        <TopicChips active={query} onPick={(t) => setQuery(t)} />
+        <p className="text-xs text-neutral-500">Click to add (or fill the selected frame or grid slot). Drag onto the page, a frame or a grid slot.</p>
+        <PhotoGrid search={photoSearch} />
+      </div>
+    );
+  }
+
+  if (view.kind === "icons") {
+    return (
+      <div className="space-y-3">
+        <SubHeader title="Icons" onBack={() => { setView({ kind: "root" }); setQuery(""); }} />
+        <SearchBox label="Search icons" value={query} onChange={onQuery} />
         <IconGrid search={iconSearch} />
+        <StockIconResults query={query} />
       </div>
     );
   }
 
-  // ---- Frames category
-  if (view.kind === "category" && view.id === "frames") {
-    return (
-      <div className="space-y-4">
-        {header}
-        {search}
-        <p className="text-xs text-neutral-500">Add a frame, then drop a photo onto it (or select it and click an upload). Double-click a filled frame to reposition the photo.</p>
-        {frameHits.length ? <FramesGrid items={frameHits} cols={3} /> : <p className="text-sm text-neutral-500">No frames match “{query}”.</p>}
-      </div>
-    );
-  }
+  const openPhotos = () => setView({ kind: "photos" });
+  const openIcons = () => setView({ kind: "icons" });
 
-  // ---- Shapes / Lines category
-  if (view.kind === "category") {
-    const list = view.id === "lines" ? lines : shapes;
-    const hits = searching ? searchPresets(query, list) : null;
-    return (
-      <div className="space-y-4">
-        {header}
-        {search}
-        {hits ? (
-          hits.length ? (
-            <div className="grid grid-cols-3 gap-2">
-              {hits.map((p) => (
-                <PresetTile key={p.id} preset={p} large />
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-neutral-500">No matches for “{query}”.</p>
-          )
-        ) : view.id === "lines" ? (
-          <div className="grid grid-cols-2 gap-2">
-            {lines.map((p) => (
-              <PresetTile key={p.id} preset={p} />
-            ))}
-          </div>
-        ) : (
+  const header = (
+    <div className="sticky top-0 z-[1] -mx-4 space-y-2 bg-white px-4 pb-2 pt-0.5">
+      <SearchBox label="Search elements" value={query} onChange={onQuery} placeholder="Search elements" />
+      <PillBar value={pill} onChange={setPill} label={searching ? "Result type" : "Element categories"} />
+    </div>
+  );
+
+  const iconsBlock = (limit?: number) => (
+    <Titled title="Icons" onSeeAll={openIcons} seeAllLabel="See all icons">
+      <IconGrid search={iconSearch} limit={limit} />
+    </Titled>
+  );
+
+  let body: React.ReactNode;
+  if (!searching) {
+    // ---------------------------------------------------------------- browse
+    switch (pill) {
+      case "all":
+        body = (
           <>
             <RecentRow />
-            {SHAPE_SECTIONS.map((sec) => (
-              <Section key={sec} title={sec} items={shapes.filter((p) => p.section === sec)} />
-            ))}
+            <Titled title="Graphics" onSeeAll={() => setPill("graphics")} seeAllLabel="See all graphics">
+              <GraphicGrid items={GRAPHIC_SAMPLER} />
+            </Titled>
+            <Titled title="Photos" onSeeAll={openPhotos}>
+              <PhotoGrid search={photoSearch} limit={4} />
+            </Titled>
+            <Section title="Basic shapes" items={shapes.filter((p) => p.section === "Basic shapes")} onSeeAll={() => setPill("shapes")} />
+            <Section title="Lines" items={lines} limit={4} onSeeAll={() => setPill("lines")} />
+            <Titled title="Frames" onSeeAll={() => setPill("frames")} seeAllLabel="See all frames">
+              <FramesGrid items={FRAME_MASKS} />
+            </Titled>
+            <Titled title="Stickers" onSeeAll={() => setPill("stickers")} seeAllLabel="See all stickers">
+              <StickerGrid items={STICKERS} limit={4} />
+            </Titled>
+            <TablesSection />
+            <GridsSection />
+            <ChartsSection onSeeAll={() => setView({ kind: "charts" })} />
+            <p className="text-xs text-neutral-500">
+              Tip: hold <kbd className="rounded border px-1">Shift</kbd> while resizing to keep proportions, and <kbd className="rounded border px-1">Alt</kbd> while dragging to turn off snapping.
+            </p>
           </>
-        )}
-      </div>
-    );
+        );
+        break;
+      case "graphics":
+        body = (
+          <>
+            <RecentRow />
+            <GraphicCategories />
+            {iconsBlock(18)}
+          </>
+        );
+        break;
+      case "photos":
+        body = (
+          <>
+            <TopicChips active={query} onPick={(t) => setQuery(t)} />
+            <PhotoGrid search={photoSearch} />
+          </>
+        );
+        break;
+      case "shapes":
+        body = SHAPE_SECTIONS.map((sec) => <Section key={sec} title={sec} items={shapes.filter((p) => p.section === sec)} />);
+        break;
+      case "lines":
+        body = (
+          <Titled title="Lines">
+            <LinesGrid items={lines} />
+          </Titled>
+        );
+        break;
+      case "frames":
+        body = (
+          <>
+            <p className="text-xs text-neutral-500">Add a frame, then drop a photo or graphic onto it (or select it and click an upload). Double-click a filled frame to reposition.</p>
+            <FramesGrid items={FRAME_MASKS} cols={3} />
+          </>
+        );
+        break;
+      case "grids":
+        body = (
+          <>
+            <GridsSection />
+            <TablesSection />
+          </>
+        );
+        break;
+      case "charts":
+        body = <ChartLibraryBody query="" />;
+        break;
+      case "stickers":
+        body = (
+          <Titled title="Animated stickers">
+            <p className="mb-2 text-xs text-neutral-500">Stickers come with an animation that plays in Present, view-only links and GIF export.</p>
+            <StickerGrid items={STICKERS} />
+          </Titled>
+        );
+        break;
+    }
+  } else {
+    // ---------------------------------------------------------------- search results
+    const charts = chartHitCount(query);
+    const grids = gridHits(query).length + tableHits(query).length;
+    const iconCount = iconSearch.results?.length ?? 0;
+    const none = (n: number, what: string) => (n ? null : <NoMatch what={what} query={query} />);
+    switch (pill) {
+      case "all": {
+        const total = graphicHits.length + stickerHits.length + photoSearch.items.length + shapeHits.length + lineHits.length + frameHits.length + grids + charts + iconCount;
+        body = (
+          <>
+            {graphicHits.length > 0 && (
+              <Titled title="Graphics" onSeeAll={() => setPill("graphics")} seeAllLabel="See all graphics">
+                <GraphicGrid items={graphicHits} limit={8} />
+              </Titled>
+            )}
+            {stickerHits.length > 0 && (
+              <Titled title="Stickers" onSeeAll={() => setPill("stickers")} seeAllLabel="See all stickers">
+                <StickerGrid items={stickerHits} limit={4} />
+              </Titled>
+            )}
+            <Titled title="Photos" onSeeAll={() => setPill("photos")}>
+              <PhotoGrid search={photoSearch} limit={4} />
+            </Titled>
+            {shapeHits.length > 0 && (
+              <Titled title="Shapes" onSeeAll={shapeHits.length > 9 ? () => setPill("shapes") : undefined} seeAllLabel="See all shapes">
+                <ShapesGrid items={shapeHits} limit={9} />
+              </Titled>
+            )}
+            {lineHits.length > 0 && <Section title="Lines" items={lineHits} limit={4} onSeeAll={() => setPill("lines")} />}
+            {iconCount > 0 && iconsBlock(12)}
+            {frameHits.length > 0 && (
+              <Titled title="Frames" onSeeAll={() => setPill("frames")} seeAllLabel="See all frames">
+                <FramesGrid items={frameHits.slice(0, 4)} />
+              </Titled>
+            )}
+            <GridsSection query={query} />
+            <TablesSection query={query} />
+            {charts > 0 && (
+              <Titled title="Charts" onSeeAll={() => setPill("charts")} seeAllLabel="See all charts">
+                <ChartResults query={query} limit={6} />
+              </Titled>
+            )}
+            {total === 0 && !iconSearch.loading && <NoMatch what="elements" query={query} />}
+          </>
+        );
+        break;
+      }
+      case "graphics":
+        body = (
+          <>
+            {graphicHits.length ? <GraphicCategories items={graphicHits} /> : <NoMatch what="graphics" query={query} />}
+            {iconsBlock()}
+            <StockIconResults query={query} />
+          </>
+        );
+        break;
+      case "photos":
+        body = <PhotoGrid search={photoSearch} />;
+        break;
+      case "shapes":
+        body = shapeHits.length ? <ShapesGrid items={shapeHits} /> : <NoMatch what="shapes" query={query} />;
+        break;
+      case "lines":
+        body = lineHits.length ? <LinesGrid items={lineHits} /> : <NoMatch what="lines" query={query} />;
+        break;
+      case "frames":
+        body = frameHits.length ? <FramesGrid items={frameHits} cols={3} /> : <NoMatch what="frames" query={query} />;
+        break;
+      case "grids":
+        body = (
+          <>
+            <GridsSection query={query} />
+            <TablesSection query={query} />
+            {none(grids, "grids or tables")}
+          </>
+        );
+        break;
+      case "charts":
+        body = charts ? <ChartLibraryBody query={query} /> : <NoMatch what="charts" query={query} />;
+        break;
+      case "stickers":
+        body = stickerHits.length ? <StickerGrid items={stickerHits} /> : <NoMatch what="stickers" query={query} />;
+        break;
+    }
   }
 
-  // ---- Root: search results
-  if (searching) {
-    const tabs = [
-      { id: "all", label: "All" },
-      { id: "shapes", label: "Shapes" },
-      { id: "lines", label: "Lines" },
-      { id: "icons", label: "Icons" },
-      { id: "frames", label: "Frames" },
-    ] as const;
-    return (
-      <div className="space-y-3">
-        {search}
-        <div role="tablist" aria-label="Result type" className="flex gap-4 border-b border-neutral-200 text-sm">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              type="button"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={cx("-mb-px border-b-2 pb-2", tab === t.id ? "border-violet-600 font-semibold text-neutral-900" : "border-transparent text-neutral-600")}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div role="tabpanel" aria-label={tabs.find((t) => t.id === tab)!.label} className="space-y-4">
-          {(tab === "all" || tab === "shapes") && shapeHits.length > 0 && (
-            <>
-              <div className="grid grid-cols-3 gap-2">
-                {(tab === "all" ? shapeHits.slice(0, 9) : shapeHits).map((p) => (
-                  <PresetTile key={p.id} preset={p} large />
-                ))}
-              </div>
-              {tab === "all" && shapeHits.length > 9 && (
-                <button type="button" onClick={() => setTab("shapes")} className="w-full rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50">
-                  See all Shapes
-                </button>
-              )}
-            </>
-          )}
-          {(tab === "all" || tab === "lines") && lineHits.length > 0 && (
-            <Section title="Lines" items={lineHits} limit={tab === "all" ? 4 : 99} onSeeAll={tab === "all" ? () => setTab("lines") : undefined} />
-          )}
-          {(tab === "all" || tab === "icons") && (
-            <section aria-label="Icons">
-              {tab === "all" && (
-                <SectionTitle
-                  action={
-                    <button type="button" className="text-xs font-medium text-neutral-600 hover:text-neutral-900" onClick={() => setTab("icons")}>
-                      See all
-                    </button>
-                  }
-                >
-                  Icons
-                </SectionTitle>
-              )}
-              <IconGrid search={iconSearch} limit={tab === "all" ? 12 : undefined} />
-            </section>
-          )}
-          {(tab === "all" || tab === "frames") && frameHits.length > 0 && (
-            <section aria-label="Frames">
-              {tab === "all" && (
-                <SectionTitle
-                  action={
-                    <button type="button" className="text-xs font-medium text-neutral-600 hover:text-neutral-900" onClick={() => setTab("frames")}>
-                      See all
-                    </button>
-                  }
-                >
-                  Frames
-                </SectionTitle>
-              )}
-              <FramesGrid items={tab === "all" ? frameHits.slice(0, 4) : frameHits} />
-            </section>
-          )}
-          {tab === "frames" && !frameHits.length && <p className="text-sm text-neutral-500">No frames match “{query}”.</p>}
-          {tab !== "icons" && tab !== "frames" && !shapeHits.length && !lineHits.length && !frameHits.length && iconSearch.results?.length === 0 && (
-            <p className="text-sm text-neutral-500">No elements match “{query}”.</p>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // ---- Root: browse
   return (
-    <div className="space-y-4">
-      {search}
-      <RecentRow />
-      <section aria-label="Browse categories">
-        <SectionTitle>Browse categories</SectionTitle>
-        <div className="grid grid-cols-3 gap-3">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setView({ kind: "category", id: c.id })}
-              className="flex flex-col items-center gap-1.5 rounded-xl p-2 text-xs text-neutral-700 hover:bg-neutral-100"
-            >
-              <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-neutral-100">
-                <CategoryArt id={c.id} />
-              </span>
-              {c.label}
-            </button>
-          ))}
-        </div>
-      </section>
-      <Section title="Basic shapes" items={shapes.filter((p) => p.section === "Basic shapes")} onSeeAll={() => setView({ kind: "category", id: "shapes" })} />
-      <Section title="Lines" items={lines} limit={4} onSeeAll={() => setView({ kind: "category", id: "lines" })} />
-      <section aria-label="Frames">
-        <SectionTitle
-          action={
-            <button type="button" className="text-xs font-medium text-neutral-600 hover:text-neutral-900" onClick={() => setView({ kind: "category", id: "frames" })}>
-              See all
-            </button>
-          }
-        >
-          Frames
-        </SectionTitle>
-        <FramesGrid items={FRAME_MASKS} />
-      </section>
-      <TablesSection />
-      <GridsSection />
-      <ChartsSection onSeeAll={() => setView({ kind: "charts" })} />
-      <p className="text-xs text-neutral-500">
-        Tip: hold <kbd className="rounded border px-1">Shift</kbd> while resizing a shape to keep its proportions, and hold{" "}
-        <kbd className="rounded border px-1">Alt</kbd> while dragging to turn off snapping.
-      </p>
+    <div ref={rootRef} className="space-y-4" data-elements-pill={pill}>
+      {header}
+      <div id="elements-results" aria-label={`${ELEMENT_PILLS.find((p) => p.id === pill)!.label} elements`} role="group" className="space-y-5">
+        {body}
+      </div>
     </div>
   );
 }

@@ -12,7 +12,9 @@ import {
   FileJson,
   FileText,
   FileUp,
+  Film,
   Link2,
+  PenTool,
   Loader2,
   Play,
   Presentation as PptIcon,
@@ -22,6 +24,9 @@ import { useEditor } from "@/store/editor";
 import { describePages } from "@/lib/exportFormats";
 import { writePreviewSnapshot } from "@/lib/viewSource";
 import type { ExportFormat, ExportProgress, PdfPreset } from "@/lib/export";
+import { DEFAULT_GIF, GIF_FPS, GIF_HOLD_MAX, GIF_HOLD_MIN, GIF_MAX_FRAMES, GIF_WIDTHS, planGif } from "@/lib/gifExport";
+import { creditLine } from "@/lib/stock";
+import type { MediaCredit } from "@/lib/schema";
 import { ScaledPage } from "./PageView";
 import { cx } from "./ui";
 import { importDocumentFromFile } from "./docActions";
@@ -40,6 +45,8 @@ const FORMATS: { id: ExportFormat; label: string; desc: string; badge?: string; 
   { id: "pptx", label: "PPTX", desc: "Editable PowerPoint / Keynote deck", Icon: PptIcon },
   { id: "png", label: "PNG", desc: "Sharp graphics, optional transparency", Icon: FileImage },
   { id: "jpg", label: "JPG", desc: "Small photos for sharing", Icon: FileImage },
+  { id: "svg", label: "SVG", desc: "Vector graphics: sharp at any size, editable text", Icon: PenTool },
+  { id: "gif", label: "GIF", desc: "Animated slides as a short looping clip", Icon: Film },
   { id: "json", label: "JSON", desc: "Editable Easel backup of the whole design", Icon: FileJson },
 ];
 
@@ -377,6 +384,10 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
   const [quality, setQuality] = useState(85);
   const [transparent, setTransparent] = useState(false);
   const [preset, setPreset] = useState<PdfPreset>("compressed");
+  const [gifWidth, setGifWidth] = useState<number>(DEFAULT_GIF.width);
+  const [gifFps, setGifFps] = useState<number>(DEFAULT_GIF.fps);
+  const [gifHold, setGifHold] = useState(DEFAULT_GIF.hold);
+  const [gifLoop, setGifLoop] = useState(true);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
@@ -396,7 +407,15 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
       const { exportDesign, downloadBlob } = await import("@/lib/export");
       const res = await exportDesign(
         useEditor.getState().doc,
-        { format, pages: validPages, scale, quality: quality / 100, transparent, pdfPreset: preset },
+        {
+          format,
+          pages: validPages,
+          scale: format === "svg" ? 1 : scale,
+          quality: quality / 100,
+          transparent,
+          pdfPreset: preset,
+          gif: { width: gifWidth, fps: gifFps, hold: gifHold, loop: gifLoop },
+        },
         { onProgress: setProgress, signal: ctrl.signal },
       );
       downloadBlob(res.filename, res.blob);
@@ -452,6 +471,18 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
           </>
         )}
 
+        {format === "svg" && (
+          <>
+            <Switch label="Transparent background" checked={transparent} onChange={setTransparent} hint="Leaves out the page background" />
+            <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600">
+              Shapes, icons, charts, tables and drawings stay vectors, and text stays real, selectable text with its fonts embedded. Photos are embedded; shadows, text effects and
+              colour-adjusted images are embedded as sharp pictures. Several pages download as a .zip of SVG files.
+            </p>
+          </>
+        )}
+
+        {format === "gif" && <GifOptions pages={validPages} width={gifWidth} setWidth={setGifWidth} fps={gifFps} setFps={setGifFps} hold={gifHold} setHold={setGifHold} loop={gifLoop} setLoop={setGifLoop} />}
+
         {format === "pptx" && (
           <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600">
             Text boxes and basic shapes stay editable in PowerPoint and Keynote. Images, frames, drawings, gradients and curved or styled text are placed as high-resolution pictures. Page notes become speaker notes.
@@ -460,6 +491,7 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
         {format === "json" && <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600">A complete, editable backup of every page. Import it again from Share → Import JSON or File → Import JSON.</p>}
 
         {format !== "json" && pageCount > 1 && <PageSelector selected={validPages} onChange={setPages} />}
+        {format !== "json" && <MediaCredits pages={validPages} />}
 
         {error && (
           <p role="alert" className="text-sm text-red-600">
@@ -507,6 +539,95 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
         )}
       </div>
     </div>
+  );
+}
+
+function Segmented<T extends number>({ label, options, value, onChange, render }: { label: string; options: readonly T[]; value: T; onChange: (v: T) => void; render: (v: T) => string }) {
+  return (
+    <div>
+      <p className="mb-1.5 text-sm font-medium">{label}</p>
+      <div role="radiogroup" aria-label={label} className="grid gap-1 rounded-lg bg-neutral-100 p-1" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+        {options.map((o) => (
+          <button
+            key={o}
+            type="button"
+            role="radio"
+            aria-checked={o === value}
+            onClick={() => onChange(o)}
+            className={cx("rounded-md py-1.5 text-xs", o === value ? "bg-white font-semibold shadow-sm" : "text-neutral-600 hover:text-neutral-900")}
+          >
+            {render(o)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function GifOptions(props: {
+  pages: number[];
+  width: number;
+  setWidth: (n: number) => void;
+  fps: number;
+  setFps: (n: number) => void;
+  hold: number;
+  setHold: (n: number) => void;
+  loop: boolean;
+  setLoop: (b: boolean) => void;
+}) {
+  const doc = useEditor((s) => s.doc);
+  const plan = useMemo(
+    () => planGif(props.pages.map((i) => doc.pages[i]).filter(Boolean), doc.size, { width: props.width, fps: props.fps, hold: props.hold, loop: props.loop }),
+    [doc, props.pages, props.width, props.fps, props.hold, props.loop],
+  );
+  return (
+    <>
+      <Segmented label="Width" options={GIF_WIDTHS} value={props.width as (typeof GIF_WIDTHS)[number]} onChange={props.setWidth} render={(w) => `${w}px`} />
+      <Segmented label="Frame rate" options={GIF_FPS} value={props.fps as (typeof GIF_FPS)[number]} onChange={props.setFps} render={(f) => `${f} fps`} />
+      <Range label="Seconds on each page" min={GIF_HOLD_MIN} max={GIF_HOLD_MAX} step={0.5} value={props.hold} onChange={props.setHold} display={`${props.hold.toFixed(1)} s`} />
+      <Switch label="Loop forever" checked={props.loop} onChange={props.setLoop} />
+      <p aria-label="GIF summary" className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600">
+        {plan.frames} frame{plan.frames === 1 ? "" : "s"} · {plan.width} × {plan.height} px · {(plan.durationMs / 1000).toFixed(1)} s per loop
+        {plan.reduced ? ` · frame rate lowered to ${plan.fps} fps to stay under ${GIF_MAX_FRAMES} frames` : ""}. Pages play their entrance animations, then hold. Rendered in this
+        browser; nothing is saved until you download.
+      </p>
+    </>
+  );
+}
+
+/** Attribution for stock media used on the pages being exported (batch 4D §2). */
+function MediaCredits({ pages }: { pages: number[] }) {
+  const doc = useEditor((s) => s.doc);
+  const credits = useMemo(() => {
+    const seen = new Map<string, MediaCredit>();
+    for (const i of pages)
+      for (const el of doc.pages[i]?.elements ?? []) {
+        const list = el.type === "image" ? [el.credit] : el.type === "frame" ? [el.image?.credit] : el.type === "grid" ? el.slots.map((s) => s?.credit) : [];
+        for (const c of list) if (c && c.provider !== "curated") seen.set(creditLine(c), c);
+      }
+    return [...seen.entries()];
+  }, [doc, pages]);
+  if (!credits.length) return null;
+  return (
+    <details className="rounded-lg border border-neutral-200 p-3 text-xs text-neutral-600">
+      <summary className="cursor-pointer font-medium text-neutral-800">Media credits ({credits.length})</summary>
+      <p className="mt-1">These stock items are openly licensed; credit them where you publish this design.</p>
+      <ul className="mt-2 space-y-1">
+        {credits.map(([line, c]) => (
+          <li key={line}>
+            {line}
+            {c.sourceUrl && (
+              <>
+                {" "}
+                <a href={c.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="underline">
+                  source
+                </a>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

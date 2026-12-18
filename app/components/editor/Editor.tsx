@@ -16,7 +16,9 @@ import { PresentMode } from "./PresentMode";
 import { DOC_STORAGE_KEY as STORAGE_KEY } from "@/lib/viewSource";
 import { GridView } from "./GridView";
 import { CommentCard } from "./CommentCard";
-import { DEFAULT_VIEW, type ViewPrefs } from "@/store/editor";
+import { FindReplaceBar } from "./FindReplaceBar";
+import { DEFAULT_VIEW, RECENTS_MAX, type ViewPrefs } from "@/store/editor";
+import { RECENTS_STORAGE_KEY, mergeRecents, parseRecents, serializeRecents } from "@/lib/recents";
 
 const VIEW_KEY = "easel:view:v1";
 
@@ -37,6 +39,26 @@ function useViewPrefs() {
     }
     return useEditor.subscribe((s, prev) => {
       if (s.view !== prev.view) localStorage.setItem(VIEW_KEY, JSON.stringify(s.view));
+    });
+  }, []);
+}
+
+/** Batch 4E-1: Elements › Recently used persists per browser (validated on load). */
+function useRecentsPersistence() {
+  useEffect(() => {
+    try {
+      const stored = parseRecents(localStorage.getItem(RECENTS_STORAGE_KEY), RECENTS_MAX);
+      if (stored.length) useEditor.setState((s) => ({ recents: mergeRecents(s.recents, stored, RECENTS_MAX) }));
+    } catch {
+      /* storage unavailable */
+    }
+    return useEditor.subscribe((s, prev) => {
+      if (s.recents === prev.recents) return;
+      try {
+        localStorage.setItem(RECENTS_STORAGE_KEY, serializeRecents(s.recents));
+      } catch {
+        /* quota / private mode: recents stay in memory */
+      }
     });
   }, []);
 }
@@ -100,6 +122,7 @@ export default function Editor() {
   const gridView = useEditor((s) => s.gridView);
   useShortcuts();
   useViewPrefs();
+  useRecentsPersistence();
   useLocalAutosave();
   useConsistency();
 
@@ -121,6 +144,7 @@ export default function Editor() {
             <ContextToolbar />
             <Stage />
             <CommentCard />
+            <FindReplaceBar />
             <DrawDock />
             {showStrip && <PageStrip />}
           </main>

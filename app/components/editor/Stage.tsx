@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useActivePage, useEditor, getActivePage } from "@/store/editor";
 import { PageView } from "./PageView";
 import { SelectionOverlay } from "./SelectionOverlay";
@@ -14,7 +15,7 @@ import { CHART_TYPES } from "@/lib/chart";
 import { enterSlotPan, fillSlot, gridSlotAt, startCellEdit, tableCellAt } from "./dataActions";
 import { isImageSrcAllowed } from "@/lib/io";
 import { getMediaStore } from "@/lib/media";
-import type { ChartTypeName, FrameMaskKind, ShapeElement } from "@/lib/schema";
+import { ElementAnimationSchema, MediaCreditSchema, type AnimationKindName, type ChartTypeName, type FrameMaskKind, type MediaCredit, type ShapeElement } from "@/lib/schema";
 import { frameLayout } from "@/lib/frames";
 import { panFocus } from "@/lib/imageFilters";
 import { enterPan, fillFrame, frameAt, startCrop } from "./imageActions";
@@ -30,8 +31,18 @@ export type InsertPayload =
   | { kind: "shape"; shape: ShapeElement["shape"]; props?: Partial<ShapeElement> }
   | { kind: "text"; preset: TextPreset; family?: string; text?: string }
   | { kind: "pairing"; id: string }
-  | { kind: "svg"; markup: string; name?: string; strokeWidth?: number; recolor?: boolean }
-  | { kind: "image"; src: string; width: number; height: number }
+  | {
+      kind: "svg";
+      markup: string;
+      name?: string;
+      strokeWidth?: number;
+      recolor?: boolean;
+      /** Batch 4E-1: width / height of the artwork (graphics are not all square). */
+      aspect?: number;
+      /** Batch 4E-1: stickers insert with an element animation. */
+      animation?: AnimationKindName;
+    }
+  | { kind: "image"; src: string; width: number; height: number; name?: string; credit?: MediaCredit }
   | { kind: "frame"; mask: FrameMaskKind }
   | { kind: "table"; preset: string }
   | { kind: "grid"; layout: string }
@@ -39,12 +50,22 @@ export type InsertPayload =
 
 const PAD = 48;
 
+/** A sanitized graphic as an embedded SVG picture (for frames and grid slots). */
+function svgImagePayload(markup: string, aspect = 1, name?: string): Extract<InsertPayload, { kind: "image" }> {
+  const a = Math.min(8, Math.max(0.125, aspect || 1));
+  const width = a >= 1 ? 800 : Math.round(800 * a);
+  const height = a >= 1 ? Math.round(800 / a) : 800;
+  const sized = markup.replace(/^<svg\b/, `<svg width="${width}" height="${height}"`);
+  const doc = sized.includes("xmlns=") ? sized : sized.replace(/^<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return { kind: "image", src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(doc)}`, width, height, name };
+}
+
 /**
  * Insert a panel item centred at (cx, cy) as one history step. Text in a web
  * font waits for the face to load (document.fonts.ready) so the first render
  * and auto-height measure use the real metrics.
  */
-export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: number): Promise<void> {
+export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: number, opts: { drop?: boolean } = {}): Promise<void> {
   const { doc, addElement, addElements } = useEditor.getState();
   switch (payload.kind) {
     case "shape":
@@ -66,7 +87,20 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
     }
     case "svg": {
       const markup = sanitizeSvg(payload.markup);
-      if (markup) addElement(createSvg(markup, cx, cy, { name: payload.name, strokeWidth: payload.strokeWidth, recolor: payload.recolor }));
+      if (!markup) return;
+      // Batch 4E-1: a (static) multi-colour graphic *dropped* on a grid slot or frame fills it as a
+      // picture; click-to-add always adds a graphic, even over a frame.
+      if (opts.drop && payload.recolor === false && !payload.animation) {
+        const target = gridSlotAt(cx, cy) ? "slot" : frameAt(cx, cy) ? "frame" : null;
+        if (target) {
+          const img = svgImagePayload(markup, payload.aspect, payload.name);
+          void insertPayloadAt(img, cx, cy);
+          return;
+        }
+      }
+      const el = createSvg(markup, cx, cy, { name: payload.name, strokeWidth: payload.strokeWidth, recolor: payload.recolor, aspect: payload.aspect });
+      const anim = payload.animation ? ElementAnimationSchema.safeParse({ kind: payload.animation }) : null;
+      addElement(anim?.success && anim.data.kind !== "none" ? { ...el, animation: anim.data } : el);
       return;
     }
     case "table": {
@@ -88,10 +122,12 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
     }
     case "image": {
       if (!isImageSrcAllowed(payload.src)) return;
+      // Payloads can come from drag & drop data: keep only a valid credit.
+      const credit: MediaCredit | undefined = payload.credit ? MediaCreditSchema.safeParse(payload.credit).data : undefined;
       // Dropping an image on a grid slot fills that slot.
       const slot = gridSlotAt(cx, cy);
       if (slot) {
-        fillSlot(slot.id, slot.index, payload);
+        fillSlot(slot.id, slot.index, { ...payload, credit });
         useEditor.getState().select([slot.id]);
         useEditor.getState().setSlotSel({ id: slot.id, index: slot.index });
         return;
@@ -99,11 +135,12 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
       // Dropping an image on a frame fills the frame instead of adding a new element.
       const frame = frameAt(cx, cy);
       if (frame) {
-        fillFrame(frame.id, payload);
+        fillFrame(frame.id, { ...payload, credit });
         useEditor.getState().select([frame.id]);
         return;
       }
-      addElement(createImage(payload.src, payload.width, payload.height, cx, cy, doc.size.width, doc.size.height));
+      const img = createImage(payload.src, payload.width, payload.height, cx, cy, doc.size.width, doc.size.height);
+      addElement({ ...img, ...(payload.name ? { name: payload.name.slice(0, 200) } : {}), ...(credit ? { credit } : {}) });
       return;
     }
     case "frame":
@@ -143,11 +180,20 @@ export function Stage() {
     useEditor.getState().setZoom(Math.max(0.05, Math.floor(z * 100) / 100));
   }, []);
 
+  // The viewport size only feeds the rulers: the page backdrop is sized in CSS
+  // (min 100%), so a drawer open/close re-centres the page in the same layout
+  // pass with no observer round-trip. Unchanged sizes are ignored, and a real
+  // change commits before paint so the rulers never lag the page by a frame.
   useLayoutEffect(() => {
     const el = scrollRef.current!;
-    const ro = new ResizeObserver(() => setViewport({ w: el.clientWidth, h: el.clientHeight }));
+    const read = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setViewport((v) => (v.w === w && v.h === h ? v : { w, h }));
+    };
+    const ro = new ResizeObserver(() => flushSync(read));
     ro.observe(el);
-    setViewport({ w: el.clientWidth, h: el.clientHeight });
+    read();
     return () => ro.disconnect();
   }, []);
 
@@ -448,7 +494,7 @@ export function Stage() {
     const raw = e.dataTransfer.getData(DND_MIME);
     if (raw) {
       try {
-        void insertPayloadAt(JSON.parse(raw) as InsertPayload, x, y);
+        void insertPayloadAt(JSON.parse(raw) as InsertPayload, x, y, { drop: true });
       } catch {
         /* ignore malformed payload */
       }
@@ -468,8 +514,6 @@ export function Stage() {
 
   const scaledW = size.width * zoom;
   const scaledH = size.height * zoom;
-  const innerW = Math.max(viewport.w, scaledW + PAD * 2);
-  const innerH = Math.max(viewport.h, scaledH + PAD * 2);
 
   return (
     <div ref={wrapRef} className="relative flex min-h-0 flex-1 flex-col">
@@ -477,7 +521,7 @@ export function Stage() {
       <CopyStyleChip />
       <div
         ref={scrollRef}
-        className="relative min-h-0 flex-1 overflow-auto bg-neutral-200/70"
+        className="relative min-h-0 flex-1 overflow-auto bg-neutral-200/70 [overflow-anchor:none]"
         style={showRulers ? { marginLeft: RULER, marginTop: RULER } : undefined}
         onDragOver={onDragOver}
         onDrop={onDrop}
@@ -490,7 +534,7 @@ export function Stage() {
           }
         }}
       >
-        <div data-stage-backdrop="1" className="flex items-center justify-center" style={{ width: innerW, height: innerH }}>
+        <div data-stage-backdrop="1" className="flex items-center justify-center" style={{ width: scaledW + PAD * 2, height: scaledH + PAD * 2, minWidth: "100%", minHeight: "100%" }}>
           <div
             ref={pageRef}
             role="group"
