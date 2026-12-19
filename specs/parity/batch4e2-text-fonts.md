@@ -49,6 +49,8 @@ Recently used / Document fonts / Brand Kit / Uploaded fonts / All fonts
   pairings only.
 - Not done: "More options for X font", script/language filters, mood filters (Corporate, Vintage …),
   Pro-only fonts.
+- Batch 4E-3 extends the catalogue beyond these 44 families with a lazy Google Fonts manifest (~1,200
+  families) and lightweight subset previews: see `batch4e3-font-catalogue.md`.
 
 ## 2. Live preview and undo granularity
 

@@ -15,7 +15,7 @@
  */
 import { CUSTOM_FONT_MAX_BYTES, CUSTOM_FONT_NAME, CUSTOM_FONTS_MAX, CustomFontSchema } from "./schema";
 import type { z } from "zod";
-import { findFont } from "./fonts";
+import { findFont, setShadowedFamilies } from "./fonts";
 
 export type CustomFont = z.infer<typeof CustomFontSchema>;
 export type FontFormat = CustomFont["format"];
@@ -144,6 +144,8 @@ export function isCustomFontStack(stack: string): boolean {
  */
 export function syncCustomFonts(fonts: CustomFont[] | undefined): void {
   registry = (fonts ?? []).filter(isIntactFont);
+  // Batch 4E-3: an upload named like an extended-catalogue font keeps precedence over it.
+  setShadowedFamilies(registry.map((f) => f.family));
   if (typeof document === "undefined" || !("fonts" in document) || typeof FontFace === "undefined") return;
   const keep = new Set(registry.map((f) => f.id));
   for (const [id, face] of registered)

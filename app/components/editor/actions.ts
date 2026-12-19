@@ -3,7 +3,7 @@
 import { getSelectedElements, useEditor } from "@/store/editor";
 import type { EditorElement, TextEffectKind, TextElement } from "@/lib/schema";
 import { makeEffect } from "@/lib/schema";
-import { fontStack, hasBold, hasItalic, loadFont, nearestWeight, primaryFamily, stepFontSize } from "@/lib/fonts";
+import { ensureFontKnown, fontStack, hasBold, hasItalic, loadFont, nearestWeight, primaryFamily, stepFontSize } from "@/lib/fonts";
 import { applyTextCase, type TextCase } from "@/lib/textCase";
 import { setListType, type ListType } from "@/lib/lists";
 
@@ -58,6 +58,7 @@ export function applyColor(color: string, opts?: { coalesce?: string }) {
 export async function applyFont(family: string, weight?: number) {
   const targets = selectedText();
   if (!targets.length) return;
+  await ensureFontKnown(family); // Batch 4E-3: extended-catalogue families need the manifest for their fallback/weights
   const stack = fontStack(family);
   await Promise.all(targets.map((t) => loadFont(stack, nearestWeight(stack, weight ?? t.fontWeight), t.italic && hasItalic(stack))));
   const ids = targets.map((t) => t.id);

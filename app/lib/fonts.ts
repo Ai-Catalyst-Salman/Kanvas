@@ -3,6 +3,11 @@
  * loader. One stylesheet per family declares every weight; the browser only
  * downloads glyph files for faces that are actually used. Callers await
  * `loadFont()` (which ends with `document.fonts.ready`) before measuring.
+ *
+ * Batch 4E-3: the 44 bundled families are always available synchronously; the
+ * extended open-source Google Fonts catalogue (~1,200 families) is a static
+ * manifest loaded on demand (see "extended catalogue" below). Drawer rows use
+ * tiny text-subset preview faces instead of the full fonts.
  */
 
 export type FontCategory = "Sans Serif" | "Serif" | "Display" | "Handwriting" | "Monospaced";
@@ -102,19 +107,28 @@ export const FONT_TABS: { id: "all" | FontCategory; label: string }[] = [
   { id: "Monospaced", label: "Monospace" },
 ];
 
-/** Search the catalogue by name, category and common synonyms ("mono", "script", "sans"). */
+const SYNONYMS: Record<FontCategory, string> = {
+  "Sans Serif": "sans serif sans-serif grotesk geometric",
+  Serif: "serif roman book",
+  Display: "display headline poster title",
+  Handwriting: "handwriting script calligraphy brush cursive",
+  Monospaced: "monospace monospaced mono code typewriter",
+};
+const haystacks = new WeakMap<FontDef, string>();
+const haystack = (f: FontDef) => {
+  let h = haystacks.get(f);
+  if (!h) haystacks.set(f, (h = `${f.family} ${f.category} ${SYNONYMS[f.category]}`.toLowerCase()));
+  return h;
+};
+
+/**
+ * Search the bundled catalogue plus the extended Google Fonts manifest (once
+ * loaded) by name, category and common synonyms ("mono", "script", "sans").
+ * Bundled fonts come first, then the manifest in popularity order.
+ */
 export function searchFonts(query: string, category: "all" | FontCategory = "all"): FontDef[] {
-  const q = query.trim().toLowerCase();
-  const syn: Record<FontCategory, string> = {
-    "Sans Serif": "sans serif sans-serif grotesk geometric",
-    Serif: "serif roman book",
-    Display: "display headline poster title",
-    Handwriting: "handwriting script calligraphy brush cursive",
-    Monospaced: "monospace monospaced mono code typewriter",
-  };
-  return FONT_CATALOGUE.filter(
-    (f) => (category === "all" || f.category === category) && (!q || q.split(/\s+/).every((w) => `${f.family} ${f.category} ${syn[f.category]}`.toLowerCase().includes(w))),
-  );
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return allFonts().filter((f) => (category === "all" || f.category === category) && words.every((w) => haystack(f).includes(w)));
 }
 
 /** Batch 4E-2: font size presets used by the toolbar's −/+ steppers and list. */
@@ -141,13 +155,192 @@ const FALLBACK: Record<FontCategory, string> = {
 
 const byFamily = new Map(FONT_CATALOGUE.map((f) => [f.family.toLowerCase(), f]));
 
+// ---------------------------------------------------------------- extended catalogue (lazy manifest)
+
+/**
+ * The extended Google Fonts catalogue lives in a static, versioned manifest
+ * (`public/fonts/google-fonts-v1.json`, built by scripts/build-font-manifest.mjs).
+ * It is fetched once, only when the Font drawer opens or a document uses a
+ * family that is not bundled. Entries are `[family, category, upright, italic]`
+ * with weights as digit strings ("1479" = 100, 400, 700, 900).
+ */
+export const FONT_MANIFEST_URL = "/fonts/google-fonts-v1.json";
+const MANIFEST_CATEGORY: Record<string, FontCategory> = { s: "Sans Serif", r: "Serif", d: "Display", h: "Handwriting", m: "Monospaced" };
+const SAFE_FAMILY = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
+
+const extended = new Map<string, FontDef>();
+let extendedList: FontDef[] = [];
+let allList: FontDef[] = FONT_CATALOGUE;
+/** Uploaded-font names in the current document: they win over manifest families of the same name. */
+let shadowed = new Set<string>();
+let catalogueVersion = 0;
+const listeners = new Set<() => void>();
+
+const digitsToWeights = (d: string) => [...new Set([...d].map((c) => Number(c) * 100))].filter((w) => w >= 100 && w <= 900).sort((a, b) => a - b);
+
+/** Validate a manifest payload; malformed entries, unsafe names and bundled duplicates are dropped. */
+export function parseFontManifest(data: unknown): FontDef[] {
+  if (!data || typeof data !== "object" || (data as { version?: unknown }).version !== 1) return [];
+  const rows = (data as { fonts?: unknown }).fonts;
+  if (!Array.isArray(rows)) return [];
+  const out: FontDef[] = [];
+  const seen = new Set<string>();
+  for (const r of rows.slice(0, 5000)) {
+    if (!Array.isArray(r) || typeof r[0] !== "string" || typeof r[2] !== "string" || typeof r[3] !== "string") continue;
+    const [family, cat, up, it] = r as [string, string, string, string];
+    const category = MANIFEST_CATEGORY[cat];
+    const weights = digitsToWeights(up);
+    const key = family.toLowerCase();
+    if (!category || !SAFE_FAMILY.test(family) || !weights.length || byFamily.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(s(family, category, weights, digitsToWeights(it)));
+  }
+  return out;
+}
+
+/** Make manifest fonts available to findFont / searchFonts (replaces any earlier registration). */
+export function registerFontManifest(defs: FontDef[]): void {
+  extended.clear();
+  for (const d of defs) if (!byFamily.has(d.family.toLowerCase())) extended.set(d.family.toLowerCase(), d);
+  extendedList = [...extended.values()];
+  allList = [...FONT_CATALOGUE, ...extendedList];
+  catalogueVersion++;
+  for (const l of listeners) l();
+}
+
+/** Number of fonts searchable right now (bundled + registered manifest). */
+export const allFonts = (): FontDef[] => allList;
+export const isBundledFont = (stack: string) => byFamily.has(primaryFamily(stack).toLowerCase());
+export const fontCatalogueVersion = () => catalogueVersion;
+export function subscribeFontCatalogue(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+let manifestLoad: Promise<boolean> | null = null;
+
+/** Fetch and register the manifest once. Resolves false (bundled fonts only) when offline or not in a browser. */
+export function loadFontManifest(): Promise<boolean> {
+  if (extendedList.length) return Promise.resolve(true);
+  if (typeof window === "undefined" || typeof fetch === "undefined") return Promise.resolve(false);
+  manifestLoad ??= fetch(FONT_MANIFEST_URL)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      const defs = parseFontManifest(j);
+      if (defs.length) registerFontManifest(defs);
+      return defs.length > 0;
+    })
+    .catch(() => false)
+    .then((ok) => {
+      if (!ok) manifestLoad = null; // allow a retry later (e.g. back online)
+      return ok;
+    });
+  return manifestLoad;
+}
+
+/** Called by the uploaded-font registry so uploads keep precedence over same-named manifest fonts. */
+export function setShadowedFamilies(names: string[]): void {
+  shadowed = new Set(names.map((n) => n.toLowerCase()));
+}
+
 /** First family name of a CSS font-family stack, without quotes. */
 export function primaryFamily(stack: string): string {
   return (stack.split(",")[0] ?? "").trim().replace(/^["']|["']$/g, "");
 }
 
 export function findFont(stackOrFamily: string): FontDef | undefined {
-  return byFamily.get(primaryFamily(stackOrFamily).toLowerCase());
+  const key = primaryFamily(stackOrFamily).toLowerCase();
+  return byFamily.get(key) ?? (shadowed.has(key) ? undefined : extended.get(key));
+}
+
+/**
+ * Make sure every family used by these pages is known (loads the manifest
+ * only if some text uses a family that is neither bundled nor uploaded).
+ */
+export async function ensureFontsKnown(pages: { elements: { type: string }[] }[]): Promise<void> {
+  for (const p of pages)
+    for (const e of p.elements as { type: string; fontFamily?: string }[])
+      if (e.type === "text" && e.fontFamily && needsManifest(e.fontFamily)) {
+        await loadFontManifest();
+        return;
+      }
+}
+
+const needsManifest = (stack: string) => !findFont(stack) && !shadowed.has(primaryFamily(stack).toLowerCase());
+
+/** Resolve one family (stack) against the extended catalogue if it is not bundled or uploaded. */
+export async function ensureFontKnown(stack: string): Promise<void> {
+  if (needsManifest(stack)) await loadFontManifest();
+}
+
+// ---------------------------------------------------------------- lightweight previews
+
+/** Family alias under which a row's preview face is registered (never used by documents). */
+export const previewFamily = (family: string) => `Easel Preview ${family}`;
+
+/** CSS stack for a drawer row: the tiny preview face, then the real face if already loaded, then the category fallback. */
+export function previewStack(family: string): string {
+  const def = findFont(family);
+  if (!def) return fontStack(family);
+  return `"${previewFamily(def.family)}", "${def.family}", ${FALLBACK[def.category]}`;
+}
+
+/** css2 URL for a subset that only contains the glyphs of `text` (a few KB). */
+export function previewCssUrl(def: FontDef, text = def.family): string {
+  const fam = encodeURIComponent(def.family).replace(/%20/g, "+");
+  const w = def.weights.includes(400) ? 400 : def.weights[0];
+  return `https://fonts.googleapis.com/css2?family=${fam}${w === 400 ? "" : `:wght@${w}`}&text=${encodeURIComponent(text)}&display=swap`;
+}
+
+const PREVIEW_CONCURRENCY = 6;
+const previews = new Map<string, Promise<boolean>>();
+const previewQueue: (() => void)[] = [];
+let previewActive = 0;
+
+function runPreviewJob<T>(job: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      previewActive++;
+      job()
+        .then(resolve, reject)
+        .finally(() => {
+          previewActive--;
+          previewQueue.shift()?.();
+        });
+    };
+    if (previewActive < PREVIEW_CONCURRENCY) start();
+    else previewQueue.push(start);
+  });
+}
+
+/**
+ * Load the preview face for one drawer row: a text-subset of the family's
+ * regular weight registered under `previewFamily()`, so it never collides
+ * with the full face used on the canvas. At most six load at once.
+ */
+export function ensureFontPreview(family: string, stillWanted: () => boolean = () => true): Promise<boolean> {
+  const def = findFont(family);
+  if (!def || typeof document === "undefined" || !("fonts" in document) || typeof FontFace === "undefined") return Promise.resolve(false);
+  const hit = previews.get(def.family);
+  if (hit) return hit;
+  const p = runPreviewJob(async () => {
+    // Rows scrolled past before their turn are skipped (and can queue again when seen).
+    if (!stillWanted()) return false;
+    try {
+      const css = await fetch(previewCssUrl(def)).then((r) => (r.ok ? r.text() : ""));
+      const url = /url\(\s*['"]?(https:\/\/fonts\.gstatic\.com\/[^'")\s]+)['"]?\s*\)/i.exec(css)?.[1];
+      if (!url) return false;
+      const face = new FontFace(previewFamily(def.family), `url("${url}")`, { display: "block" });
+      document.fonts.add(face);
+      await face.load();
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  previews.set(def.family, p);
+  void p.then((ok) => ok || previews.delete(def.family)); // failed (offline): retry when the row is seen again
+  return p;
 }
 
 /** CSS font-family stack stored on text elements. */
@@ -205,17 +398,15 @@ export function ensureFontCss(family: string): Promise<void> {
   return p;
 }
 
-export function ensureAllFontCss(): Promise<void> {
-  return Promise.all(FONT_CATALOGUE.map((f) => ensureFontCss(f.family))).then(() => undefined);
-}
-
 /**
  * Load a face and wait until the document's fonts are settled, so text
- * measured afterwards uses the real metrics.
+ * measured afterwards uses the real metrics. Families outside the bundled
+ * catalogue load the manifest first (once); uploaded fonts are left alone.
  */
 export async function loadFont(stack: string, weight = 400, italic = false): Promise<void> {
   if (typeof document === "undefined" || !("fonts" in document)) return;
-  const def = findFont(stack);
+  let def = findFont(stack);
+  if (!def && needsManifest(stack) && (await loadFontManifest())) def = findFont(stack);
   if (!def) return;
   await ensureFontCss(def.family);
   try {

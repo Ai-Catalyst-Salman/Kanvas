@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PageView } from "@/components/editor/PageView";
 import type { EditorElement, Page } from "./schema";
-import { cssUrl, findFont, loadDocumentFonts } from "./fonts";
+import { cssUrl, ensureFontsKnown, findFont, loadDocumentFonts } from "./fonts";
 import { codePointsOf, inlineFaceUrls, parseFontFaces, selectFaces, type FaceUse } from "./fontEmbed";
 import { customFontCss, customFonts, findCustomFont } from "./customFonts";
 import { htmlToPlainText } from "./sanitize";
@@ -90,6 +90,8 @@ const fontCssCache = new Map<string, Promise<string>>();
 
 /** @font-face rules (with inlined font files) for the faces used by text on these pages. */
 export async function embeddedFontCss(pages: Page[]): Promise<string> {
+  // Batch 4E-3: families from the extended catalogue need the manifest to resolve.
+  await ensureFontsKnown(pages);
   const byFamily = new Map<string, { uses: FaceUse[]; text: string }>();
   for (const p of pages)
     for (const e of p.elements) {

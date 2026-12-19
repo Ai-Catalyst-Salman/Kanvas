@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Check, ChevronRight, Trash2, Upload } from "lucide-react";
 import type { TextElement } from "@/lib/schema";
 import { CUSTOM_FONT_MAX_BYTES, CUSTOM_FONTS_MAX } from "@/lib/schema";
@@ -8,11 +8,16 @@ import {
   FONT_PAIRINGS,
   FONT_TABS,
   displayName,
-  ensureAllFontCss,
+  ensureFontCss,
+  ensureFontPreview,
   findFont,
+  fontCatalogueVersion,
   fontStack,
   hasItalic,
+  loadFontManifest,
+  previewStack,
   searchFonts,
+  subscribeFontCatalogue,
   type FontCategory,
 } from "@/lib/fonts";
 import { browserCanLoad, checkFontFile, makeCustomFont, sanitizeFamilyName } from "@/lib/customFonts";
@@ -42,22 +47,99 @@ function useSelectedText(): TextElement[] {
 /** Stable empty list: a fresh `[]` in a zustand selector re-renders forever (React #185). */
 const NO_FONTS: NonNullable<ReturnType<typeof useEditor.getState>["doc"]["fonts"]> = [];
 
-const preview = (family: string | null) => useEditor.getState().setFontPreview(family);
+let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+/**
+ * Canvas preview. Pointer hover waits a moment (hover intent) so sweeping the
+ * pointer down the list does not fetch a full font for every row it crosses.
+ * Only real pointer movement previews: the hovers browsers synthesize while the
+ * list scrolls under a still pointer carry no movement, and scrolling cancels a
+ * pending preview, so scrolling the drawer never restyles the canvas.
+ */
+let pending: string | null = null;
+const cancelHover = () => {
+  clearTimeout(hoverTimer);
+  pending = null;
+};
+const preview = (family: string | null, delay = 0) => {
+  if (family && delay && pending === family) return; // already waiting for this row
+  cancelHover();
+  if (family && delay) {
+    pending = family;
+    hoverTimer = setTimeout(() => {
+      pending = null;
+      useEditor.getState().setFontPreview(family);
+    }, delay);
+  } else useEditor.getState().setFontPreview(family);
+};
 
-function FontRow({ family, current, custom }: { family: string; current: boolean; custom?: boolean }) {
+/** Re-render when the extended catalogue (manifest) registers. */
+const useFontCatalogue = () => useSyncExternalStore(subscribeFontCatalogue, fontCatalogueVersion, () => 0);
+
+/**
+ * Batch 4E-3: rows load their (tiny, text-subset) preview face only when they
+ * scroll near the drawer viewport. One IntersectionObserver per drawer.
+ */
+type Observe = (el: Element, family: string) => () => void;
+const PreviewObserver = createContext<Observe | null>(null);
+
+function usePreviewObserver(root: RefObject<HTMLElement | null>): Observe {
+  const io = useRef<IntersectionObserver | null>(null);
+  const families = useRef(new WeakMap<Element, string>());
+  /** Rows currently near the viewport: a queued preview whose row has left is skipped. */
+  const near = useRef(new Set<Element>());
+  useEffect(() => () => io.current?.disconnect(), []);
+  return useCallback<Observe>(
+    (el, family) => {
+      if (typeof IntersectionObserver === "undefined") {
+        void ensureFontPreview(family);
+        return () => {};
+      }
+      io.current ??= new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) {
+            const f = families.current.get(e.target);
+            if (!e.isIntersecting || !f) {
+              near.current.delete(e.target);
+              continue;
+            }
+            near.current.add(e.target);
+            const target = e.target;
+            void ensureFontPreview(f, () => near.current.has(target)).then((ok) => ok && io.current?.unobserve(target));
+          }
+        },
+        { root: root.current?.closest("[data-rail-body]") ?? null, rootMargin: "240px 0px" },
+      );
+      families.current.set(el, family);
+      io.current.observe(el);
+      return () => {
+        near.current.delete(el);
+        io.current?.unobserve(el);
+      };
+    },
+    [root],
+  );
+}
+
+const FontRow = memo(function FontRow({ family, current, custom }: { family: string; current: boolean; custom?: boolean }) {
   const def = findFont(family);
   const weights = def?.weights ?? [];
   const [open, setOpen] = useState(false);
   const stack = fontStack(family);
+  const observe = useContext(PreviewObserver);
+  const lazy = !!def && !custom;
+  const rowRef = useCallback((n: HTMLLIElement | null) => (n && lazy && observe ? observe(n, family) : undefined), [observe, family, lazy]);
   return (
-    <li data-font-row={family}>
+    <li data-font-row={family} ref={rowRef}>
       <div className={cx("group flex items-center rounded-lg pr-2", current ? "bg-violet-50" : "hover:bg-neutral-100")}>
         <button
           type="button"
           aria-label={`Show the font styles for ${family}`}
           aria-expanded={open}
           disabled={weights.length < 2}
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => {
+            if (!open) void ensureFontCss(family); // the weight list renders the real faces: load them on demand
+            setOpen((o) => !o);
+          }}
           className="flex h-10 w-7 shrink-0 items-center justify-center text-neutral-500 disabled:opacity-0"
         >
           <ChevronRight size={14} className={cx("transition-transform", open && "rotate-90")} />
@@ -66,14 +148,21 @@ function FontRow({ family, current, custom }: { family: string; current: boolean
           type="button"
           aria-pressed={current}
           aria-label={family}
-          onPointerEnter={() => preview(family)}
+          onPointerMove={(e) => {
+            if ((e.movementX || e.movementY || e.pointerType !== "mouse") && useEditor.getState().fontPreview !== family) preview(family, 90);
+          }}
+          onPointerLeave={cancelHover}
           onFocus={() => preview(family)}
           onBlur={() => preview(null)}
-          onClick={() => void applyFont(family)}
-          className="flex h-10 min-w-0 flex-1 items-center justify-between gap-2 text-left text-[17px]"
-          style={{ fontFamily: stack }}
+          onClick={() => {
+            cancelHover();
+            void applyFont(family);
+          }}
+          className="flex h-10 min-w-0 flex-1 items-center justify-between gap-2 text-left text-[17px] leading-6"
+          style={{ fontFamily: lazy ? previewStack(family) : stack }}
         >
-          <span className="truncate">{family}</span>
+          {/* Fixed line box: a preview face arriving never changes the row's text metrics (no layout shift). */}
+          <span className="block h-6 truncate leading-6">{family}</span>
           {custom && <span className="shrink-0 rounded bg-neutral-100 px-1 font-sans text-[10px] text-neutral-500">Uploaded</span>}
           {current && <Check size={16} className="shrink-0 text-violet-700" aria-hidden />}
         </button>
@@ -96,7 +185,7 @@ function FontRow({ family, current, custom }: { family: string; current: boolean
       )}
     </li>
   );
-}
+});
 
 function Section({ label, children, count }: { label: string; children: React.ReactNode; count?: number }) {
   return (
@@ -200,6 +289,7 @@ function UploadFont() {
       const bytes = new Uint8Array(await file.slice(0, CUSTOM_FONT_MAX_BYTES + 1).arrayBuffer());
       const check = checkFontFile(file.size > CUSTOM_FONT_MAX_BYTES ? new Uint8Array(CUSTOM_FONT_MAX_BYTES + 1) : bytes, fonts.length);
       if (!check.ok) return setStatus({ kind: "error", text: check.error });
+      await loadFontManifest(); // so an upload is never named like a catalogue font
       const family = sanitizeFamilyName(file.name, fonts.map((f) => f.family));
       if (!family) return setStatus({ kind: "error", text: "Rename the file using letters or numbers, then try again." });
       if (!(await browserCanLoad(bytes, family))) return setStatus({ kind: "error", text: "This font file is damaged or not supported by your browser." });
@@ -259,6 +349,16 @@ function FontTab({ el }: { el: TextElement }) {
   const [tab, setTab] = useState<Tab>("all");
   const [uploading, setUploading] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const observe = usePreviewObserver(root);
+  const catalogue = useFontCatalogue();
+  useEffect(() => {
+    const body = root.current?.closest("[data-rail-body]");
+    if (!body) return;
+    const onScroll = cancelHover;
+    body.addEventListener("scroll", onScroll, { passive: true });
+    return () => body.removeEventListener("scroll", onScroll);
+  }, []);
+  const manifest = useManifestStatus();
 
   const current = displayName(el.fontFamily).toLowerCase();
   const customNames = useMemo(() => (custom ?? []).map((f) => f.family), [custom]);
@@ -268,14 +368,33 @@ function FontTab({ el }: { el: TextElement }) {
     for (const p of pages) for (const e of p.elements) if (e.type === "text") set.add(displayName(e.fontFamily));
     return [...set].filter(available).sort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pages, customNames]);
+  }, [pages, customNames, catalogue]);
   const brandFonts = [...new Set([kit.fonts.heading, kit.fonts.subheading, kit.fonts.body].filter((f): f is string => !!f))];
   const recents = recent.map((r) => r.family).filter(available);
 
   const q = query.trim().toLowerCase();
   const filtering = !!q || tab !== "all";
-  const results = searchFonts(query, tab === "all" ? "all" : (tab as FontCategory));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const results = useMemo(() => searchFonts(query, tab === "all" ? "all" : (tab as FontCategory)), [query, tab, catalogue]);
   const customHits = tab === "all" ? customNames.filter((f) => !q || f.toLowerCase().includes(q)) : [];
+
+  // Render the (up to ~1,250-row) list in pages: more rows are appended below as the
+  // sentinel nears the drawer viewport, so nothing above the fold ever moves.
+  const listKey = `${q}|${tab}`;
+  const [paging, setPaging] = useState({ key: listKey, limit: ROW_PAGE });
+  const limit = paging.key === listKey ? paging.limit : ROW_PAGE;
+  const shown = results.slice(0, limit);
+  const sentinel = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node || shown.length >= results.length || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => entries.some((e) => e.isIntersecting) && setPaging({ key: listKey, limit: limit + ROW_PAGE * 2 }),
+      { root: root.current?.closest("[data-rail-body]") ?? null, rootMargin: "600px 0px" },
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [listKey, limit, shown.length, results.length]);
 
   const switchTab = (t: Tab) => {
     setTab(t);
@@ -286,6 +405,7 @@ function FontTab({ el }: { el: TextElement }) {
   const row = (f: string, isCustom = false) => <FontRow key={f} family={f} current={f.toLowerCase() === current} custom={isCustom || customNames.includes(f)} />;
 
   return (
+    <PreviewObserver.Provider value={observe}>
     <div ref={root} className="space-y-3" data-font-tab-panel={tab}>
       <div className="sticky top-0 z-[1] -mx-4 space-y-2 bg-white px-4 pb-2 pt-0.5">
         <SearchBox label="Search fonts" placeholder="Try “Script” or “Open Sans”" value={query} onChange={setQuery} />
@@ -327,16 +447,45 @@ function FontTab({ el }: { el: TextElement }) {
         )}
         <Section label={filtering ? "Results" : "All fonts"} count={filtering ? results.length + customHits.length : undefined}>
           {results.length + customHits.length ? (
-            <ul>
+            <ul data-font-list-total={results.length}>
               {filtering && customHits.map((f) => row(f, true))}
-              {results.map((f) => row(f.family))}
+              {shown.map((f) => row(f.family))}
+              {shown.length < results.length && <li ref={sentinel} aria-hidden className="h-10" data-font-sentinel />}
             </ul>
-          ) : (
+          ) : manifest !== "loading" ? (
             <p className="px-2 py-3 text-sm text-neutral-500">No fonts match “{query.trim()}”. Try a category such as “Serif” or “Script”.</p>
-          )}
+          ) : null}
+          <ManifestStatus status={manifest} />
         </Section>
       </div>
     </div>
+    </PreviewObserver.Provider>
+  );
+}
+
+const ROW_PAGE = 60;
+
+type ManifestState = "loading" | "ready" | "offline";
+/** Starts the (one-time) manifest fetch and reports its state. */
+function useManifestStatus(): ManifestState {
+  const catalogue = useFontCatalogue();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void loadFontManifest().then((ok) => alive && setFailed(!ok));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return catalogue > 0 ? "ready" : failed ? "offline" : "loading";
+}
+
+function ManifestStatus({ status }: { status: ManifestState }) {
+  if (status === "ready") return null;
+  return (
+    <p role="status" className="flex h-10 items-center px-2 text-xs text-neutral-500">
+      {status === "loading" ? "Loading more Google Fonts…" : "Showing built-in fonts. More fonts load when you’re online."}
+    </p>
   );
 }
 
@@ -370,6 +519,13 @@ function UploadedFonts() {
 
 /** Text styles: curated heading / body pairings applied to the selection in one step. */
 function TextStylesTab() {
+  // The samples render in the real faces (10 pairings, bundled fonts): load their stylesheets on demand.
+  useEffect(() => {
+    for (const p of FONT_PAIRINGS) {
+      void ensureFontCss(p.heading);
+      void ensureFontCss(p.body);
+    }
+  }, []);
   return (
     <div className="space-y-2">
       <p className="text-xs text-neutral-500">Applies the heading font to the largest selected text and the body font to the rest.</p>
@@ -407,10 +563,8 @@ export function FontPanel() {
   const sel = useSelectedText();
   const [tab, setTab] = useState<"font" | "styles">("font");
 
-  useEffect(() => {
-    void ensureAllFontCss();
-    return () => preview(null); // closing the drawer ends any preview
-  }, []);
+  // Batch 4E-3: no font CSS is loaded up front; rows fetch tiny preview subsets as they scroll into view.
+  useEffect(() => () => preview(null), []); // closing the drawer ends any preview
 
   if (!sel.length) return <p className="text-sm text-neutral-500">Select a text element to change its font.</p>;
   return (

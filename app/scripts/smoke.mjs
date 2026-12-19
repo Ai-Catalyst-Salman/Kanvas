@@ -1,4 +1,4 @@
-// Browser smoke test for Milestone 1 + Batch 2 (left-rail creative tools) + Batch 3 (images, frames, templates) + Batch 4 (export, present, view-only) + 4A (pro canvas) + 4B (tables, grids, charts) + 4C (animations, transitions) + 4D (find & replace, stock media, presenter view, SVG / GIF export) + 4E-1 (Elements pills, graphics library, stickers, recents). Usage: node scripts/smoke.mjs [baseUrl]
+// Browser smoke test for Milestone 1 + Batch 2 (left-rail creative tools) + Batch 3 (images, frames, templates) + Batch 4 (export, present, view-only) + 4A (pro canvas) + 4B (tables, grids, charts) + 4C (animations, transitions) + 4D (find & replace, stock media, presenter view, SVG / GIF export) + 4E-1 (Elements pills, graphics library, stickers, recents) + 4E-2/4E-3 (font drawer, extended Google Fonts catalogue). Usage: node scripts/smoke.mjs [baseUrl]
 // Uses the locally installed Google Chrome (channel "chrome") with a throwaway profile.
 import { chromium } from "@playwright/test";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -65,6 +65,8 @@ const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+const failedRequests = [];
+page.on("requestfailed", (r) => failedRequests.push(`${r.failure()?.errorText} ${r.url().slice(0, 120)}`));
 
 const els = () => page.locator("[data-element-id]");
 const style = async (loc) =>
@@ -1997,7 +1999,10 @@ check("P1 browse sections: Document fonts, Brand Kit, All fonts", (await fPanel.
 
 // P2. Category tabs and search filter instantly.
 await fPanel.getByRole("tab", { name: "Monospace" }).click();
-check("P2 Monospace tab lists the 3 monospace fonts", (await fPanel.getByRole("region", { name: "Results" }).locator("[data-font-row]").count()) === 3);
+// Batch 4E-3: the extended catalogue adds ~45 more monospace families (manifest loaded when the drawer opened).
+await fPanel.locator("[data-font-row='Roboto Mono']").waitFor({ timeout: 10000 }).catch(() => {});
+const monoRows = await fPanel.getByRole("region", { name: "Results" }).locator("[data-font-row]").evaluateAll((ns) => ns.map((n) => n.dataset.fontRow));
+check("P2 Monospace tab: bundled monospace first, then the extended catalogue", monoRows.slice(0, 3).join(",") === "JetBrains Mono,Space Mono,IBM Plex Mono" && monoRows.length > 20, `${monoRows.length}: ${monoRows.slice(0, 5).join(",")}`);
 await fPanel.getByRole("tab", { name: "All", exact: true }).click();
 await fPanel.getByRole("searchbox", { name: "Search fonts" }).fill("script");
 const scriptRows = await fPanel.locator("[data-font-row]").evaluateAll((ns) => ns.map((n) => n.dataset.fontRow));
@@ -2095,7 +2100,94 @@ const p9b = await pillSteps(async () => {
 });
 check("P9 reopening the font drawer from the toolbar: stage and bars stay put", !p9b.moved.some((k) => k === "stage" || k === "page" || k === "top" || k === "bottom"), p9b.moved.join("+") || "none");
 await page.screenshot({ path: join(OUT, "batch4e2-fonts.png") });
+
+// ================= Batch 4E-3: extended Google Fonts catalogue (lazy manifest, light previews) =================
+// P10. One manifest request; the list is paged (> 1,000 fonts, a few dozen rows in the DOM); rows preview with
+// tiny text-subset faces (fonts.gstatic.com/l/font) and only full faces for fonts actually used are fetched.
+await fPanel.getByRole("tab", { name: "All", exact: true }).click();
+await fPanel.locator("[data-font-list-total]").waitFor();
+const p10a = await page.evaluate(() => {
+  const list = document.querySelector("#rail-panel [data-font-list-total]");
+  return { total: Number(list?.getAttribute("data-font-list-total")), rows: list?.querySelectorAll("[data-font-row]").length ?? 0 };
+});
+check("P10 extended catalogue: > 1,000 fonts, list rendered in pages", p10a.total > 1000 && p10a.rows <= 120, `${p10a.rows}/${p10a.total}`);
+await fPanel.getByRole("tab", { name: "Display", exact: true }).click();
+await page.waitForTimeout(1500);
+const p10net = await page.evaluate(() => {
+  const r = performance.getEntriesByType("resource").map((e) => e.name);
+  return {
+    manifest: r.filter((n) => n.includes("/fonts/google-fonts-v1.json")).length,
+    previews: r.filter((n) => n.startsWith("https://fonts.gstatic.com/l/font")).length,
+    full: r.filter((n) => n.startsWith("https://fonts.gstatic.com/s/")).length,
+    previewCss: r.filter((n) => n.includes("fonts.googleapis.com/css2") && n.includes("&text=")).length,
+    loadedPreviews: [...document.fonts].filter((f) => f.family.replace(/"/g, "").startsWith("Easel Preview ") && f.status === "loaded").length,
+  };
+});
+check("P10 manifest fetched once (static file, no backend)", p10net.manifest === 1, JSON.stringify(p10net));
+check("P10 previews are lazy text subsets, not hundreds of full fonts", p10net.loadedPreviews >= 10 && p10net.previewCss <= 200 && p10net.full <= 30, JSON.stringify(p10net));
+
+// Scrolling deep into a category appends rows below; the stage, bars and sticky search never move (CLS 0).
+const p10s = await page.evaluate(async () => {
+  const q = (s) => document.querySelector(s);
+  const body = q("#rail-panel [data-rail-body]");
+  const pick = { stage: "main .overflow-auto", page: 'main [role="group"]', top: '[role="banner"]', bottom: '[role="contentinfo"]', search: '#rail-panel input[type="search"]', drawer: "#rail-panel" };
+  const rect = (s) => { const b = q(s)?.getBoundingClientRect(); return b ? `${b.left.toFixed(1)},${b.top.toFixed(1)},${b.width.toFixed(1)},${b.height.toFixed(1)}` : ""; };
+  let cls = 0;
+  const po = new PerformanceObserver((l) => l.getEntries().forEach((e) => !e.hadRecentInput && (cls += e.value)));
+  po.observe({ type: "layout-shift" });
+  const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const rows0 = document.querySelectorAll("#rail-panel [data-font-row]").length;
+  // The Font / Text styles tabs scroll away first; measure once the search header is pinned.
+  body.scrollTop = 200;
+  await frames();
+  const first = Object.fromEntries(Object.keys(pick).map((k) => [k, rect(pick[k])]));
+  const moved = new Set();
+  let previewed = false;
+  for (let i = 0; i < 40; i++) {
+    body.scrollTop += 400;
+    await frames();
+    for (const k of Object.keys(pick)) if (rect(pick[k]) !== first[k]) moved.add(k);
+    previewed ||= !!document.querySelector("[data-font-preview]");
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  previewed ||= !!document.querySelector("[data-font-preview]");
+  po.disconnect();
+  const rows1 = document.querySelectorAll("#rail-panel [data-font-row]").length;
+  body.scrollTop = 0;
+  return { rows0, rows1, moved: [...moved], cls, previewed };
+});
+check("P10 scrolling the font list appends rows; stage, bars and search never move; CLS 0", p10s.rows1 > p10s.rows0 && !p10s.moved.length && p10s.cls < 0.001, JSON.stringify(p10s));
+check("P10 scrolling under a still pointer never previews fonts on the canvas", !p10s.previewed);
+await page.waitForTimeout(1500);
+const p10after = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => e.name.includes("fonts.googleapis.com/css2") && e.name.includes("&text=")).length);
+check("P10 a fast scroll skips previews for rows already scrolled past", p10after - p10net.previewCss < p10s.rows1 / 2 && p10after - p10net.previewCss > 0, `${p10after - p10net.previewCss} previews for ${p10s.rows1} rows scrolled`);
+
+// P11. Apply an extended-catalogue font: one undo step, rendered with the real face, embedded in SVG export.
+await fPanel.getByRole("tab", { name: "All", exact: true }).click();
+await fPanel.getByRole("searchbox", { name: "Search fonts" }).fill("Abel");
+const abelRow = fPanel.getByRole("button", { name: "Abel", exact: true });
+await abelRow.click();
+for (let i = 0; i < 60 && !(await pText()).fontFamily.includes("Abel"); i++) await page.waitForTimeout(100);
+await page.waitForFunction(() => document.fonts.check('32px "Abel"'), null, { timeout: 15000 }).catch(() => {});
+const pAbel = await pText();
+check("P11 extended font applied with its category fallback and rendered", pAbel.fontFamily === '"Abel", system-ui, sans-serif' && (await pFamily()).includes("Abel") && (await page.evaluate(() => document.fonts.check('32px "Abel"'))), pAbel.fontFamily);
+await page.evaluate(() => document.activeElement?.blur());
+await pressUndo();
+check("P11 undo restores the previous font in one step", !(await pText()).fontFamily.includes("Abel"), (await pText()).fontFamily);
+await page.keyboard.press("Control+y");
+for (let i = 0; i < 40 && !(await pText()).fontFamily.includes("Abel"); i++) await page.waitForTimeout(100);
+await fPanel.getByRole("searchbox", { name: "Search fonts" }).fill("");
 await page.getByRole("button", { name: "Close font panel" }).click();
+await openDownload("SVG");
+const svgAbel = await runDownload();
+await page.keyboard.press("Escape");
+const svgAbelText = Buffer.from(svgAbel.bytes).toString("utf8");
+const faces = [...svgAbelText.matchAll(/@font-face\s*\{[^}]*?font-family:\s*['"]?([^'";]+)['"]?\s*;/g)].map((m) => m[1]);
+check(
+  "P11 SVG export embeds only fonts used on the canvas (Abel as data URL; unused upload and preview faces left out)",
+  faces.includes("Abel") && /url\("data:font\/[a-z0-9]+;base64,/.test(svgAbelText) && !faces.includes("geist-latin") && !faces.some((f) => f.startsWith("Easel Preview")) && !/url\(\s*["']?https?:/.test(svgAbelText),
+  [...new Set(faces)].join(","),
+);
 
 // ================= Drawer stability: opening / switching panels never jitters the stage or bars =================
 // (Full probe: scripts/drawer-jitter.mjs.) Samples rects every frame after each toggle:
@@ -2141,6 +2233,7 @@ check("M2 drawer: no width transition; body has overflow-anchor none, stable gut
   !/width|all/.test(m2.transition) && m2.anchor === "none" && /stable/.test(m2.gutter) && /layout|content|strict/.test(m2.contain) && m2.willChange === "", JSON.stringify(m2));
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+if (errors.length && failedRequests.length) console.log("failed requests:\n  " + failedRequests.slice(0, 12).join("\n  "));
 await browser.close();
 
 const failed = results.filter((r) => !r.ok);

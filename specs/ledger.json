@@ -1,6 +1,6 @@
 {
   "schema": "editor-reconstruction-checklist/v1",
-  "generated": "2026-12-18",
+  "generated": "2026-12-19",
   "note": "Structured checklist used in place of build_reconstruction_obligation_ledger. That tool needs an authenticated evidence bundle plus reconstruction owners, fixtures and verifiers, and none exist before any code is written. Rebuild clean-room: no code, CSS, WASM, templates, fonts or media from the observed product.",
   "evidence": {
     "ev_targets": "ev_45cb517c4ff2c80293f6fae95e5eb7d54840f3603c5fdd4875babc379a569257",
@@ -154,6 +154,11 @@
       "spec": "specs/parity/batch4d-workflow-exports.md",
       "targets": "ev_168a86bc5ef4999c5d716f987cf5e4c54decbbc7fd1c7785343edcd339da72ff",
       "capture": "REA capture_browser_scenario (Ctrl+F on the Canva editor) failed with execution_failure / cleanup_incomplete (C: nearly full); not retried. No screenshots were kept. UI designed clean-room and verified against Easel by smoke I1-L3."
+    },
+    "batch4e3_font_catalogue": {
+      "spec": "specs/parity/batch4e3-font-catalogue.md",
+      "source": "Google Fonts public family metadata (https://fonts.google.com/metadata/fonts), filtered by app/scripts/build-font-manifest.mjs into app/public/fonts/google-fonts-v1.json (1,217 open-source Latin families)",
+      "capture": "No new REA capture: drawer structure unchanged from 4E-2; only the catalogue and loading strategy changed."
     }
   },
   "status_values": [
@@ -1978,6 +1983,63 @@
       ],
       "status": "done",
       "batch": "B4E2"
+    },
+    {
+      "id": "text.font_catalogue_extended",
+      "family": "panels",
+      "title": "Extended Google Fonts catalogue: lazy static manifest with categories, search and filters",
+      "priority": "P1",
+      "evidence": "app/public/fonts/google-fonts-v1.json; app/scripts/build-font-manifest.mjs; app/lib/fonts.ts parseFontManifest / registerFontManifest / loadFontManifest / setShadowedFamilies",
+      "acceptance": [
+        "1,217 open-source (OFL/Apache/UFL) Latin, non-colour, CSS-safe families in a versioned static manifest (~10 KB gzipped), fetched once on drawer open or when a document uses a non-bundled family; no backend / Supabase",
+        "categories Sans serif, Serif, Display, Handwriting, Monospace; search by name, category and synonyms over bundled (first) + extended",
+        "malformed/unsafe/duplicate/bundled rows dropped; offline falls back to the 44 bundled fonts with a status line",
+        "uploaded fonts keep precedence over a same-named manifest family; new uploads are suffixed ' Custom'",
+        "applying a font stays one zundo step; schemaVersion 1, document schema unchanged"
+      ],
+      "deps": [
+        "text.font_drawer",
+        "text.custom_fonts"
+      ],
+      "status": "done",
+      "batch": "B4E3"
+    },
+    {
+      "id": "text.font_preview_lazy",
+      "family": "perf",
+      "title": "Lightweight, visibility-driven font previews; jitter-free drawer scrolling",
+      "priority": "P1",
+      "evidence": "app/lib/fonts.ts ensureFontPreview / previewCssUrl / previewStack; app/components/editor/panels/FontPanel.tsx usePreviewObserver, paged list, hover intent",
+      "acceptance": [
+        "rows use css2 &text= subsets registered as \"Easel Preview <family>\" (never collide with real faces), loaded within 240 px of the viewport, max 6 in flight, skipped if scrolled past",
+        "list renders 60 rows and appends below the fold; no up-front stylesheet loading (4E-2 loaded 44)",
+        "fixed row/line-box heights: preview faces cause no layout shift (CLS 0 while scrolling)",
+        "canvas hover preview only on real pointer movement (90 ms intent); scrolling under a still pointer never previews",
+        "smoke P10: 1 manifest request, 0 full font files while browsing, 49 previews for a 318-row fast scroll"
+      ],
+      "deps": [
+        "text.font_catalogue_extended",
+        "text.font_preview"
+      ],
+      "status": "done",
+      "batch": "B4E3"
+    },
+    {
+      "id": "export.font_fidelity_extended",
+      "family": "export",
+      "title": "Exports embed only the fonts used, including extended-catalogue families",
+      "priority": "P1",
+      "evidence": "app/lib/render.ts embeddedFontCss (ensureFontsKnown first); app/lib/exportFormats.ts pptxPlan",
+      "acceptance": [
+        "SVG/PNG/JPG/PDF/GIF: extended families resolved before embedding; only used families, weights/styles and unicode-range subsets inlined as data: URLs (unit + smoke P11)",
+        "preview faces and unused uploaded fonts never embedded; no remote url() left in SVG",
+        "PPTX: extended Google fonts editable by name; uploaded fonts (incl. ones shadowing a manifest name) exported as pictures"
+      ],
+      "deps": [
+        "export.font_fidelity"
+      ],
+      "status": "done",
+      "batch": "B4E3"
     }
   ],
   "unknowns": [
@@ -2251,12 +2313,38 @@
         "export.font_fidelity"
       ],
       "not_done": [
-        "No 'More options for X font' menu, no mood filters (Corporate, Vintage …) or script/language filters; 44 bundled Google Fonts, not a remote catalogue",
+        "No 'More options for X font' menu, no mood filters (Corporate, Vintage …) or script/language filters (the remote catalogue was added in B4E3)",
         "Text styles tab holds font pairings only (Canva's Text styles contents were not visible in the capture)",
         "Font size is a number input with −/+ steppers, not a combobox with a preset dropdown",
         "Uploaded fonts: one weight/style per file (the browser synthesizes others); stored in the document (localStorage quota), not in a font library shared across designs — Drive storage is Batch 5",
         "PPTX does not embed fonts: catalogue fonts are named (PowerPoint substitutes if missing); uploaded-font text becomes a picture",
         "The text toolbar wraps to two rows at 1600 px wide (smoke viewport) after adding the size steppers and Text case menu"
+      ]
+    },
+    "B4E3": {
+      "title": "Batch 4E-3: Extended Google Fonts catalogue (lazy manifest, lightweight previews)",
+      "completed": "2026-12-19",
+      "spec": "specs/parity/batch4e3-font-catalogue.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (286/286: 276 earlier + 10 in tests/batch4e3.test.ts: shipped manifest shape/categories/no bundled duplicates, malformed-entry rejection, find/search/filter/fallback stacks, preview URL + alias stack, upload precedence over same-named manifest font, upload naming, PPTX plan, recents, applyFont = one undo step, export embeds only the used family/subset)",
+        "npm run schema (no change: specs/document.schema.json identical; schemaVersion stays 1)",
+        "npm run build",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (all STABLE)",
+        "node scripts/smoke.mjs http://localhost:3101 (344/344: P2 updated for the extended monospace list; + P10 paged list, single manifest request, lazy subset previews with 0 full fonts, scroll stability CLS 0, no canvas preview while scrolling, fast scroll skips passed rows; + P11 extended font apply/undo/render and SVG export embedding only Abel)"
+      ],
+      "obligations": [
+        "text.font_catalogue_extended",
+        "text.font_preview_lazy",
+        "export.font_fidelity_extended"
+      ],
+      "not_done": [
+        "Latin-only manifest: no script/language or mood filters",
+        "No variable-axis controls beyond weight (width, optical size, slant)",
+        "Pairings, Brand Kit pickers and templates still use the 44 bundled fonts",
+        "PPTX cannot embed Google fonts (PowerPoint substitutes missing ones)",
+        "Manifest is a build-time snapshot of Google Fonts metadata; regenerate with scripts/build-font-manifest.mjs"
       ]
     }
   }
