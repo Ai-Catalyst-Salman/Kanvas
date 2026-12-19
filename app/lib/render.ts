@@ -7,6 +7,7 @@ import { PageView } from "@/components/editor/PageView";
 import type { EditorElement, Page } from "./schema";
 import { cssUrl, findFont, loadDocumentFonts } from "./fonts";
 import { codePointsOf, inlineFaceUrls, parseFontFaces, selectFaces, type FaceUse } from "./fontEmbed";
+import { customFontCss, customFonts, findCustomFont } from "./customFonts";
 import { htmlToPlainText } from "./sanitize";
 
 /**
@@ -126,7 +127,16 @@ export async function embeddedFontCss(pages: Page[]): Promise<string> {
     );
     for (const f of faces) blocks.push(inlineFaceUrls(f, urls));
   }
-  return blocks.join("\n");
+  // Batch 4E-2: uploaded fonts are already data URLs; embed the ones in use.
+  const custom = new Set<string>();
+  for (const p of pages)
+    for (const e of p.elements) {
+      if (e.type !== "text") continue;
+      const f = findFont(e.fontFamily) ? undefined : findCustomFont(e.fontFamily);
+      if (f) custom.add(f.family.toLowerCase());
+    }
+  for (const f of customFonts()) if (custom.has(f.family.toLowerCase())) blocks.push(customFontCss(f));
+  return blocks.filter(Boolean).join("\n");
 }
 
 // ---------------------------------------------------------------- mount + serialize

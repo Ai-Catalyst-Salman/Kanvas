@@ -92,6 +92,45 @@ export const FONT_CATALOGUE: FontDef[] = [
 
 export const FONT_CATEGORIES: FontCategory[] = ["Sans Serif", "Serif", "Display", "Handwriting", "Monospaced"];
 
+/** Batch 4E-2: font drawer category tabs (label → catalogue category). */
+export const FONT_TABS: { id: "all" | FontCategory; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "Sans Serif", label: "Sans serif" },
+  { id: "Serif", label: "Serif" },
+  { id: "Display", label: "Display" },
+  { id: "Handwriting", label: "Handwriting" },
+  { id: "Monospaced", label: "Monospace" },
+];
+
+/** Search the catalogue by name, category and common synonyms ("mono", "script", "sans"). */
+export function searchFonts(query: string, category: "all" | FontCategory = "all"): FontDef[] {
+  const q = query.trim().toLowerCase();
+  const syn: Record<FontCategory, string> = {
+    "Sans Serif": "sans serif sans-serif grotesk geometric",
+    Serif: "serif roman book",
+    Display: "display headline poster title",
+    Handwriting: "handwriting script calligraphy brush cursive",
+    Monospaced: "monospace monospaced mono code typewriter",
+  };
+  return FONT_CATALOGUE.filter(
+    (f) => (category === "all" || f.category === category) && (!q || q.split(/\s+/).every((w) => `${f.family} ${f.category} ${syn[f.category]}`.toLowerCase().includes(w))),
+  );
+}
+
+/** Batch 4E-2: font size presets used by the toolbar's −/+ steppers and list. */
+export const FONT_SIZE_PRESETS = [6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 64, 72, 80, 96, 120, 144, 180, 240];
+
+/** Next preset size up or down; past either end, steps by 10% (clamped to 1..1000). */
+export function stepFontSize(size: number, dir: 1 | -1): number {
+  const s = Math.round(size * 10) / 10;
+  if (dir > 0) {
+    const next = FONT_SIZE_PRESETS.find((p) => p > s);
+    return Math.min(1000, next ?? Math.round(s * 1.1));
+  }
+  const prev = [...FONT_SIZE_PRESETS].reverse().find((p) => p < s);
+  return Math.max(1, prev ?? Math.floor(s * 0.9));
+}
+
 const FALLBACK: Record<FontCategory, string> = {
   "Sans Serif": "system-ui, sans-serif",
   Serif: "Georgia, serif",

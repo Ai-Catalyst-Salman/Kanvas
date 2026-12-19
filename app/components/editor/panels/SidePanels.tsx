@@ -1,15 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight } from "lucide-react";
 import type { TextEffect, TextEffectKind, TextElement } from "@/lib/schema";
 import { EFFECT_LABELS, EFFECT_ORDER, effectCss } from "@/lib/textEffects";
 import { makeEffect } from "@/lib/schema";
-import { FONT_CATALOGUE, FONT_CATEGORIES, displayName, ensureAllFontCss, findFont, fontStack, type FontCategory } from "@/lib/fonts";
 import { useActivePage, useEditor } from "@/store/editor";
-import { useBrand } from "@/store/brand";
-import { applyFont, removeEffect, setCurve, sliderGesture, toggleEffect, updateEffect } from "../actions";
-import { SearchBox, SliderField, ColorButton, cx } from "../ui";
+import { removeEffect, setCurve, sliderGesture, toggleEffect, updateEffect } from "../actions";
+import { SliderField, ColorButton, cx } from "../ui";
 
 function useSelectedText(): TextElement[] {
   const page = useActivePage();
@@ -166,141 +162,6 @@ export function EffectsPanel() {
           </button>
         </div>
       )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- Font
-
-function FontRow({ family, current }: { family: string; current: boolean }) {
-  const def = findFont(family);
-  const weights = def?.weights ?? [400];
-  const [open, setOpen] = useState(false);
-  return (
-    <li>
-      <div className={cx("group flex items-center rounded-lg pr-2", current ? "bg-violet-50" : "hover:bg-neutral-100")}>
-        <button
-          type="button"
-          aria-label={`Show the font styles for ${family}`}
-          aria-expanded={open}
-          disabled={weights.length < 2}
-          onClick={() => setOpen((o) => !o)}
-          className="flex h-10 w-7 shrink-0 items-center justify-center text-neutral-500 disabled:opacity-0"
-        >
-          <ChevronRight size={14} className={cx("transition-transform", open && "rotate-90")} />
-        </button>
-        <button
-          type="button"
-          aria-pressed={current}
-          aria-label={family}
-          onClick={() => void applyFont(family)}
-          className="flex h-10 min-w-0 flex-1 items-center justify-between text-left text-[17px]"
-          style={{ fontFamily: fontStack(family) }}
-        >
-          <span className="truncate">{family}</span>
-          {current && <Check size={16} className="shrink-0 text-violet-700" aria-hidden />}
-        </button>
-      </div>
-      {open && (
-        <ul className="ml-7 border-l border-neutral-200 pl-2">
-          {weights.map((w) => (
-            <li key={w}>
-              <button
-                type="button"
-                onClick={() => void applyFont(family, w)}
-                className="block w-full rounded px-2 py-1 text-left text-sm hover:bg-neutral-100"
-                style={{ fontFamily: fontStack(family), fontWeight: w }}
-              >
-                {family} {w}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
-export function FontPanel() {
-  const sel = useSelectedText();
-  const docFonts = useEditor((s) => s.doc.pages);
-  const kit = useBrand((s) => s.kits.find((k) => k.id === s.activeKitId) ?? s.kits[0]);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<FontCategory | null>(null);
-
-  useEffect(() => {
-    void ensureAllFontCss();
-  }, []);
-
-  const current = sel[0] ? displayName(sel[0].fontFamily) : null;
-  const inDocument = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of docFonts) for (const e of p.elements) if (e.type === "text") set.add(displayName(e.fontFamily));
-    return [...set].sort();
-  }, [docFonts]);
-  const brandFonts = [...new Set([kit.fonts.heading, kit.fonts.subheading, kit.fonts.body].filter((f): f is string => !!f))];
-
-  const filtered = FONT_CATALOGUE.filter(
-    (f) => (!category || f.category === category) && (!query.trim() || `${f.family} ${f.category}`.toLowerCase().includes(query.trim().toLowerCase())),
-  );
-
-  if (!sel.length) return <p className="text-sm text-neutral-500">Select a text element to change its font.</p>;
-  const filtering = !!query.trim() || !!category;
-
-  return (
-    <div className="space-y-3">
-      <SearchBox label="Search fonts" placeholder="Try “Serif” or “Open Sans”" value={query} onChange={setQuery} />
-      <div className="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Font categories">
-        {FONT_CATEGORIES.map((c) => (
-          <button
-            key={c}
-            type="button"
-            aria-pressed={category === c}
-            onClick={() => setCategory((x) => (x === c ? null : c))}
-            className={cx(
-              "shrink-0 rounded-full border px-3 py-1 text-xs",
-              category === c ? "border-violet-600 bg-violet-50 text-violet-700" : "border-neutral-300 hover:bg-neutral-50",
-            )}
-            style={{ fontFamily: fontStack(FONT_CATALOGUE.find((f) => f.category === c)!.family) }}
-          >
-            {c}
-          </button>
-        ))}
-      </div>
-      {!filtering && (
-        <>
-          <section aria-label="Document fonts">
-            <h3 className="mb-1 text-sm font-semibold">Document fonts</h3>
-            <ul>
-              {inDocument.map((f) => (
-                <FontRow key={f} family={f} current={f === current} />
-              ))}
-            </ul>
-          </section>
-          <section aria-label="Brand Kit fonts" className="border-t border-neutral-200 pt-2">
-            <h3 className="mb-1 text-sm font-semibold">Brand Kit</h3>
-            {brandFonts.length ? (
-              <ul>
-                {brandFonts.map((f) => (
-                  <FontRow key={f} family={f} current={f === current} />
-                ))}
-              </ul>
-            ) : (
-              <button type="button" onClick={() => useEditor.getState().setRailTab("brand")} className="w-full rounded-md px-2 py-2 text-left text-xs text-neutral-500 hover:bg-neutral-100">
-                No brand fonts. Add your brand fonts in Brand Kit
-              </button>
-            )}
-          </section>
-        </>
-      )}
-      <section aria-label="All fonts" className="border-t border-neutral-200 pt-2">
-        <h3 className="mb-1 text-sm font-semibold">{filtering ? `${filtered.length} fonts` : "All fonts"}</h3>
-        <ul>
-          {filtered.map((f) => (
-            <FontRow key={f.family} family={f.family} current={f.family === current} />
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }

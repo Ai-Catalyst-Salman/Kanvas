@@ -9,7 +9,7 @@ import { applySvgPalette } from "@/lib/svgPalette";
 import { useEditor } from "@/store/editor";
 import { dashArray, linearVector, shapeGeometry } from "@/lib/shapes";
 import { curveLayout, effectCss, measureTextWidth } from "@/lib/textEffects";
-import { loadFont } from "@/lib/fonts";
+import { fontStack, hasItalic, loadFont, nearestWeight } from "@/lib/fonts";
 import { smoothPath } from "@/lib/draw";
 import { curvedLayer, shadowFilter } from "@/lib/shadow";
 import { ChartView, PhotoGridView, TableView } from "./DataViews";
@@ -118,7 +118,15 @@ function useFontsVersion(): number {
   return v;
 }
 
-function TextView({ el, interactive, editing }: { el: TextElement; interactive: boolean; editing: boolean }) {
+function TextView({ el: stored, interactive, editing }: { el: TextElement; interactive: boolean; editing: boolean }) {
+  // Batch 4E-2: font drawer hover/focus preview. Only the on-canvas view of
+  // selected text changes; the document (and undo history) is untouched.
+  const preview = useEditor((s) => (interactive && !editing && s.fontPreview && s.selectedIds.includes(stored.id) ? s.fontPreview : null));
+  const el = useMemo(() => {
+    if (!preview) return stored;
+    const stack = fontStack(preview);
+    return { ...stored, fontFamily: stack, fontWeight: nearestWeight(stack, stored.fontWeight), italic: stored.italic && hasItalic(stack) };
+  }, [stored, preview]);
   const ref = useRef<HTMLDivElement>(null);
   const curved = el.curve !== 0 && !editing;
   const fx = effectCss(el);
@@ -137,6 +145,9 @@ function TextView({ el, interactive, editing }: { el: TextElement; interactive: 
     let alive = true;
     const measure = () => {
       if (!alive) return;
+      // Never store the height of a previewed (uncommitted) font.
+      const st = useEditor.getState();
+      if (st.fontPreview && st.selectedIds.includes(el.id)) return;
       const h = node.offsetHeight; // layout px are logical units (unaffected by CSS scale)
       const current = useEditor.getState().doc.pages.flatMap((p) => p.elements).find((e) => e.id === el.id);
       if (current && h > 0 && Math.abs(current.height - h) > 0.5)
@@ -207,7 +218,7 @@ function TextView({ el, interactive, editing }: { el: TextElement; interactive: 
     );
   }
   return (
-    <div ref={ref} style={fx.wrapper}>
+    <div ref={ref} style={fx.wrapper} data-font-preview={preview ?? undefined}>
       <div className="easel-text" style={{ ...textStyle(el), ...fx.text }} dangerouslySetInnerHTML={{ __html: el.html }} />
     </div>
   );

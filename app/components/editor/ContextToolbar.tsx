@@ -15,6 +15,9 @@ import {
   ListOrdered,
   Lock,
   CaseUpper,
+  CaseSensitive,
+  Minus,
+  Plus,
   Strikethrough,
   Sparkles,
   ChevronDown,
@@ -29,7 +32,7 @@ import type { EditorElement, ShapeElement, SvgElement, TextElement } from "@/lib
 import { effectivePalette } from "@/lib/svgPalette";
 import { displayName, hasBold, hasItalic, nearestWeight } from "@/lib/fonts";
 import { isLineLike } from "@/lib/shapes";
-import { applyList, sliderGesture } from "./actions";
+import { applyList, applySelectedTextCase, sliderGesture, stepSelectedFontSize } from "./actions";
 import { ColorButton as ColorSwatch, Divider, IconButton, Popover, SliderField, cx } from "./ui";
 import { FrameToolbar, ImageToolbar, PositionControl, TransparencyControl } from "./ImageToolbar";
 import { ChartToolbar, GridToolbar, TableToolbar } from "./DataToolbars";
@@ -260,7 +263,16 @@ function TextControls({
         </span>
         <ChevronDown size={14} className="shrink-0 text-neutral-500" />
       </button>
-      <NumberField label="Font size" value={el.fontSize} min={4} max={1000} onChange={(v) => update({ fontSize: v }, "fontSize")} />
+      {/* Batch 4E-2: −/+ steppers (one undo step per click) around the typed size. */}
+      <div role="group" aria-label="Font size" className="inline-flex items-center">
+        <IconButton keepFocus label="Decrease font size" disabled={el.fontSize <= 1} onClick={() => stepSelectedFontSize(-1)}>
+          <Minus size={14} />
+        </IconButton>
+        <NumberField label="Font size" value={el.fontSize} min={1} max={1000} onChange={(v) => update({ fontSize: v }, "fontSize")} />
+        <IconButton keepFocus label="Increase font size" disabled={el.fontSize >= 1000} onClick={() => stepSelectedFontSize(1)}>
+          <Plus size={14} />
+        </IconButton>
+      </div>
       <ColorSwatch label="Text colour" value={el.color} onChange={(v) => update({ color: v }, "color")} />
       <Divider />
       <IconButton
@@ -284,6 +296,27 @@ function TextControls({
       <IconButton keepFocus label="Uppercase" active={el.uppercase} onClick={() => update({ uppercase: !el.uppercase })}>
         <CaseUpper size={16} />
       </IconButton>
+      <Popover label="Text case" trigger={<CaseSensitive size={16} />} panelClassName="w-44">
+        <div className="flex flex-col" role="group" aria-label="Change text case">
+          {(
+            [
+              ["lower", "lowercase"],
+              ["sentence", "Sentence case"],
+              ["title", "Title Case"],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              disabled={editing}
+              onClick={() => applySelectedTextCase(mode)}
+              className="rounded-md px-2 py-1.5 text-left text-sm hover:bg-neutral-100 disabled:opacity-40"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Popover>
       <Divider />
       <IconButton keepFocus label={`Alignment: ${el.align}`} onClick={() => update({ align: nextAlign })}>
         <AlignIcon size={16} />

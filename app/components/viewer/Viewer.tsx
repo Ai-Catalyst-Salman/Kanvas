@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, Loader2, Maximize, Minus, Plus } from "lucide-react";
 import type { EditorDocument } from "@/lib/schema";
 import { loadDocumentFonts } from "@/lib/fonts";
+import { syncCustomFonts } from "@/lib/customFonts";
 import { viewSourceFor, type ViewSource } from "@/lib/viewSource";
 import { ScaledPage } from "@/components/editor/PageView";
 import { SlidePlayer } from "@/components/editor/SlidePlayer";
@@ -36,6 +37,7 @@ export default function Viewer({ driveFileId, source }: { driveFileId?: string; 
     src
       .load()
       .then(async (d) => {
+        syncCustomFonts(d.fonts); // Batch 4E-2: uploaded fonts embedded in the design
         await loadDocumentFonts(d.pages);
         if (!alive) return;
         setDoc(d);

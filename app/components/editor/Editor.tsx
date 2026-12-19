@@ -19,6 +19,7 @@ import { CommentCard } from "./CommentCard";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { DEFAULT_VIEW, RECENTS_MAX, type ViewPrefs } from "@/store/editor";
 import { RECENTS_STORAGE_KEY, mergeRecents, parseRecents, serializeRecents } from "@/lib/recents";
+import { FONT_RECENTS_KEY, mergeFontRecents, parseFontRecents, serializeFontRecents } from "@/lib/fontRecents";
 
 const VIEW_KEY = "easel:view:v1";
 
@@ -49,13 +50,16 @@ function useRecentsPersistence() {
     try {
       const stored = parseRecents(localStorage.getItem(RECENTS_STORAGE_KEY), RECENTS_MAX);
       if (stored.length) useEditor.setState((s) => ({ recents: mergeRecents(s.recents, stored, RECENTS_MAX) }));
+      // Batch 4E-2: recently used fonts (same envelope format).
+      const fonts = parseFontRecents(localStorage.getItem(FONT_RECENTS_KEY));
+      if (fonts.length) useEditor.setState((s) => ({ recentFonts: mergeFontRecents(s.recentFonts, fonts) }));
     } catch {
       /* storage unavailable */
     }
     return useEditor.subscribe((s, prev) => {
-      if (s.recents === prev.recents) return;
       try {
-        localStorage.setItem(RECENTS_STORAGE_KEY, serializeRecents(s.recents));
+        if (s.recents !== prev.recents) localStorage.setItem(RECENTS_STORAGE_KEY, serializeRecents(s.recents));
+        if (s.recentFonts !== prev.recentFonts) localStorage.setItem(FONT_RECENTS_KEY, serializeFontRecents(s.recentFonts));
       } catch {
         /* quota / private mode: recents stay in memory */
       }

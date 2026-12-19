@@ -547,6 +547,32 @@ export const PageSchema = z.object({
   transition: PageTransitionSchema.optional(),
 });
 
+/** Batch 4E-2: largest uploaded font file (bytes) and how many a document may carry. */
+export const CUSTOM_FONT_MAX_BYTES = 2 * 1024 * 1024;
+export const CUSTOM_FONTS_MAX = 4;
+/** Safe CSS family name: letters, digits, spaces and hyphens only (no quotes, no CSS syntax). */
+export const CUSTOM_FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
+
+/**
+ * Batch 4E-2: a font the user uploaded, embedded in the document so every
+ * export (SVG / PNG / JPG / PDF / GIF) and every viewer can render it offline.
+ * The user must confirm they may use and embed it.
+ */
+export const CustomFontSchema = z.object({
+  id,
+  family: z.string().regex(CUSTOM_FONT_NAME),
+  format: z.enum(["woff2", "woff", "truetype", "opentype"]),
+  /** base64 data URL of the font file (re-sniffed before use). */
+  src: z
+    .string()
+    .max(Math.ceil((CUSTOM_FONT_MAX_BYTES * 4) / 3) + 64)
+    .regex(/^data:font\/(woff2|woff|ttf|otf);base64,[A-Za-z0-9+/]+={0,2}$/),
+  weight: z.number().int().min(100).max(900).default(400),
+  style: z.enum(["normal", "italic"]).default("normal"),
+  licenseConfirmed: z.literal(true),
+  fileName: z.string().max(200).optional(),
+});
+
 export const DocumentSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   id,
@@ -556,6 +582,8 @@ export const DocumentSchema = z.object({
     height: z.number().min(16).max(10000),
   }),
   pages: z.array(PageSchema).min(1),
+  /** Batch 4E-2: uploaded fonts (optional; older documents have none). */
+  fonts: z.array(CustomFontSchema).max(CUSTOM_FONTS_MAX).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

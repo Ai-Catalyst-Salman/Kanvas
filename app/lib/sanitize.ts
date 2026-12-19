@@ -180,7 +180,11 @@ export function sanitizeExportSvg(markup: string, fontCss = ""): string | null {
   const svg = Array.from(frag.childNodes).find((n) => n.nodeName.toLowerCase() === "svg") as SVGSVGElement | undefined;
   if (!svg) return null;
   // Only @font-face blocks with inlined data: fonts (built by lib/render from parsed faces).
-  const faces = (fontCss.match(/@font-face\s*\{[^{}]*\}/g) ?? []).filter((f) => !/url\(\s*["']?(?!data:font\/|data:application\/font|data:application\/octet-stream)/i.test(f) && !f.includes("<"));
+  // (The quote is inside the lookahead: an optional quote before it would let `url("https:…` slip
+  // through by backtracking, and wrongly rejected every quoted data URL.)
+  const faces = (fontCss.match(/@font-face\s*\{[^{}]*\}/g) ?? []).filter(
+    (f) => !/url\(\s*(?!["']?(?:data:font\/|data:application\/font|data:application\/octet-stream))/i.test(f) && !f.includes("<"),
+  );
   if (faces.length) {
     const NS = "http://www.w3.org/2000/svg";
     const defs = svg.querySelector("defs") ?? svg.insertBefore(document.createElementNS(NS, "defs"), svg.firstChild);

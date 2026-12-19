@@ -2,6 +2,7 @@ import { dropGeometry, shadowExtent } from "./shadow";
 import type { EditorDocument, EditorElement, Page, ShapeElement, TableEdge, TableElement, TextElement } from "./schema";
 import { chartSummary } from "./chart";
 import { primaryFamily } from "./fonts";
+import { isCustomFontStack } from "./customFonts";
 import { directionVector } from "./textEffects";
 import { sanitizeHtml } from "./sanitize";
 
@@ -216,7 +217,9 @@ const CAP: Partial<Record<ShapeElement["startCap"], "triangle" | "oval" | "diamo
 export function pptxPlan(el: EditorElement): PptxPlan {
   const sk = el.shadow?.kind ?? "none";
   if (el.type === "text") {
-    const native = sk === "none" && el.curve === 0 && (el.effect.kind === "none" || el.effect.kind === "shadow") && cssColorToHex(el.color) !== null;
+    // Batch 4E-2: text in an uploaded font is a picture (PowerPoint cannot use the embedded file).
+    const native =
+      sk === "none" && el.curve === 0 && (el.effect.kind === "none" || el.effect.kind === "shadow") && cssColorToHex(el.color) !== null && !isCustomFontStack(el.fontFamily);
     return native ? { kind: "text" } : { kind: "image" };
   }
   if (el.type === "shape") {

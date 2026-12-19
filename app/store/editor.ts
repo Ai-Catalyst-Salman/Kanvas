@@ -14,6 +14,9 @@ import type { Unit } from "@/lib/units";
 import { resizeDocument } from "@/lib/resize";
 import { extractStyle, stylePatch, type CopiedStyle } from "@/lib/copyStyle";
 import { DEFAULT_TIMER_MS, type TimerState } from "@/lib/presenter";
+import { CUSTOM_FONTS_MAX } from "@/lib/schema";
+import { syncCustomFonts, type CustomFont } from "@/lib/customFonts";
+import { pushFontRecent, type RecentFont } from "@/lib/fontRecents";
 
 export const HISTORY_LIMIT = 50;
 
@@ -124,6 +127,13 @@ export interface EditorState {
   brush: Brush;
   brushes: Record<Brush, BrushSettings>;
   recents: RecentItem[];
+  /** Batch 4E-2: recently used fonts (persisted by lib/fontRecents; never an undo step). */
+  recentFonts: RecentFont[];
+  /**
+   * Batch 4E-2: font being previewed (hover / focus in the font drawer). Selected
+   * text renders in it; the document is untouched until a click commits.
+   */
+  fontPreview: string | null;
   view: ViewPrefs;
   /** Armed copy-style snapshot (format painter); null when inactive. */
   styleSource: CopiedStyle | null;
@@ -203,6 +213,11 @@ export interface EditorState {
   setBrush: (brush: Brush) => void;
   updateBrush: (brush: Brush, patch: Partial<BrushSettings>) => void;
   pushRecent: (item: RecentItem) => void;
+  pushRecentFont: (item: RecentFont) => void;
+  setFontPreview: (family: string | null) => void;
+  /** Batch 4E-2: one undo step each. */
+  addCustomFont: (font: CustomFont) => void;
+  removeCustomFont: (id: string) => void;
   setView: (patch: Partial<ViewPrefs>) => void;
   armCopyStyle: () => boolean;
   cancelCopyStyle: () => void;
@@ -283,6 +298,8 @@ export const useEditor = create<EditorState>()(
         brush: "pen",
         brushes: structuredClone(DEFAULT_BRUSHES),
         recents: [],
+        recentFonts: [],
+        fontPreview: null,
         view: { ...DEFAULT_VIEW },
         styleSource: null,
         gridView: false,
@@ -297,7 +314,7 @@ export const useEditor = create<EditorState>()(
         presenterView: false,
 
         loadDocument: (doc) => {
-          set({ doc, activePageId: doc.pages[0].id, selectedIds: [], editingId: null, styleSource: null, comments: null });
+          set({ doc, activePageId: doc.pages[0].id, selectedIds: [], editingId: null, styleSource: null, comments: null, fontPreview: null });
           useEditor.temporal.getState().clear();
         },
         newDocument: (w, h) => get().loadDocument(createDocument(w, h)),
@@ -549,6 +566,21 @@ export const useEditor = create<EditorState>()(
         setBrush: (brush) => set({ brush }),
         updateBrush: (brush, patch) => set((s) => ({ brushes: { ...s.brushes, [brush]: { ...s.brushes[brush], ...patch } } })),
         pushRecent: (item) => set((s) => ({ recents: [item, ...s.recents.filter((r) => r.key !== item.key)].slice(0, RECENTS_MAX) })),
+        pushRecentFont: (item) => set((s) => ({ recentFonts: pushFontRecent(s.recentFonts, item) })),
+        setFontPreview: (fontPreview) => set((s) => (s.fontPreview === fontPreview ? s : { fontPreview })),
+        addCustomFont: (font) =>
+          set((s) => {
+            const fonts = s.doc.fonts ?? [];
+            if (fonts.length >= CUSTOM_FONTS_MAX || fonts.some((f) => f.family.toLowerCase() === font.family.toLowerCase())) return s;
+            return { doc: touch({ ...s.doc, fonts: [...fonts, font] }) };
+          }),
+        removeCustomFont: (id) =>
+          set((s) => {
+            const fonts = s.doc.fonts ?? [];
+            if (!fonts.some((f) => f.id === id)) return s;
+            const next = fonts.filter((f) => f.id !== id);
+            return { doc: touch({ ...s.doc, fonts: next.length ? next : undefined }) };
+          }),
         setView: (patch) => set((s) => ({ view: { ...s.view, ...patch } })),
         armCopyStyle: () => {
           const ids = get().selectedIds;
@@ -615,6 +647,13 @@ export const useEditor = create<EditorState>()(
     },
   ),
 );
+
+// Batch 4E-2: keep uploaded fonts registered for whatever document is loaded
+// (undo/redo of an upload included), so canvas, previews and exports agree.
+syncCustomFonts(useEditor.getState().doc.fonts);
+useEditor.subscribe((s, prev) => {
+  if (s.doc.fonts !== prev.doc.fonts) syncCustomFonts(s.doc.fonts);
+});
 
 /** Run a state update without recording it in history. */
 export function withoutHistory(fn: () => void) {

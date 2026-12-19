@@ -3559,6 +3559,66 @@
         ]
       }
     },
+    "fonts": {
+      "maxItems": 4,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "family": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "woff2",
+              "woff",
+              "truetype",
+              "opentype"
+            ]
+          },
+          "src": {
+            "type": "string",
+            "maxLength": 2796267,
+            "pattern": "^data:font\\/(woff2|woff|ttf|otf);base64,[A-Za-z0-9+/]+={0,2}$"
+          },
+          "weight": {
+            "default": 400,
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 900
+          },
+          "style": {
+            "default": "normal",
+            "type": "string",
+            "enum": [
+              "normal",
+              "italic"
+            ]
+          },
+          "licenseConfirmed": {
+            "type": "boolean",
+            "const": true
+          },
+          "fileName": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "format",
+          "src",
+          "licenseConfirmed"
+        ]
+      }
+    },
     "createdAt": {
       "type": "string"
     },

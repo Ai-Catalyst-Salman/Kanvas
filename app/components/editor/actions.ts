@@ -3,7 +3,8 @@
 import { getSelectedElements, useEditor } from "@/store/editor";
 import type { EditorElement, TextEffectKind, TextElement } from "@/lib/schema";
 import { makeEffect } from "@/lib/schema";
-import { fontStack, hasBold, hasItalic, loadFont, nearestWeight } from "@/lib/fonts";
+import { fontStack, hasBold, hasItalic, loadFont, nearestWeight, primaryFamily, stepFontSize } from "@/lib/fonts";
+import { applyTextCase, type TextCase } from "@/lib/textCase";
 import { setListType, type ListType } from "@/lib/lists";
 
 /**
@@ -60,7 +61,9 @@ export async function applyFont(family: string, weight?: number) {
   const stack = fontStack(family);
   await Promise.all(targets.map((t) => loadFont(stack, nearestWeight(stack, weight ?? t.fontWeight), t.italic && hasItalic(stack))));
   const ids = targets.map((t) => t.id);
-  useEditor.getState().updateElements(ids, (e) =>
+  const s = useEditor.getState();
+  s.setFontPreview(null);
+  s.updateElements(ids, (e) =>
     e.type === "text"
       ? {
           fontFamily: stack,
@@ -68,6 +71,66 @@ export async function applyFont(family: string, weight?: number) {
           italic: e.italic && hasItalic(stack),
         }
       : {},
+  );
+  s.pushRecentFont({ family: primaryFamily(stack), ...(weight ? { weight } : {}) });
+}
+
+/**
+ * Batch 4E-2: apply a font pairing to the selection in one step. With several
+ * text elements the largest ones (≥ 70% of the biggest size) take the heading
+ * font; with a single element, sizes ≥ 40 px count as headings.
+ */
+export async function applyPairing(heading: string, body: string, headingWeight: number) {
+  const targets = selectedText();
+  if (!targets.length) return;
+  const max = Math.max(...targets.map((t) => t.fontSize));
+  const isHeading = (t: TextElement) => (targets.length > 1 ? t.fontSize >= max * 0.7 : t.fontSize >= 40);
+  const hs = fontStack(heading);
+  const bs = fontStack(body);
+  await Promise.all([loadFont(hs, nearestWeight(hs, headingWeight)), loadFont(bs, 400), loadFont(bs, 700)]);
+  const s = useEditor.getState();
+  s.setFontPreview(null);
+  s.updateElements(
+    targets.map((t) => t.id),
+    (e) => {
+      if (e.type !== "text") return {};
+      const h = isHeading(e);
+      const stack = h ? hs : bs;
+      return { fontFamily: stack, fontWeight: h ? nearestWeight(hs, headingWeight) : nearestWeight(bs, e.fontWeight >= 600 ? 700 : 400), italic: e.italic && hasItalic(stack) };
+    },
+  );
+  s.pushRecentFont({ family: body });
+  s.pushRecentFont({ family: heading });
+}
+
+/** Batch 4E-2: change the weight (and optionally italic) of the selected text's current font. */
+export async function applyFontStyle(weight: number, italic?: boolean) {
+  const targets = selectedText();
+  if (!targets.length) return;
+  await Promise.all(targets.map((t) => loadFont(t.fontFamily, nearestWeight(t.fontFamily, weight), (italic ?? t.italic) && hasItalic(t.fontFamily))));
+  useEditor.getState().updateElements(
+    targets.map((t) => t.id),
+    (e) => (e.type === "text" ? { fontWeight: nearestWeight(e.fontFamily, weight), italic: (italic ?? e.italic) && hasItalic(e.fontFamily) } : {}),
+  );
+}
+
+/** Batch 4E-2: font size −/+ stepper (one undo step per click). */
+export function stepSelectedFontSize(dir: 1 | -1) {
+  const targets = selectedText();
+  if (!targets.length) return;
+  useEditor.getState().updateElements(
+    targets.map((t) => t.id),
+    (e) => (e.type === "text" ? { fontSize: stepFontSize(e.fontSize, dir) } : {}),
+  );
+}
+
+/** Batch 4E-2: lowercase / Sentence case / Title Case on the selected text (one step; markup kept). */
+export function applySelectedTextCase(mode: TextCase) {
+  const targets = selectedText();
+  if (!targets.length) return;
+  useEditor.getState().updateElements(
+    targets.map((t) => t.id),
+    (e) => (e.type === "text" ? { html: applyTextCase(e.html, mode), uppercase: false } : {}),
   );
 }
 

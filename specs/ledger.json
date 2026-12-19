@@ -1850,6 +1850,134 @@
       ],
       "status": "done",
       "batch": "B4E1"
+    },
+    {
+      "id": "schema.batch4e2",
+      "family": "model",
+      "title": "Schema 4E-2: optional document-level uploaded fonts",
+      "priority": "P1",
+      "evidence": "app/lib/schema.ts CustomFontSchema + DocumentSchema.fonts; specs/document.schema.json regenerated",
+      "acceptance": [
+        "document.fonts optional, max 4: { id, family (CSS-safe), format, src (strict base64 data:font/*), weight, style, licenseConfirmed: true }",
+        "documents without fonts parse unchanged; no new element fields; schemaVersion stays 1"
+      ],
+      "deps": [
+        "model.document"
+      ],
+      "status": "done",
+      "batch": "B4E2"
+    },
+    {
+      "id": "text.font_drawer",
+      "family": "panels",
+      "title": "Font drawer: Font | Text styles tabs, search, category tabs, Recently used / Document / Brand Kit / Uploaded / All fonts, pairings",
+      "priority": "P1",
+      "evidence": "specs/parity/batch4e2-text-fonts.md §0-§1 (REA accessibility capture of the open font picker)",
+      "acceptance": [
+        "opened from the toolbar font button; tabs Font and Text styles (tablist 'Font drawer')",
+        "search by name, category and synonyms; category tabs All, Sans serif, Serif, Display, Handwriting, Monospace (ARIA tablist, arrow keys)",
+        "rows render in their own face, expand to weights, mark the current font",
+        "Text styles: 10 original heading/body pairings applied to the selection in one step"
+      ],
+      "deps": [
+        "element.text",
+        "panel.text"
+      ],
+      "status": "done",
+      "batch": "B4E2"
+    },
+    {
+      "id": "text.font_preview",
+      "family": "panels",
+      "title": "Live font preview on hover/focus without undo steps",
+      "priority": "P1",
+      "evidence": "store fontPreview (UI state, outside zundo partialize); ElementView data-font-preview",
+      "acceptance": [
+        "hover or focus previews the font on selected text; leaving the list, switching tabs, closing the drawer or loading a document ends it",
+        "preview never writes the document (auto-height skipped while previewing); history unchanged",
+        "click commits as exactly one undo step (smoke P3/P4)"
+      ],
+      "deps": [
+        "text.font_drawer",
+        "state.history"
+      ],
+      "status": "done",
+      "batch": "B4E2"
+    },
+    {
+      "id": "text.font_recents",
+      "family": "panels",
+      "title": "Recently used fonts, persisted per browser, ready for Drive merge",
+      "priority": "P2",
+      "evidence": "app/lib/fontRecents.ts; localStorage easel:recent-fonts:v1",
+      "acceptance": [
+        "versioned envelope {version: 1, updatedAt, items: [{family, weight?}]}; newest first, max 8, de-duplicated",
+        "items validated on load (catalogue family or CSS-safe uploaded name); unavailable fonts hidden",
+        "mergeFontRecents(local, remote) for Batch 5; never an undo step"
+      ],
+      "deps": [
+        "text.font_drawer"
+      ],
+      "status": "done",
+      "batch": "B4E2"
+    },
+    {
+      "id": "text.custom_fonts",
+      "family": "panels",
+      "title": "Upload a font, with licence / type / size / decode guardrails",
+      "priority": "P2",
+      "evidence": "app/lib/customFonts.ts; specs/parity/batch4e2-text-fonts.md §4",
+      "acceptance": [
+        "file picker disabled until the licence confirmation is ticked",
+        "accepted only with a WOFF2/WOFF/TTF/OTF signature, <= 2 MB, <= 4 per design, and after FontFace.load succeeds",
+        "family name sanitized, unique, never shadows a catalogue font",
+        "embedded in the document; registered for the editor (undo/redo included) and /view; upload and removal one undo step each"
+      ],
+      "deps": [
+        "schema.batch4e2"
+      ],
+      "status": "done",
+      "batch": "B4E2"
+    },
+    {
+      "id": "text.typography_controls",
+      "family": "element",
+      "title": "Typography controls: size steppers, weight/italic, spacing, text case, lists/alignment, effects",
+      "priority": "P1",
+      "evidence": "ContextToolbar TextControls; FontPanel CurrentStyle",
+      "acceptance": [
+        "group 'Font size': Decrease / input / Increase on a preset ladder (6-240, then ±10%, clamp 1-1000), one step per click",
+        "weight select lists the font's real weights; italic only where the font has italics",
+        "Text case menu: lowercase, Sentence case, Title Case on text nodes only (markup kept), one step; Uppercase stays a style toggle",
+        "letter/line spacing, lists, alignment and effects (shadow, lift, hollow, splice, curve) unchanged and compatible with any font"
+      ],
+      "deps": [
+        "element.text",
+        "text.effects"
+      ],
+      "status": "done",
+      "batch": "B4E2"
+    },
+    {
+      "id": "export.font_fidelity",
+      "family": "export",
+      "title": "Exports keep the chosen fonts (and fall back cleanly)",
+      "priority": "P1",
+      "evidence": "lib/render.ts embeddedFontCss; lib/sanitize.ts sanitizeExportSvg; lib/exportFormats.ts pptxPlan",
+      "acceptance": [
+        "SVG/PNG/JPG/PDF/GIF embed the Google faces in use (subset) and uploaded faces in use as data: @font-face",
+        "SVG sanitizer keeps quoted and unquoted data:font URLs and drops remote ones (fixed: quoted data URLs were dropped)",
+        "PPTX: catalogue fonts stay editable text by name; text in an uploaded font becomes a picture",
+        "every stack ends in a category fallback (system-ui / Georgia / Impact / cursive / monospace)"
+      ],
+      "deps": [
+        "export.raster_pdf",
+        "export.pptx",
+        "export.svg",
+        "export.gif"
+      ],
+      "status": "done",
+      "batch": "B4E2"
     }
   ],
   "unknowns": [
@@ -2082,7 +2210,7 @@
         "npm run schema (specs/document.schema.json regenerated; schemaVersion stays 1)",
         "npm run build",
         "node scripts/drawer-jitter.mjs http://localhost:3101 (all STABLE)",
-        "node scripts/smoke.mjs http://localhost:3101 (311/311 on one full run; a second run hit a timing failure in F4 (Batch 4B table borders) under low memory before the server was stopped, rerun pending: 291 earlier, B1/B2/J6 updated for pills, + 20 Batch 4E-1 checks N1-N9: pills, sections, 6 categories + See all, insert + palette recolour + undo, drag onto frame fills, stickers, search per pill, 24 charts, recents across reload, per-frame pill-switch stability)"
+        "node scripts/smoke.mjs http://localhost:3101 (311/311 on 2026-12-18; a second run that day hit a low-memory timing failure in F4 (Batch 4B table borders) before the server was stopped. Re-verified the same day inside the B4E2 runs: N1-N9 and F4 pass on four consecutive full runs, 335/335 each: 291 earlier, B1/B2/J6 updated for pills, + 20 Batch 4E-1 checks N1-N9: pills, sections, 6 categories + See all, insert + palette recolour + undo, drag onto frame fills, stickers, search per pill, 24 charts, recents across reload, per-frame pill-switch stability)"
       ],
       "obligations": [
         "schema.batch4e1",
@@ -2098,6 +2226,37 @@
         "Palette swatches show up to 8 colours; gradients inside graphics are tinted per stop colour, not as gradients",
         "Recently used is per browser (localStorage); Drive sync is Batch 5",
         "Videos and audio pills are not offered (no media backend)"
+      ]
+    },
+    "B4E2": {
+      "title": "Batch 4E-2: Canva parity — Text → Font section",
+      "completed": "2026-12-18",
+      "spec": "specs/parity/batch4e2-text-fonts.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (276/276: 256 earlier + 20 in tests/batch4e2.test.ts: schema back-compat + uploaded-font validation, font signature sniffing, size/count limits, family-name sanitizing, upload/remove = one step each with registry following undo/redo, category tabs + search, size ladder, font recents envelope/merge, preview is not a step, applyFont/pairing/stepper = one step, weight/italic availability, text case on markup, PPTX plan for uploaded fonts, embedded font CSS + SVG sanitizer for quoted/unquoted/remote URLs)",
+        "npm run schema (specs/document.schema.json regenerated; schemaVersion stays 1)",
+        "npm run build",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (all STABLE)",
+        "node scripts/smoke.mjs http://localhost:3101 (335/335 on two consecutive runs of the final build, and on two runs of the build before the last fix: 311 earlier, B4 waits for the committed font, + 24 Batch 4E-2 checks P1-P9: drawer tabs/search/categories, filtering, hover preview without document change, one-step commit + undo, recents envelope, pairings, weight/italic, size steppers, text case, upload guardrails + embedded font applied, per-frame stability on category switches and reopen)"
+      ],
+      "obligations": [
+        "schema.batch4e2",
+        "text.font_drawer",
+        "text.font_preview",
+        "text.font_recents",
+        "text.custom_fonts",
+        "text.typography_controls",
+        "export.font_fidelity"
+      ],
+      "not_done": [
+        "No 'More options for X font' menu, no mood filters (Corporate, Vintage …) or script/language filters; 44 bundled Google Fonts, not a remote catalogue",
+        "Text styles tab holds font pairings only (Canva's Text styles contents were not visible in the capture)",
+        "Font size is a number input with −/+ steppers, not a combobox with a preset dropdown",
+        "Uploaded fonts: one weight/style per file (the browser synthesizes others); stored in the document (localStorage quota), not in a font library shared across designs — Drive storage is Batch 5",
+        "PPTX does not embed fonts: catalogue fonts are named (PowerPoint substitutes if missing); uploaded-font text becomes a picture",
+        "The text toolbar wraps to two rows at 1600 px wide (smoke viewport) after adding the size steppers and Text case menu"
       ]
     }
   }

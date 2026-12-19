@@ -14,6 +14,8 @@ Status: done (2026-12-18). Ledger: milestone `B4E1`; obligations `schema.batch4e
     not retried, per the tool's guidance.
   - No REA screenshots were written, so none had to be removed. Local scratch screenshots of Easel
     were kept in the session scratchpad (outside `specs/`) and deleted after review.
+- Later (Batch 4E-2 session) a passive capture did show Canva's Elements drawer sections; see
+  `batch4e2-text-fonts.md` §7 for the list and how it maps to these pills.
 - Therefore the layout below is a **clean-room design** based on the user's brief (search, pills, Recently
   used, Graphics with See all, categories) and common editor conventions. All artwork is original,
   hand-written SVG; no third-party graphics, names, or icons were copied.

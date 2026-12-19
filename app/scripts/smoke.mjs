@@ -303,7 +303,9 @@ check("B4 font panel opens", (await page.getByRole("region", { name: "Font", exa
 await page.getByRole("searchbox", { name: "Search fonts" }).fill("Lobster");
 await page.getByRole("button", { name: "Lobster", exact: true }).click();
 await page.waitForFunction(() => document.fonts.check('32px "Lobster"'), null, { timeout: 15000 }).catch(() => {});
-// applyFont awaits its own font load before committing; the preview list may have loaded Lobster earlier.
+// applyFont awaits its own font load before committing. Batch 4E-2: hovering the row already
+// previews Lobster on the canvas, so wait for the committed font (toolbar), not the rendering.
+await page.getByRole("button", { name: "Toggle font selector, current font: Lobster" }).waitFor({ timeout: 15000 }).catch(() => {});
 for (let i = 0; i < 60 && !(await tb.locator(".easel-text").evaluate((n) => getComputedStyle(n).fontFamily)).includes("Lobster"); i++) await page.waitForTimeout(250);
 const fam = await tb.locator(".easel-text").evaluate((n) => getComputedStyle(n).fontFamily);
 const loaded = await page.evaluate(() => document.fonts.check('32px "Lobster"'));
@@ -1971,6 +1973,129 @@ for (const name of ["Graphics", "Photos", "Shapes", "Lines", "Frames", "Grids", 
 const n9bad = n9.filter(([, r]) => r.moved.length || r.cls > 0.001);
 check("N9 switching Elements pills: stage, page, bars, drawer, search box and pills never move; CLS 0", n9bad.length === 0, n9bad.map(([n, r]) => `${n}:${r.moved.join("+")}/${r.cls}`).join(" ") || `${n9.length} switches`);
 await page.screenshot({ path: join(OUT, "batch4e1-elements.png") });
+
+// ================= Batch 4E-2: Font drawer, preview, recents, pairings, typography, uploads =================
+page.once("dialog", (d) => d.accept().catch(() => {}));
+await page.getByRole("menuitem", { name: "File" }).click();
+await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+await page.getByRole("button", { name: "Fit to screen" }).click();
+await page.getByRole("tab", { name: "Text" }).click();
+await page.getByRole("button", { name: "Add a heading" }).click();
+await settle();
+const pText = () => savedDoc().then((d) => d.pages[0].elements.find((e) => e.type === "text"));
+const pNode = els().filter({ has: page.locator(".easel-text") }).first();
+const pFamily = () => pNode.locator(".easel-text").evaluate((n) => getComputedStyle(n).fontFamily);
+const pStart = await pText();
+
+// P1. Toolbar font button opens the Font drawer: Font | Text styles, search, six category tabs.
+await page.getByRole("button", { name: /^Toggle font selector, current font: / }).click();
+const fPanel = page.locator("#rail-panel");
+await fPanel.getByRole("searchbox", { name: "Search fonts" }).waitFor();
+const fCats = await fPanel.getByRole("tablist", { name: "Font categories" }).getByRole("tab").allInnerTexts();
+check("P1 font drawer: Font / Text styles tabs, search, category tabs", (await fPanel.getByRole("tablist", { name: "Font drawer" }).getByRole("tab").allInnerTexts()).join(",") === "Font,Text styles" && fCats.join(",") === "All,Sans serif,Serif,Display,Handwriting,Monospace", fCats.join(","));
+check("P1 browse sections: Document fonts, Brand Kit, All fonts", (await fPanel.getByRole("region", { name: "Document fonts" }).count()) === 1 && (await fPanel.getByRole("region", { name: "Brand Kit" }).count()) === 1 && (await fPanel.getByRole("region", { name: "All fonts" }).locator("[data-font-row]").count()) >= 40);
+
+// P2. Category tabs and search filter instantly.
+await fPanel.getByRole("tab", { name: "Monospace" }).click();
+check("P2 Monospace tab lists the 3 monospace fonts", (await fPanel.getByRole("region", { name: "Results" }).locator("[data-font-row]").count()) === 3);
+await fPanel.getByRole("tab", { name: "All", exact: true }).click();
+await fPanel.getByRole("searchbox", { name: "Search fonts" }).fill("script");
+const scriptRows = await fPanel.locator("[data-font-row]").evaluateAll((ns) => ns.map((n) => n.dataset.fontRow));
+check("P2 search 'script' finds handwriting fonts", scriptRows.length >= 3 && scriptRows.includes("Pacifico"), scriptRows.join(","));
+
+// P3. Hover previews on the selected text without touching the document or history.
+const pacifico = fPanel.getByRole("button", { name: "Pacifico", exact: true });
+await pacifico.hover();
+await page.waitForFunction(() => !!document.querySelector("[data-font-preview='Pacifico']"));
+for (let i = 0; i < 40 && !(await pFamily()).includes("Pacifico"); i++) await page.waitForTimeout(100);
+const previewFam = await pFamily();
+const docDuring = await pText();
+check("P3 hover previews the font on the selected text", previewFam.includes("Pacifico"), previewFam);
+check("P3 preview leaves the saved document unchanged", docDuring.fontFamily === pStart.fontFamily && docDuring.height === pStart.height);
+await fPanel.getByRole("searchbox", { name: "Search fonts" }).hover();
+await page.waitForFunction(() => !document.querySelector("[data-font-preview]"));
+check("P3 leaving the list restores the real font", !(await pFamily()).includes("Pacifico"));
+
+// P4. Click commits one undo step; it becomes Recently used and persists across reload.
+await pacifico.click();
+for (let i = 0; i < 40 && !(await pText()).fontFamily.includes("Pacifico"); i++) await page.waitForTimeout(100);
+check("P4 click applies the font", (await pText()).fontFamily.includes("Pacifico"));
+await page.evaluate(() => document.activeElement?.blur());
+await pressUndo();
+const pUndo = await pText();
+check("P4 undo restores the previous font in one step (heading kept)", !!pUndo && pUndo.fontFamily === pStart.fontFamily);
+await page.keyboard.press("Control+y");
+await fPanel.getByRole("searchbox", { name: "Search fonts" }).fill("");
+check("P4 Recently used lists Pacifico", (await fPanel.getByRole("region", { name: "Recently used" }).locator('[data-font-row="Pacifico"]').count()) === 1);
+const fontRec = await page.evaluate(() => JSON.parse(localStorage.getItem("easel:recent-fonts:v1") ?? "null"));
+check("P4 recent fonts stored as a versioned envelope", fontRec?.version === 1 && fontRec.items[0]?.family === "Pacifico", JSON.stringify(fontRec));
+
+// P5. Text styles: a pairing applies heading/body fonts in one step.
+await fPanel.getByRole("tab", { name: "Text styles" }).click();
+check("P5 Text styles lists the font pairings", (await fPanel.locator("[data-pairing]").count()) === 10);
+await fPanel.getByRole("button", { name: "Apply Playfair Display and Inter pairing" }).click();
+for (let i = 0; i < 40 && !(await pText()).fontFamily.includes("Playfair"); i++) await page.waitForTimeout(100);
+const pPair = await pText();
+check("P5 pairing sets the heading font + weight", pPair.fontFamily.includes("Playfair Display") && pPair.fontWeight === 700, `${pPair.fontFamily} ${pPair.fontWeight}`);
+
+// P6. Weight + italic for the current font.
+await fPanel.getByRole("tab", { name: "Font", exact: true }).click();
+await fPanel.getByRole("combobox", { name: "Font weight" }).selectOption("900");
+for (let i = 0; i < 40 && (await pText()).fontWeight !== 900; i++) await page.waitForTimeout(100);
+await fPanel.getByRole("button", { name: "Italic style" }).click();
+for (let i = 0; i < 40 && !(await pText()).italic; i++) await page.waitForTimeout(100);
+const pStyle = await pText();
+check("P6 font weight + italic applied", pStyle.fontWeight === 900 && pStyle.italic === true, `${pStyle.fontWeight} ${pStyle.italic}`);
+
+// P7. Toolbar: font size steppers (one step per click) and text case.
+const tbar = page.getByRole("toolbar", { name: "Selection toolbar" });
+const size0 = (await pText()).fontSize;
+await tbar.getByRole("group", { name: "Font size" }).getByRole("button", { name: "Increase font size" }).click();
+const size1 = (await pText()).fontSize;
+await tbar.getByRole("button", { name: "Decrease font size" }).click();
+await tbar.getByRole("button", { name: "Decrease font size" }).click();
+const size2 = (await pText()).fontSize;
+check("P7 font size steppers follow the preset ladder", size0 === 96 && size1 === 120 && size2 === 80, `${size0}→${size1}→${size2}`);
+await pressUndo();
+check("P7 each stepper click is one undo step", (await pText()).fontSize === 96);
+await tbar.getByRole("button", { name: "Text case" }).click();
+await page.getByRole("button", { name: "Title Case" }).click();
+const pCase = await pText();
+check("P7 Title Case rewrites the text (markup kept)", /^Add A Heading$/.test(pCase.html.replace(/<[^>]+>/g, "")), pCase.html);
+await pressUndo();
+check("P7 text case undone in one step", /^Add a heading$/.test((await pText()).html.replace(/<[^>]+>/g, "")));
+
+// P8. Upload a font: licence gate, signature check, embed, apply, undo.
+await fPanel.getByRole("button", { name: "Upload a font" }).click();
+const fileIn = fPanel.getByLabel("Choose font file");
+check("P8 file picker disabled until the licence box is ticked", await fileIn.isDisabled());
+await fPanel.getByRole("checkbox").check();
+await fileIn.setInputFiles({ name: "fake.woff2", mimeType: "font/woff2", buffer: Buffer.from("<svg onload=alert(1)>") });
+await fPanel.getByRole("alert").waitFor();
+check("P8 a non-font file is rejected", (await fPanel.getByRole("alert").innerText()).includes("not a font") && !(await savedDoc()).fonts);
+await fileIn.setInputFiles(join(process.cwd(), "node_modules/next/dist/next-devtools/server/font/geist-latin.woff2"));
+await fPanel.getByRole("status").filter({ hasText: "added" }).waitFor({ timeout: 10000 });
+const pFonts = (await savedDoc()).fonts ?? [];
+check("P8 real font embedded in the design", pFonts.length === 1 && pFonts[0].family === "geist-latin" && pFonts[0].src.startsWith("data:font/woff2;base64,"), pFonts.map((f) => f.family).join(","));
+await fPanel.getByRole("region", { name: "Uploaded fonts" }).getByRole("button", { name: "geist-latin", exact: true }).click();
+for (let i = 0; i < 40 && !(await pText()).fontFamily.includes("geist-latin"); i++) await page.waitForTimeout(100);
+await page.waitForFunction(() => document.fonts.check('32px "geist-latin"'), null, { timeout: 5000 }).catch(() => {});
+check("P8 uploaded font applied and rendered", (await pText()).fontFamily.includes("geist-latin") && (await page.evaluate(() => document.fonts.check('32px "geist-latin"'))) && (await pFamily()).includes("geist-latin"));
+
+// P9. Switching font category tabs never moves the stage, bars, drawer, search box or tab rows; CLS 0.
+await fPanel.getByRole("tab", { name: "All", exact: true }).click();
+await settle();
+const p9 = [];
+for (const name of ["Sans serif", "Serif", "Display", "Handwriting", "Monospace", "All"]) p9.push([name, await pillSteps(() => fPanel.getByRole("tab", { name, exact: true }).click())]);
+const p9bad = p9.filter(([, r]) => r.moved.length || r.cls > 0.001);
+check("P9 switching font categories: nothing outside the list moves; CLS 0", p9bad.length === 0, p9bad.map(([n, r]) => `${n}:${r.moved.join("+")}/${r.cls}`).join(" ") || `${p9.length} switches`);
+const p9b = await pillSteps(async () => {
+  await page.getByRole("button", { name: "Close font panel" }).click();
+  await page.getByRole("button", { name: /^Toggle font selector, current font: / }).click();
+});
+check("P9 reopening the font drawer from the toolbar: stage and bars stay put", !p9b.moved.some((k) => k === "stage" || k === "page" || k === "top" || k === "bottom"), p9b.moved.join("+") || "none");
+await page.screenshot({ path: join(OUT, "batch4e2-fonts.png") });
+await page.getByRole("button", { name: "Close font panel" }).click();
 
 // ================= Drawer stability: opening / switching panels never jitters the stage or bars =================
 // (Full probe: scripts/drawer-jitter.mjs.) Samples rects every frame after each toggle:
