@@ -1,14 +1,32 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, Crop, FlipHorizontal2, FlipVertical2, Palette, Sparkles, Sun, SquareDashed } from "lucide-react";
+import { ArrowLeft, ChevronDown, Crop, Droplets, FlipHorizontal2, FlipVertical2, Palette, SlidersHorizontal, Sparkles, Sun, SquareDashed, Wand2 } from "lucide-react";
 import { useActivePage, useEditor } from "@/store/editor";
-import type { ImageAdjust } from "@/lib/schema";
-import { ADJUST_CONTROLS, DEFAULT_ADJUST, FILTER_PRESETS, adjustToCssFilter, isDefaultAdjust } from "@/lib/imageFilters";
+import type { Duotone, ImageAdjust } from "@/lib/schema";
+import { ADJUST_CONTROLS, DEFAULT_ADJUST, FILTER_PRESETS, adjustToCssFilter, findPreset, imageCssFilter, isDefaultAdjust } from "@/lib/imageFilters";
+import { DEFAULT_CUSTOM_DUOTONE, DUOTONE_PRESETS, presetDuotone } from "@/lib/duotone";
 import { CROP_RATIOS } from "@/lib/crop";
 import { sliderGesture } from "../actions";
-import { applyFilterPreset, finishCrop, flip, lookOf, resetAdjust, setAdjust, setCropRatio, startCrop, type ImageTarget } from "../imageActions";
-import { SliderField, cx } from "../ui";
+import {
+  applyDuotonePreset,
+  applyFilterPreset,
+  autoEnhance,
+  finishCrop,
+  flip,
+  lookOf,
+  resetAdjust,
+  setAdjust,
+  setCropRatio,
+  setDuotoneColor,
+  setDuotoneIntensity,
+  setFilterIntensity,
+  startCrop,
+  startCustomDuotone,
+  type ImageTarget,
+} from "../imageActions";
+import { ColorButton, SliderField, cx } from "../ui";
+import { DuotoneDefs } from "../DuotoneFilter";
 import { ShadowPanel } from "./ShadowPanel";
 
 function useImageTarget(): ImageTarget | null {
@@ -77,47 +95,204 @@ function AdjustView({ target, onBack }: { target: ImageTarget; onBack: () => voi
   );
 }
 
-/** "Edit image" side panel: tools, Adjust sub-view and one-click filters. */
+/** Sub-view header: Go back + title (same pattern as Adjust). */
+function SubHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <div className="mb-3 flex items-center gap-2">
+      <button type="button" aria-label="Go back" onClick={onBack} className="-ml-1 flex h-8 w-8 items-center justify-center rounded-md hover:bg-neutral-100">
+        <ArrowLeft size={18} />
+      </button>
+      <h3 className="text-sm font-semibold">{title}</h3>
+    </div>
+  );
+}
+
+function ToolButton({ label, Icon, onClick, busy }: { label: string; Icon: typeof Sparkles; onClick: () => void; busy?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={busy} aria-busy={busy || undefined} className="flex flex-col items-center gap-1 text-xs text-neutral-700 disabled:opacity-60">
+      <span className="flex h-14 w-14 items-center justify-center rounded-full border border-neutral-200 bg-white shadow-sm hover:bg-neutral-50">
+        <Icon size={20} />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+/** Batch 4F: Blur tool (the Adjust blur value, on its own). */
+function BlurView({ target, onBack }: { target: ImageTarget; onBack: () => void }) {
+  const blur = lookOf(target).adjust?.blur ?? 0;
+  return (
+    <div className="space-y-4">
+      <SubHeader title="Blur" onBack={onBack} />
+      <SliderField label="Blur intensity" min={0} max={100} value={blur} onGesture={sliderGesture} onChange={(v) => setAdjust("blur", v)} />
+      <button type="button" disabled={!blur} onClick={() => setAdjust("blur", 0, "blur-reset")} className="w-full rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-40">
+        Remove blur
+      </button>
+    </div>
+  );
+}
+
+/** Thumbnail with a duotone look (the filter is rendered next to the img). */
+function DuotoneTile({ src, label, d, active, onClick, name }: { src: string; label: string; d?: Duotone; active: boolean; onClick: () => void; name: string }) {
+  return (
+    <button type="button" aria-label={name} aria-pressed={active} onClick={onClick} className="group relative flex flex-col items-center gap-1 text-xs text-neutral-700">
+      <DuotoneDefs d={d} />
+      <span className={cx("block aspect-square w-full overflow-hidden rounded-lg border-2", active ? "border-violet-600" : "border-transparent group-hover:border-neutral-300")}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt="" draggable={false} className="h-full w-full object-cover" style={{ filter: d ? imageCssFilter({ duotone: d }) : undefined }} />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+/** Batch 4F: Duotone → Custom: Highlights / Shadows pickers, intensity, remove. */
+function DuotoneCustomView({ target, onBack }: { target: ImageTarget; onBack: () => void }) {
+  const look = lookOf(target);
+  const d = look.duotone ?? DEFAULT_CUSTOM_DUOTONE;
+  const field = (which: "highlight" | "shadow", label: string) => (
+    <div className="flex items-center justify-between rounded-lg border border-neutral-200 px-3 py-2">
+      <span className="text-sm">{label}</span>
+      <span className="flex items-center gap-2">
+        <span className="font-mono text-xs uppercase text-neutral-500">{d[which]}</span>
+        <ColorButton label={`${label} colour`} value={d[which]} onChange={(v) => setDuotoneColor(which, v)} className="border border-neutral-200" />
+      </span>
+    </div>
+  );
+  return (
+    <div className="space-y-4" data-duotone-custom>
+      <SubHeader title="Custom duotone" onBack={onBack} />
+      <div className="mx-auto w-32">
+        <DuotoneTile src={look.src} label="Preview" d={d} active={false} onClick={() => {}} name="Custom duotone preview" />
+      </div>
+      {field("highlight", "Highlights")}
+      {field("shadow", "Shadows")}
+      <SliderField label="Duotone intensity" min={0} max={100} value={d.intensity} onGesture={sliderGesture} onChange={(v) => setDuotoneIntensity(v)} />
+      <button type="button" disabled={!look.duotone} onClick={() => applyDuotonePreset("none")} className="w-full rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-40">
+        Remove duotone
+      </button>
+    </div>
+  );
+}
+
+/** Batch 4F: Filter dropdown: current filter, tiles, intensity and reset. */
+function FilterSection({ target }: { target: ImageTarget }) {
+  const look = lookOf(target);
+  const [open, setOpen] = useState(false);
+  const preset = findPreset(look.filter);
+  const current = preset?.label ?? (isDefaultAdjust(look.adjust) ? "None" : "Custom");
+  return (
+    <section aria-label="Filter">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="image-filter-list"
+        aria-label={`Filter, current: ${current}`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-10 w-full items-center justify-between rounded-lg border border-neutral-300 px-3 text-sm hover:bg-neutral-50"
+      >
+        <span className="font-semibold text-neutral-800">Filter</span>
+        <span className="flex items-center gap-1 text-neutral-600">
+          {current}
+          <ChevronDown size={16} className={cx("transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
+      {open && (
+        <div id="image-filter-list" role="group" aria-label="Filters" className="mt-2 grid grid-cols-3 gap-2">
+          <FilterTile src={look.src} label="None" adjust={DEFAULT_ADJUST} active={look.filter === "none" && isDefaultAdjust(look.adjust)} onClick={() => applyFilterPreset("none")} />
+          {FILTER_PRESETS.map((f) => (
+            <FilterTile key={f.id} src={look.src} label={f.label} adjust={f.adjust} active={look.filter === f.id} onClick={() => applyFilterPreset(f.id)} />
+          ))}
+        </div>
+      )}
+      {preset && (
+        <div className="mt-3 space-y-2" data-filter-controls>
+          <SliderField label="Filter intensity" min={0} max={100} value={look.filterIntensity ?? 100} onGesture={sliderGesture} onChange={(v) => setFilterIntensity(v)} />
+          <button type="button" onClick={() => applyFilterPreset("none")} className="w-full rounded-lg border border-neutral-300 py-1.5 text-sm font-medium hover:bg-neutral-50">
+            Reset filter
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DuotoneSection({ target, onCustom }: { target: ImageTarget; onCustom: () => void }) {
+  const look = lookOf(target);
+  const d = look.duotone;
+  return (
+    <section aria-label="Duotone">
+      <h3 className="mb-2 text-sm font-semibold text-neutral-800">Duotone</h3>
+      <div role="group" aria-label="Duotone styles" className="grid grid-cols-4 gap-2">
+        <DuotoneTile src={look.src} label="None" active={!d} onClick={() => applyDuotonePreset("none")} name="Duotone None" />
+        {DUOTONE_PRESETS.map((p) => (
+          <DuotoneTile key={p.id} src={look.src} label={p.label} d={presetDuotone(p.id)} active={d?.preset === p.id} onClick={() => applyDuotonePreset(p.id)} name={`Duotone ${p.label}`} />
+        ))}
+        <DuotoneTile
+          src={look.src}
+          label="Custom"
+          d={d?.preset === "custom" ? d : { ...DEFAULT_CUSTOM_DUOTONE }}
+          active={d?.preset === "custom"}
+          onClick={() => {
+            if (d?.preset !== "custom") startCustomDuotone();
+            onCustom();
+          }}
+          name="Duotone Custom"
+        />
+      </div>
+      {d && (
+        <div className="mt-3">
+          <SliderField label="Duotone intensity" min={0} max={100} value={d.intensity} onGesture={sliderGesture} onChange={(v) => setDuotoneIntensity(v)} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+type EditView = "root" | "adjust" | "shadows" | "blur" | "duotone";
+
+/** "Edit image" side panel: Tools (Enhance / Edit), Filter dropdown, Duotone (Batch 4F layout). */
 export function ImageEditPanel() {
   const target = useImageTarget();
-  const [view, setView] = useState<"root" | "adjust" | "shadows">("root");
+  const [view, setView] = useState<EditView>("root");
+  const [enhancing, setEnhancing] = useState(false);
   if (!target) return <p className="text-sm text-neutral-500">Select an image, or a frame that holds an image, to edit it.</p>;
   if (view === "adjust") return <AdjustView target={target} onBack={() => setView("root")} />;
   if (view === "shadows") return <ShadowPanel onBack={() => setView("root")} />;
-  const look = lookOf(target);
-  const src = look.src;
+  if (view === "blur") return <BlurView target={target} onBack={() => setView("root")} />;
+  if (view === "duotone") return <DuotoneCustomView target={target} onBack={() => setView("root")} />;
   return (
     <div className="space-y-5">
-      <section aria-label="Tools">
-        <h3 className="mb-2 text-sm font-semibold text-neutral-800">Tools</h3>
-        <div className="grid grid-cols-4 gap-2">
-          {[
-            { label: "Adjust", Icon: Sparkles, onClick: () => setView("adjust"), show: true },
-            { label: "Shadows", Icon: SquareDashed, onClick: () => setView("shadows"), show: true },
-            { label: "Crop", Icon: Crop, onClick: () => void startCrop(target.id), show: target.type === "image" },
-            { label: "Flip H", Icon: FlipHorizontal2, onClick: () => flip("x"), show: true },
-            { label: "Flip V", Icon: FlipVertical2, onClick: () => flip("y"), show: true },
-          ]
-            .filter((t) => t.show)
-            .map(({ label, Icon, onClick }) => (
-              <button key={label} type="button" onClick={onClick} className="flex flex-col items-center gap-1 text-xs text-neutral-700">
-                <span className="flex h-14 w-14 items-center justify-center rounded-full border border-neutral-200 bg-white shadow-sm hover:bg-neutral-50">
-                  <Icon size={20} />
-                </span>
-                {label}
-              </button>
-            ))}
+      <section aria-label="Tools" className="space-y-3">
+        <h3 className="text-sm font-semibold text-neutral-800">Tools</h3>
+        <div role="group" aria-label="Enhance">
+          <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-neutral-500">Enhance</h4>
+          <div className="grid grid-cols-4 gap-2">
+            <ToolButton label="Adjust" Icon={SlidersHorizontal} onClick={() => setView("adjust")} />
+            <ToolButton
+              label="Auto enhance"
+              Icon={Wand2}
+              busy={enhancing}
+              onClick={() => {
+                setEnhancing(true);
+                void autoEnhance().finally(() => setEnhancing(false));
+              }}
+            />
+            <ToolButton label="Blur" Icon={Droplets} onClick={() => setView("blur")} />
+          </div>
+        </div>
+        <div role="group" aria-label="Edit">
+          <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-neutral-500">Edit</h4>
+          <div className="grid grid-cols-4 gap-2">
+            {target.type === "image" && <ToolButton label="Crop" Icon={Crop} onClick={() => void startCrop(target.id)} />}
+            <ToolButton label="Flip H" Icon={FlipHorizontal2} onClick={() => flip("x")} />
+            <ToolButton label="Flip V" Icon={FlipVertical2} onClick={() => flip("y")} />
+            <ToolButton label="Shadows" Icon={SquareDashed} onClick={() => setView("shadows")} />
+          </div>
         </div>
       </section>
-      <section aria-label="Filters">
-        <h3 className="mb-2 text-sm font-semibold text-neutral-800">Filters</h3>
-        <div className="grid grid-cols-3 gap-2">
-          <FilterTile src={src} label="None" adjust={DEFAULT_ADJUST} active={look.filter === "none" && isDefaultAdjust(look.adjust)} onClick={() => applyFilterPreset("none")} />
-          {FILTER_PRESETS.map((f) => (
-            <FilterTile key={f.id} src={src} label={f.label} adjust={f.adjust} active={look.filter === f.id} onClick={() => applyFilterPreset(f.id)} />
-          ))}
-        </div>
-      </section>
+      <FilterSection target={target} />
+      <DuotoneSection target={target} onCustom={() => setView("duotone")} />
     </div>
   );
 }

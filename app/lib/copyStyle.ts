@@ -13,7 +13,7 @@ export interface CopiedStyle {
   primaryColor?: string;
   text?: Pick<TextElement, "fontFamily" | "fontSize" | "fontWeight" | "italic" | "underline" | "strike" | "uppercase" | "color" | "align" | "lineHeight" | "letterSpacing" | "effect">;
   shape?: Pick<ShapeElement, "fill" | "gradient" | "stroke" | "strokeWidth" | "strokeDash" | "cornerRadius">;
-  image?: Pick<ImageElement, "adjust" | "filter"> & Partial<Pick<ImageElement, "borderWidth" | "borderColor" | "borderStyle" | "cornerRadius">>;
+  image?: Pick<ImageElement, "adjust" | "filter"> & Partial<Pick<ImageElement, "filterIntensity" | "duotone" | "borderWidth" | "borderColor" | "borderStyle" | "cornerRadius">>;
   svg?: Pick<SvgElement, "color" | "strokeWidth">;
   path?: Pick<PathElement, "stroke" | "strokeWidth" | "strokeOpacity">;
   table?: Pick<TableElement, "borders" | "padding" | "fontFamily" | "fontSize" | "color" | "align" | "valign">;
@@ -67,10 +67,10 @@ export function extractStyle(el: EditorElement): CopiedStyle {
       style.shape = { fill: el.fill, gradient: clone(el.gradient), stroke: el.stroke, strokeWidth: el.strokeWidth, strokeDash: el.strokeDash, cornerRadius: el.cornerRadius };
       break;
     case "image":
-      style.image = { adjust: clone(el.adjust), filter: el.filter, borderWidth: el.borderWidth, borderColor: el.borderColor, borderStyle: el.borderStyle, cornerRadius: el.cornerRadius };
+      style.image = { adjust: clone(el.adjust), filter: el.filter, filterIntensity: el.filterIntensity, duotone: clone(el.duotone), borderWidth: el.borderWidth, borderColor: el.borderColor, borderStyle: el.borderStyle, cornerRadius: el.cornerRadius };
       break;
     case "frame":
-      if (el.image) style.image = { adjust: clone(el.image.adjust), filter: el.image.filter };
+      if (el.image) style.image = { adjust: clone(el.image.adjust), filter: el.image.filter, filterIntensity: el.image.filterIntensity, duotone: clone(el.image.duotone) };
       break;
     case "svg":
       style.svg = { color: el.color, strokeWidth: el.strokeWidth };
@@ -129,6 +129,8 @@ export function stylePatch(style: CopiedStyle, target: EditorElement): Partial<E
       if (style.image) {
         patch.adjust = clone(style.image.adjust);
         patch.filter = style.image.filter;
+        patch.filterIntensity = style.image.filterIntensity;
+        patch.duotone = clone(style.image.duotone);
         if (style.image.borderWidth !== undefined) {
           patch.borderWidth = style.image.borderWidth;
           patch.borderColor = style.image.borderColor;
@@ -138,7 +140,7 @@ export function stylePatch(style: CopiedStyle, target: EditorElement): Partial<E
       }
       break;
     case "frame":
-      if (style.image && target.image) patch.image = { ...target.image, adjust: clone(style.image.adjust), filter: style.image.filter } satisfies FrameElement["image"];
+      if (style.image && target.image) patch.image = { ...target.image, adjust: clone(style.image.adjust), filter: style.image.filter, filterIntensity: style.image.filterIntensity, duotone: clone(style.image.duotone) } satisfies FrameElement["image"];
       break;
     case "svg":
       if (style.svg) Object.assign(patch, style.svg);

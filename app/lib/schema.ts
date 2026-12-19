@@ -205,6 +205,19 @@ export const ImageAdjustSchema = z.object({
   sepia: z.number().min(0).max(100).default(0),
 });
 
+/**
+ * Batch 4F: duotone (optional, non-destructive). The image's luminance is
+ * mapped from `shadow` (dark) to `highlight` (light) and blended with the
+ * original by `intensity` (lib/duotone.ts).
+ */
+export const DuotoneSchema = z.object({
+  highlight: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  shadow: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  intensity: pct.default(100),
+  /** Preset id, or "custom" when picked by hand. */
+  preset: z.string().max(32).default("custom"),
+});
+
 /** Visible window of the source image, normalized to 0..1 (default: whole image). */
 export const CropSchema = z.object({
   x: z.number().min(0).max(1).default(0),
@@ -250,6 +263,9 @@ export const ImageElementSchema = BaseElement.extend({
   borderStyle: BorderStyle.default("solid"),
   // Batch 4D (optional)
   credit: MediaCreditSchema.optional(),
+  // Batch 4F (optional): strength of the filter preset (100 when absent) and duotone
+  filterIntensity: pct.optional(),
+  duotone: DuotoneSchema.optional(),
 });
 
 // ---------------------------------------------------------------- frames
@@ -272,6 +288,9 @@ export const ImageFillSchema = z.object({
   filter: z.string().max(32).default("none"),
   // Batch 4D (optional)
   credit: MediaCreditSchema.optional(),
+  // Batch 4F (optional)
+  filterIntensity: pct.optional(),
+  duotone: DuotoneSchema.optional(),
 });
 
 export const FrameElementSchema = BaseElement.extend({
@@ -610,6 +629,7 @@ export type ChartData = z.infer<typeof ChartDataSchema>;
 export type FrameMaskKind = z.infer<typeof FrameMask>;
 export type ImageFill = z.infer<typeof ImageFillSchema>;
 export type ImageAdjust = z.infer<typeof ImageAdjustSchema>;
+export type Duotone = z.infer<typeof DuotoneSchema>;
 export type Crop = z.infer<typeof CropSchema>;
 export type MediaCredit = z.infer<typeof MediaCreditSchema>;
 export type EditorElement = z.infer<typeof ElementSchema>;

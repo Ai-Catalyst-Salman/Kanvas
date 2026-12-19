@@ -1,7 +1,7 @@
 "use client";
 
 import type { EditorElement, ImageElement, Page } from "./schema";
-import { croppedImageRect, isFullCrop } from "./imageFilters";
+import { croppedImageRect, hasImageLook, isFullCrop } from "./imageFilters";
 import { embeddedFontCss, mountPage, renderBackgroundToCanvas, renderElementToCanvas, toDataUrl } from "./render";
 import { cssColorToHex, rasterPad } from "./exportFormats";
 import { sanitizeExportSvg } from "./sanitize";
@@ -44,20 +44,19 @@ function svgEl<K extends keyof SVGElementTagNameMap>(ctx: Ctx, tag: K, attrs: Re
   return e;
 }
 
-const isDefaultAdjust = (a: ImageElement["adjust"]) => Object.values(a).every((v) => v === 0);
-
 /** Elements that are embedded as a PNG instead of converted to vectors. */
 export function needsRaster(el: EditorElement): boolean {
   if (el.shadow && el.shadow.kind !== "none") return true;
   switch (el.type) {
     case "text":
       return el.effect.kind !== "none" || el.curve !== 0 || el.listType !== "none" || /<(ul|ol|li)\b/i.test(el.html);
+    // Batch 4F: duotone counts as a look too (embedded as a picture with the filter applied).
     case "image":
-      return !isDefaultAdjust(el.adjust) || el.filter !== "none" || el.borderWidth > 0;
+      return hasImageLook(el) || el.borderWidth > 0;
     case "frame":
-      return !!el.image && (!isDefaultAdjust(el.image.adjust) || el.image.filter !== "none");
+      return !!el.image && hasImageLook(el.image);
     case "grid":
-      return el.slots.some((s) => s && (!isDefaultAdjust(s.adjust) || s.filter !== "none"));
+      return el.slots.some((s) => s && hasImageLook(s));
     default:
       return false;
   }

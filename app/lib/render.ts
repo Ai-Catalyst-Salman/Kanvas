@@ -21,7 +21,9 @@ import { htmlToPlainText } from "./sanitize";
  * gradients and draw paths exactly as they look in the editor.
  */
 
-export const MAX_CANVAS_PIXELS = 60_000_000;
+// Canvas limits and safeScale live in imageQuality.ts (the Download dialog needs them without loading the renderer).
+export { MAX_CANVAS_PIXELS, safeScale } from "./imageQuality";
+import { safeScale } from "./imageQuality";
 
 export interface RenderOptions {
   /** Output pixels per page unit. */
@@ -30,13 +32,6 @@ export interface RenderOptions {
   transparent?: boolean;
   /** Paint this colour under everything (JPEG has no alpha). */
   matte?: string;
-}
-
-/** Largest scale ≤ wanted that keeps the canvas under the browser limits. */
-export function safeScale(width: number, height: number, wanted: number): number {
-  const byArea = Math.sqrt(MAX_CANVAS_PIXELS / (width * height));
-  const byEdge = 16_000 / Math.max(width, height);
-  return Math.max(0.05, Math.min(wanted, byArea, byEdge));
 }
 
 // ---------------------------------------------------------------- resources

@@ -3,7 +3,8 @@
 import { fillSlot } from "./dataActions";
 import { getActivePage, getSelectedElements, useEditor } from "@/store/editor";
 import type { EditorElement, FrameElement, ImageAdjust, ImageElement, ImageFill } from "@/lib/schema";
-import { DEFAULT_ADJUST, FULL_CROP, findPreset } from "@/lib/imageFilters";
+import { DEFAULT_ADJUST, FULL_CROP, autoEnhanceAdjust, findPreset, scaledPresetAdjust, statsFromPixels } from "@/lib/imageFilters";
+import { DEFAULT_CUSTOM_DUOTONE, presetDuotone } from "@/lib/duotone";
 import { aspectBox, beginCrop, commitCrop, CROP_RATIOS } from "@/lib/crop";
 import { createImageFill } from "@/lib/factory";
 import { getMediaStore, measureImage, type MediaAsset } from "@/lib/media";
@@ -30,7 +31,7 @@ export function selectedImageTarget(): ImageTarget | null {
 
 export const lookOf = (t: ImageTarget) => (t.type === "image" ? t : t.image);
 
-type Look = Partial<Pick<ImageElement, "adjust" | "filter" | "flipX" | "flipY">>;
+type Look = Partial<Pick<ImageElement, "adjust" | "filter" | "flipX" | "flipY" | "filterIntensity" | "duotone">>;
 
 /** Patch the look (adjust / filter / flips) of images and filled frames. */
 function patchLook(ids: string[], fn: (cur: ImageElement | ImageFill) => Look, coalesce?: string) {
@@ -48,17 +49,82 @@ function patchLook(ids: string[], fn: (cur: ImageElement | ImageFill) => Look, c
 const targetIds = () => getSelectedElements().filter((e) => e.type === "image" || (e.type === "frame" && e.image)).map((e) => e.id);
 
 export function setAdjust(key: keyof ImageAdjust, value: number, coalesce = `adj-${key}`) {
-  patchLook(targetIds(), (cur) => ({ adjust: { ...DEFAULT_ADJUST, ...cur.adjust, [key]: value }, filter: "none" }), coalesce);
+  patchLook(targetIds(), (cur) => ({ adjust: { ...DEFAULT_ADJUST, ...cur.adjust, [key]: value }, filter: "none", filterIntensity: undefined }), coalesce);
 }
 
 export function resetAdjust() {
-  patchLook(targetIds(), () => ({ adjust: { ...DEFAULT_ADJUST }, filter: "none" }));
+  patchLook(targetIds(), () => ({ adjust: { ...DEFAULT_ADJUST }, filter: "none", filterIntensity: undefined }));
 }
 
-/** One-click filter preset (or "none" to clear). */
+/** One-click filter preset at full intensity (or "none" to clear). One undo step. */
 export function applyFilterPreset(id: string) {
   const preset = findPreset(id);
-  patchLook(targetIds(), () => ({ adjust: { ...(preset?.adjust ?? DEFAULT_ADJUST) }, filter: preset ? preset.id : "none" }));
+  patchLook(targetIds(), () => ({ adjust: { ...(preset?.adjust ?? DEFAULT_ADJUST) }, filter: preset ? preset.id : "none", filterIntensity: preset ? 100 : undefined }));
+}
+
+/**
+ * Batch 4F: strength of the current filter preset, 0–100. The stored adjust
+ * is the preset scaled by the intensity, so every renderer and export reads
+ * the same numbers. Drags coalesce into one undo step.
+ */
+export function setFilterIntensity(value: number, coalesce = "filter-intensity") {
+  patchLook(
+    targetIds(),
+    (cur) => {
+      const preset = findPreset(cur.filter);
+      return preset ? { adjust: scaledPresetAdjust(preset, value), filterIntensity: Math.round(value) } : {};
+    },
+    coalesce,
+  );
+}
+
+// ---------------------------------------------------------------- Batch 4F: duotone
+
+/** Duotone preset ("none" removes it); keeps the current intensity. One step. */
+export function applyDuotonePreset(id: string) {
+  patchLook(targetIds(), (cur) => ({ duotone: id === "none" ? undefined : presetDuotone(id, cur.duotone?.intensity || 100) }));
+}
+
+/** Custom duotone colour (Highlights / Shadows). Picker drags coalesce into one step. */
+export function setDuotoneColor(which: "highlight" | "shadow", hex: string, coalesce = `duo-${which}`) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+  patchLook(targetIds(), (cur) => ({ duotone: { ...(cur.duotone ?? DEFAULT_CUSTOM_DUOTONE), [which]: hex.toLowerCase(), preset: "custom" } }), coalesce);
+}
+
+export function setDuotoneIntensity(value: number, coalesce = "duo-intensity") {
+  patchLook(targetIds(), (cur) => (cur.duotone ? { duotone: { ...cur.duotone, intensity: Math.round(Math.min(100, Math.max(0, value))) } } : {}), coalesce);
+}
+
+/** Start a custom duotone from the current look (or the default pair). One step. */
+export function startCustomDuotone() {
+  patchLook(targetIds(), (cur) => ({ duotone: { ...(cur.duotone ?? DEFAULT_CUSTOM_DUOTONE), preset: "custom" } }));
+}
+
+// ---------------------------------------------------------------- Batch 4F: auto enhance
+
+/** Sample the image at 64 px and measure it; neutral stats if it cannot be read (e.g. a tainted remote image). */
+async function sampleStats(src: string) {
+  try {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = src;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(img, 0, 0, 64, 64);
+    return statsFromPixels(ctx.getImageData(0, 0, 64, 64).data);
+  } catch {
+    return statsFromPixels(new Uint8ClampedArray(0));
+  }
+}
+
+/** "Auto enhance": bounded brightness / contrast / saturation from the image's statistics. One step. */
+export async function autoEnhance() {
+  const t = selectedImageTarget();
+  if (!t) return;
+  const adjust = autoEnhanceAdjust(await sampleStats(lookOf(t).src));
+  patchLook([t.id], (cur) => ({ adjust: { ...DEFAULT_ADJUST, ...cur.adjust, brightness: adjust.brightness, contrast: adjust.contrast, saturation: adjust.saturation }, filter: "none", filterIntensity: undefined }));
 }
 
 export function flip(axis: "x" | "y") {

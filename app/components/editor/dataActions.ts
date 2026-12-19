@@ -124,7 +124,7 @@ export function detachSlot(id: string, index: number): string | null {
     width: Math.min(1, b.width / place.width),
     height: Math.min(1, b.height / place.height),
   };
-  const out = { ...image, id: newId("el"), x: cx - b.width / 2, y: cy - b.height / 2, width: b.width, height: b.height, crop, adjust: img.adjust, filter: img.filter, flipX: img.flipX, flipY: img.flipY };
+  const out = { ...image, id: newId("el"), x: cx - b.width / 2, y: cy - b.height / 2, width: b.width, height: b.height, crop, adjust: img.adjust, filter: img.filter, filterIntensity: img.filterIntensity, duotone: img.duotone, flipX: img.flipX, flipY: img.flipY };
   const s = useEditor.getState();
   s.beginGesture();
   setSlot(id, index, null);

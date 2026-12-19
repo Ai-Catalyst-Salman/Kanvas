@@ -8,7 +8,9 @@ import type { ChartElement, GridElement, TableElement } from "@/lib/schema";
 import { borderSegments, cellBoxes, edgeDash, expandRange, setCellText, stepCell, addRow, rowsOf, resizeTrack, trackOffsets } from "@/lib/table";
 import { gridLabel, roundedRectPath, slotBoxes, slotRadius, spacingName } from "@/lib/grid";
 import { chartScene, chartSummary, type Paint } from "@/lib/chart";
-import { adjustToCssFilter, coverPlacement } from "@/lib/imageFilters";
+import { coverPlacement, imageCssFilter } from "@/lib/imageFilters";
+import { isActiveDuotone } from "@/lib/duotone";
+import { DuotoneFilter } from "./DuotoneFilter";
 
 /**
  * Renderers for batch 4B elements. Everything is plain DOM + SVG with text
@@ -233,11 +235,12 @@ export function PhotoGridView({ el, interactive }: { el: GridElement; interactiv
               <path d={roundedRectPath(b, slotRadius(el, b))} />
             </clipPath>
           ))}
+          {el.slots.map((s, i) => (s && isActiveDuotone(s.duotone) ? <DuotoneFilter key={`d${i}`} d={s.duotone} /> : null))}
         </defs>
         {boxes.map((b, i) => {
           const img = el.slots[i];
           const place = img ? coverPlacement(img.naturalWidth, img.naturalHeight, b, img.scale, img.focusX, img.focusY) : null;
-          const filter = img ? adjustToCssFilter(img.adjust, Math.min(b.width, b.height)) : undefined;
+          const filter = img ? imageCssFilter(img, Math.min(b.width, b.height)) : undefined;
           const flip =
             img && place && (img.flipX || img.flipY)
               ? `translate(${place.x + place.width / 2} ${place.y + place.height / 2}) scale(${img.flipX ? -1 : 1} ${img.flipY ? -1 : 1}) translate(${-(place.x + place.width / 2)} ${-(place.y + place.height / 2)})`

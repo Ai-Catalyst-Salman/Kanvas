@@ -159,6 +159,11 @@
       "spec": "specs/parity/batch4e3-font-catalogue.md",
       "source": "Google Fonts public family metadata (https://fonts.google.com/metadata/fonts), filtered by app/scripts/build-font-manifest.mjs into app/public/fonts/google-fonts-v1.json (1,217 open-source Latin families)",
       "capture": "No new REA capture: drawer structure unchanged from 4E-2; only the catalogue and loading strategy changed."
+    },
+    "batch4f_image_edit_quality": {
+      "spec": "specs/parity/batch4f-image-edit-quality.md",
+      "targets": "ev_f674f2b1d1d4498320c5344546142c9ef822f3d35436bab8e01bff7438b89031",
+      "capture": "REA attached read-only to 127.0.0.1:9222; the only page target was Canva Home (no design open). Read-only mode forbids navigation/clicks, so the Image Edit panel (Filter dropdown, Duotone -> Custom, Tools) was not captured. No cookies, tokens, storage, bundles or screenshots taken. Layout is clean-room."
     }
   },
   "status_values": [
@@ -2040,6 +2045,145 @@
       ],
       "status": "done",
       "batch": "B4E3"
+    },
+    {
+      "id": "schema.batch4f",
+      "family": "schema",
+      "title": "Optional filterIntensity and duotone on images and image fills; schemaVersion stays 1",
+      "priority": "P1",
+      "evidence": "app/lib/schema.ts DuotoneSchema, ImageElementSchema/ImageFillSchema; specs/document.schema.json",
+      "acceptance": [
+        "fields optional; documents without them parse unchanged (unit)",
+        "hex colours and 0-100 ranges validated; bad values rejected (unit)",
+        "round-trips on images, frame fills and grid slots (unit)"
+      ],
+      "deps": [
+        "element.image"
+      ],
+      "status": "done",
+      "batch": "B4F"
+    },
+    {
+      "id": "image.edit_tools",
+      "family": "ui",
+      "title": "Edit image Tools: Enhance (Adjust, Auto enhance, Blur) and Edit (Crop, Flip H, Flip V, Shadows)",
+      "priority": "P1",
+      "evidence": "app/components/editor/panels/ImagePanels.tsx ImageEditPanel/BlurView; app/components/editor/imageActions.ts autoEnhance; app/lib/imageFilters.ts statsFromPixels/autoEnhanceAdjust",
+      "acceptance": [
+        "two labelled groups in order (smoke IE1)",
+        "Auto enhance bounded to +/-25 and neutral when pixels are unreadable (unit)",
+        "Blur sub-view with Remove blur"
+      ],
+      "deps": [
+        "element.image"
+      ],
+      "status": "done",
+      "batch": "B4F"
+    },
+    {
+      "id": "image.filter_dropdown",
+      "family": "ui",
+      "title": "Filter dropdown showing the current filter, with intensity 0-100 and Reset",
+      "priority": "P1",
+      "evidence": "ImagePanels.tsx FilterSection; imageActions.ts setFilterIntensity; imageFilters.ts scaledPresetAdjust",
+      "acceptance": [
+        "dropdown labelled with the current filter (smoke IE2)",
+        "intensity scales the preset linearly into the stored adjust (unit + smoke sepia 0.225 at 50%)",
+        "Reset filter clears the look"
+      ],
+      "deps": [
+        "element.image"
+      ],
+      "status": "done",
+      "batch": "B4F"
+    },
+    {
+      "id": "image.duotone",
+      "family": "ui",
+      "title": "Duotone presets and Custom highlight/shadow pickers with intensity, rendered non-destructively",
+      "priority": "P1",
+      "evidence": "app/lib/duotone.ts; app/components/editor/DuotoneFilter.tsx; ImagePanels.tsx DuotoneSection/DuotoneCustomView",
+      "acceptance": [
+        "8 original presets + Custom; inline SVG filter with deterministic id (unit + smoke IE3)",
+        "Custom view: Highlights / Shadows pickers, intensity, Remove duotone (smoke IE4)",
+        "works on images, frame fills and grid slots; source never rewritten"
+      ],
+      "deps": [
+        "schema.batch4f"
+      ],
+      "status": "done",
+      "batch": "B4F"
+    },
+    {
+      "id": "image.edit_undo",
+      "family": "state",
+      "title": "Every Image Edit control is one zundo step; slider and picker drags coalesce",
+      "priority": "P1",
+      "evidence": "imageActions.ts patchLook coalesce keys; sliderGesture",
+      "acceptance": [
+        "preset, reset, duotone preset/custom/remove, auto enhance = 1 step each (unit)",
+        "intensity and colour drags = 1 step (unit + smoke IE2/IE4)",
+        "same on a frame's image; Copy style carries the look (unit)"
+      ],
+      "deps": [
+        "image.filter_dropdown",
+        "image.duotone"
+      ],
+      "status": "done",
+      "batch": "B4F"
+    },
+    {
+      "id": "export.image_quality",
+      "family": "export",
+      "title": "PNG/JPG 1x/2x/3x size, JPG quality, PNG Best / Smaller file",
+      "priority": "P1",
+      "evidence": "app/lib/imageQuality.ts; app/lib/export.ts pngQuality; app/components/editor/SharePopover.tsx ChoiceGroup",
+      "acceptance": [
+        "exact 2x/3x pixel sizes, clamped to canvas limits with a visible note (unit + smoke Q1)",
+        "JPG quality 30 smaller than 95 (smoke Q4)",
+        "Smaller file PNG <= 256 colours, alpha kept, fewer bytes (unit + smoke Q3)"
+      ],
+      "deps": [
+        "export.raster_pdf",
+        "ui.share_download"
+      ],
+      "status": "done",
+      "batch": "B4F"
+    },
+    {
+      "id": "export.look_fidelity",
+      "family": "export",
+      "title": "Exports keep filters, intensity, duotone, SVG palette tints and embedded fonts",
+      "priority": "P1",
+      "evidence": "app/lib/render.ts (same DOM); app/lib/svgExport.ts needsRaster/hasImageLook",
+      "acceptance": [
+        "3x PNG pixel carries the custom duotone (smoke Q2)",
+        "SVG export embeds duotone images as rendered PNG (unit + smoke Q5)",
+        "tints and fonts still covered by smoke N and P11"
+      ],
+      "deps": [
+        "image.duotone",
+        "export.font_fidelity_extended",
+        "svg.palette_tint"
+      ],
+      "status": "done",
+      "batch": "B4F"
+    },
+    {
+      "id": "shell.image_edit_stability",
+      "family": "perf",
+      "title": "Image Edit and Download quality controls cause zero layout shift",
+      "priority": "P1",
+      "evidence": "fixed-height ChoiceGroup / sections; scripts/smoke.mjs Q6; scripts/drawer-jitter.mjs",
+      "acceptance": [
+        "Filter open/pick/close, Duotone Custom in/out, Size 1x/2x/3x and PNG quality switches move no box (smoke Q6, 10 interactions)",
+        "drawer-jitter: all STABLE, CLS 0"
+      ],
+      "deps": [
+        "shell.drawer_stability"
+      ],
+      "status": "done",
+      "batch": "B4F"
     }
   ],
   "unknowns": [
@@ -2345,6 +2489,37 @@
         "Pairings, Brand Kit pickers and templates still use the 44 bundled fonts",
         "PPTX cannot embed Google fonts (PowerPoint substitutes missing ones)",
         "Manifest is a build-time snapshot of Google Fonts metadata; regenerate with scripts/build-font-manifest.mjs"
+      ]
+    },
+    "B4F": {
+      "title": "Batch 4F: Image Edit parity (Tools, Filter dropdown + intensity, Duotone + Custom) and image export quality",
+      "completed": "2026-12-19",
+      "spec": "specs/parity/batch4f-image-edit-quality.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (302/302: 286 earlier + 16 in tests/batch4f.test.ts)",
+        "npm run schema (specs/document.schema.json regenerated, additive; schemaVersion stays 1)",
+        "npm run build (TEMP/TMP on D:\\rea-tmp)",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (12/12 STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 (368/368: 344 earlier with C2 and Size-radio updates, + IE1-IE4 Image Edit, + Q0-Q6 export quality and zero layout shift)"
+      ],
+      "obligations": [
+        "schema.batch4f",
+        "image.edit_tools",
+        "image.filter_dropdown",
+        "image.duotone",
+        "image.edit_undo",
+        "export.image_quality",
+        "export.look_fidelity",
+        "shell.image_edit_stability"
+      ],
+      "not_done": [
+        "Canva's Image Edit panel was not captured (only Canva Home was open; read-only); layout and presets are clean-room",
+        "No AI image tools (background remover, Magic Eraser/Edit/Grab, upscale); Auto enhance is a statistics heuristic",
+        "Custom duotone pairs are not saved to a library or Brand Kit",
+        "Smaller file PNG is palette-reduced pixels in a truecolour PNG, not indexed PNG-8",
+        "No DPI / print size / CMYK options; PPTX bakes looks into pictures"
       ]
     }
   }

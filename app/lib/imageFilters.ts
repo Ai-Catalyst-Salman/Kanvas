@@ -1,4 +1,5 @@
-import type { Crop, ImageAdjust } from "./schema";
+import type { Crop, Duotone, ImageAdjust } from "./schema";
+import { duotoneFilterId, isActiveDuotone } from "./duotone";
 
 /**
  * Image adjustment pipeline (parity spec §5). Adjustments are stored as
@@ -80,6 +81,84 @@ export const FILTER_PRESETS: FilterPreset[] = [
 
 export function findPreset(id: string): FilterPreset | undefined {
   return FILTER_PRESETS.find((f) => f.id === id);
+}
+
+// ---------------------------------------------------------------- Batch 4F: intensity, duotone, auto enhance
+
+/** A preset's adjustments at `intensity` % (100 = the preset as designed, 0 = none). */
+export function scaledPresetAdjust(preset: FilterPreset, intensity: number): ImageAdjust {
+  const k = Math.min(100, Math.max(0, intensity)) / 100;
+  const out = { ...DEFAULT_ADJUST };
+  // `+ 0` turns -0 into 0 so documents never store negative zero.
+  for (const key of Object.keys(DEFAULT_ADJUST) as (keyof ImageAdjust)[]) out[key] = Math.round(preset.adjust[key] * k * 10) / 10 + 0;
+  return out;
+}
+
+/** The parts of an image or image fill that make up its look. */
+export interface ImageLook {
+  adjust?: ImageAdjust;
+  duotone?: Duotone;
+}
+
+/**
+ * Full CSS filter for an image look: the adjustments, then the duotone filter
+ * (an inline SVG filter rendered next to the image; see DuotoneFilter).
+ */
+export function imageCssFilter(look: ImageLook, minSide = 400): string | undefined {
+  const parts = [adjustToCssFilter(look.adjust, minSide), isActiveDuotone(look.duotone) ? `url(#${duotoneFilterId(look.duotone)})` : undefined].filter(Boolean);
+  return parts.length ? parts.join(" ") : undefined;
+}
+
+/** True when the look changes pixels (so vector SVG export embeds it as a picture). */
+export const hasImageLook = (look: ImageLook & { filter?: string }) =>
+  (!!look.adjust && !isDefaultAdjust(look.adjust)) || (!!look.filter && look.filter !== "none") || isActiveDuotone(look.duotone);
+
+export interface ImageStats {
+  /** Mean luminance 0..1. */
+  mean: number;
+  /** Luminance standard deviation 0..1. */
+  std: number;
+  /** Mean HSL-style saturation 0..1. */
+  saturation: number;
+}
+
+/** Luminance / saturation statistics of RGBA pixels (transparent pixels ignored). */
+export function statsFromPixels(data: Uint8ClampedArray | Uint8Array): ImageStats {
+  let n = 0;
+  let sum = 0;
+  let sum2 = 0;
+  let sat = 0;
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    if (data[i + 3] < 16) continue;
+    const r = data[i] / 255;
+    const g = data[i + 1] / 255;
+    const b = data[i + 2] / 255;
+    const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    sum += l;
+    sum2 += l * l;
+    sat += max === min ? 0 : (max - min) / (1 - Math.abs(max + min - 1) || 1);
+    n++;
+  }
+  if (!n) return { mean: 0.5, std: 0.22, saturation: 0.35 };
+  const mean = sum / n;
+  return { mean, std: Math.sqrt(Math.max(0, sum2 / n - mean * mean)), saturation: sat / n };
+}
+
+/**
+ * "Auto enhance": gentle, bounded corrections from image statistics: pull the
+ * mean luminance toward mid-grey, stretch flat contrast, lift dull colour.
+ * Every value stays within ±25 so the result is always a mild, editable edit.
+ */
+export function autoEnhanceAdjust(st: ImageStats): ImageAdjust {
+  const clamp = (v: number) => Math.round(Math.min(25, Math.max(-25, v)));
+  return {
+    ...DEFAULT_ADJUST,
+    brightness: clamp((0.5 - st.mean) * 60),
+    contrast: clamp((0.22 - st.std) * 120),
+    saturation: clamp((0.4 - st.saturation) * 50),
+  };
 }
 
 // ---------------------------------------------------------------- crop / fit geometry

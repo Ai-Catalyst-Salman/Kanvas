@@ -2,7 +2,8 @@
 
 import { useActivePage, useEditor } from "@/store/editor";
 import type { ImageElement } from "@/lib/schema";
-import { adjustToCssFilter, type Rect } from "@/lib/imageFilters";
+import { imageCssFilter, type Rect } from "@/lib/imageFilters";
+import { DuotoneDefs } from "./DuotoneFilter";
 import { moveCropBox, resizeCropBox } from "@/lib/crop";
 import { cropAspect, finishCrop } from "./imageActions";
 
@@ -26,7 +27,9 @@ const HANDLES: { hx: number; hy: number; cursor: string }[] = [
 
 function ImageLayer({ el, frame, zoom }: { el: ImageElement; frame: Rect; zoom: number }) {
   return (
-    // eslint-disable-next-line @next/next/no-img-element
+    <>
+    <DuotoneDefs d={el.duotone} />
+    {/* eslint-disable-next-line @next/next/no-img-element */}
     <img
       src={el.src}
       alt=""
@@ -38,9 +41,10 @@ function ImageLayer({ el, frame, zoom }: { el: ImageElement; frame: Rect; zoom: 
         width: frame.width * zoom,
         height: frame.height * zoom,
         transform: el.flipX || el.flipY ? `scale(${el.flipX ? -1 : 1}, ${el.flipY ? -1 : 1})` : undefined,
-        filter: adjustToCssFilter(el.adjust, Math.min(el.width, el.height) * zoom),
+        filter: imageCssFilter(el, Math.min(el.width, el.height) * zoom),
       }}
     />
+    </>
   );
 }
 

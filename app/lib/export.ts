@@ -1,6 +1,7 @@
 "use client";
 
 import type { EditorDocument } from "./schema";
+import { reduceColors, type PngQuality } from "./imageQuality";
 import { safeFilename, serializeDocument } from "./io";
 import { base64FromBytes, buildPdf, buildPptx, buildZip, type EncodedPage } from "./exportFormats";
 import { canvasToBytes, embeddedFontCss, inlineImages, loadSvgImage, mountPage, renderBackgroundToCanvas, renderElementToCanvas, renderPageToCanvas, serializeClone } from "./render";
@@ -27,6 +28,8 @@ export interface ExportOptions {
   quality?: number;
   /** PNG only. */
   transparent?: boolean;
+  /** Batch 4F, PNG only: lossless ("best", default) or reduced to 256 colours ("smaller"). */
+  pngQuality?: PngQuality;
   pdfPreset?: PdfPreset;
   /** Batch 4D: GIF output settings. */
   gif?: Partial<GifSettings>;
@@ -88,6 +91,13 @@ export async function exportDesign(
         transparent: png && !!opts.transparent,
         matte: png ? undefined : "#ffffff",
       });
+      if (png && opts.pngQuality === "smaller") {
+        // Batch 4F: smaller PNG: at most 256 colours (alpha kept), then the normal lossless encoder.
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        await reduceColors(img.data, 256);
+        ctx.putImageData(img, 0, 0);
+      }
       const bytes = await canvasToBytes(canvas, png ? "image/png" : "image/jpeg", png ? undefined : (opts.quality ?? 0.85));
       files.push({ name: `${base}-${pad2(idx + 1, doc.pages.length)}.${opts.format}`, bytes });
     }

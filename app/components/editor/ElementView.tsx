@@ -2,7 +2,9 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type { EditorElement, FrameElement, ImageElement, PathElement, ShapeElement, SvgElement, TextElement } from "@/lib/schema";
-import { adjustToCssFilter, coverPlacement, croppedImageRect, isFullCrop } from "@/lib/imageFilters";
+import { coverPlacement, croppedImageRect, imageCssFilter, isFullCrop } from "@/lib/imageFilters";
+import { isActiveDuotone } from "@/lib/duotone";
+import { DuotoneDefs, DuotoneFilter } from "./DuotoneFilter";
 import { frameLayout } from "@/lib/frames";
 import { htmlToPlainText, sanitizeHtml, sanitizeSvg } from "@/lib/sanitize";
 import { applySvgPalette } from "@/lib/svgPalette";
@@ -426,12 +428,13 @@ function BorderOverlay({ w, h, radius, width, color, style }: { w: number; h: nu
  * present mode and in export.
  */
 function ImageView({ el }: { el: ImageElement }) {
-  const filter = adjustToCssFilter(el.adjust, Math.min(el.width, el.height));
+  const filter = imageCssFilter(el, Math.min(el.width, el.height));
   const cropped = !isFullCrop(el.crop);
   const r = cropped ? croppedImageRect(el.crop, el.width, el.height) : null;
   return (
     <div className="relative h-full w-full overflow-hidden" style={{ borderRadius: el.cornerRadius }}>
-      <div className="absolute inset-0" style={{ transform: flipTransform(el.flipX, el.flipY), filter }}>
+      <DuotoneDefs d={el.duotone} />
+      <div className="absolute inset-0" style={{ transform: flipTransform(el.flipX, el.flipY), filter }} data-duotone={el.duotone && el.duotone.intensity > 0 ? el.duotone.preset : undefined}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={el.src}
@@ -476,7 +479,7 @@ export function FrameGraphic({ el, panning = false }: { el: FrameElement; pannin
   const L = useMemo(() => frameLayout(el.mask, el.width, el.height), [el.mask, el.width, el.height]);
   const img = el.image;
   const place = img ? coverPlacement(img.naturalWidth, img.naturalHeight, L.hole, img.scale, img.focusX, img.focusY) : null;
-  const filter = img ? adjustToCssFilter(img.adjust, Math.min(L.hole.width, L.hole.height)) : undefined;
+  const filter = img ? imageCssFilter(img, Math.min(L.hole.width, L.hole.height)) : undefined;
   const paint = (f: string) => (f === "chrome" ? el.chrome : f);
   const flipT =
     img && place && (img.flipX || img.flipY)
@@ -494,6 +497,7 @@ export function FrameGraphic({ el, panning = false }: { el: FrameElement; pannin
         <clipPath id={cid} clipPathUnits="userSpaceOnUse">
           <path d={L.clip} />
         </clipPath>
+        {img && isActiveDuotone(img.duotone) && <DuotoneFilter d={img.duotone} />}
       </defs>
       {L.under.map((p, i) => (
         <path key={`u${i}`} d={p.d} fill={paint(p.fill)} opacity={p.opacity} />

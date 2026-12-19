@@ -1243,6 +1243,39 @@
                       "required": [
                         "provider"
                       ]
+                    },
+                    "filterIntensity": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "duotone": {
+                      "type": "object",
+                      "properties": {
+                        "highlight": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "shadow": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "intensity": {
+                          "default": 100,
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "preset": {
+                          "default": "custom",
+                          "type": "string",
+                          "maxLength": 32
+                        }
+                      },
+                      "required": [
+                        "highlight",
+                        "shadow"
+                      ]
                     }
                   },
                   "required": [
@@ -2010,6 +2043,39 @@
                           },
                           "required": [
                             "provider"
+                          ]
+                        },
+                        "filterIntensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "duotone": {
+                          "type": "object",
+                          "properties": {
+                            "highlight": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "shadow": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "intensity": {
+                              "default": 100,
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            "preset": {
+                              "default": "custom",
+                              "type": "string",
+                              "maxLength": 32
+                            }
+                          },
+                          "required": [
+                            "highlight",
+                            "shadow"
                           ]
                         }
                       },
@@ -2942,6 +3008,39 @@
                                 },
                                 "required": [
                                   "provider"
+                                ]
+                              },
+                              "filterIntensity": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              "duotone": {
+                                "type": "object",
+                                "properties": {
+                                  "highlight": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  },
+                                  "shadow": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  },
+                                  "intensity": {
+                                    "default": 100,
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  },
+                                  "preset": {
+                                    "default": "custom",
+                                    "type": "string",
+                                    "maxLength": 32
+                                  }
+                                },
+                                "required": [
+                                  "highlight",
+                                  "shadow"
                                 ]
                               }
                             },

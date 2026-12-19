@@ -27,6 +27,7 @@ import type { ExportFormat, ExportProgress, PdfPreset } from "@/lib/export";
 import { DEFAULT_GIF, GIF_FPS, GIF_HOLD_MAX, GIF_HOLD_MIN, GIF_MAX_FRAMES, GIF_WIDTHS, planGif } from "@/lib/gifExport";
 import { creditLine } from "@/lib/stock";
 import type { MediaCredit } from "@/lib/schema";
+import { EXPORT_SCALES, PNG_QUALITIES, jpgQuality, normalizeScale, safeScale, type ExportScale, type PngQuality } from "@/lib/imageQuality";
 import { ScaledPage } from "./PageView";
 import { cx } from "./ui";
 import { importDocumentFromFile } from "./docActions";
@@ -355,6 +356,53 @@ function Range({ label, value, min, max, step, onChange, display }: { label: str
   );
 }
 
+/**
+ * Batch 4F: fixed-height segmented radio group (1×/2×/3×, PNG quality).
+ * Its height never depends on the selection, so switching causes no layout shift.
+ */
+function ChoiceGroup({ label, value, options, onChange, hint }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; hint?: string }) {
+  const id = useId();
+  return (
+    <div>
+      <div className="mb-1.5 flex h-5 items-center justify-between text-sm">
+        <span className="font-medium" id={id}>
+          {label}
+        </span>
+        {hint && <span className="truncate pl-2 text-xs tabular-nums text-neutral-600">{hint}</span>}
+      </div>
+      <div
+        role="radiogroup"
+        aria-labelledby={id}
+        className="grid h-10 gap-1 rounded-lg bg-neutral-100 p-1"
+        style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+          e.preventDefault();
+          const i = options.findIndex((o) => o.value === value);
+          const next = options[(i + (e.key === "ArrowRight" ? 1 : options.length - 1)) % options.length];
+          onChange(next.value);
+          (e.currentTarget.querySelector(`[data-value="${next.value}"]`) as HTMLElement | null)?.focus();
+        }}
+      >
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            data-value={o.value}
+            aria-checked={value === o.value}
+            tabIndex={value === o.value ? 0 : -1}
+            onClick={() => onChange(o.value)}
+            className={cx("rounded-md text-sm font-medium", value === o.value ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-600 hover:text-neutral-900")}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Switch({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string }) {
   return (
     <div className="flex items-center justify-between gap-3">
@@ -380,8 +428,9 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
   const pageCount = useEditor((s) => s.doc.pages.length);
   const size = useEditor((s) => s.doc.size);
   const [pages, setPages] = useState<number[]>(() => Array.from({ length: useEditor.getState().doc.pages.length }, (_, i) => i));
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState<ExportScale>(1);
   const [quality, setQuality] = useState(85);
+  const [pngQuality, setPngQuality] = useState<PngQuality>("best");
   const [transparent, setTransparent] = useState(false);
   const [preset, setPreset] = useState<PdfPreset>("compressed");
   const [gifWidth, setGifWidth] = useState<number>(DEFAULT_GIF.width);
@@ -411,7 +460,8 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
           format,
           pages: validPages,
           scale: format === "svg" ? 1 : scale,
-          quality: quality / 100,
+          quality: jpgQuality(quality),
+          pngQuality,
           transparent,
           pdfPreset: preset,
           gif: { width: gifWidth, fps: gifFps, hold: gifHold, loop: gifLoop },
@@ -430,7 +480,9 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
   };
 
   const busy = progress !== null;
-  const px = (n: number) => Math.round(n * scale);
+  // What the export will really use (render.safeScale clamps huge designs to the canvas limit).
+  const outScale = safeScale(size.width, size.height, scale);
+  const px = (n: number) => Math.round(n * outScale);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 border-b border-neutral-200 px-3 py-3">
@@ -465,8 +517,23 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
 
         {(format === "png" || format === "jpg") && (
           <>
-            <Range label="Size" min={1} max={3} step={0.5} value={scale} onChange={setScale} display={`×${scale} · ${px(size.width)} × ${px(size.height)} px`} />
+            <ChoiceGroup
+              label="Size"
+              value={String(scale)}
+              onChange={(v) => setScale(normalizeScale(v))}
+              options={EXPORT_SCALES.map((s) => ({ value: String(s), label: `${s}×` }))}
+              hint={`${px(size.width)} × ${px(size.height)} px${outScale < scale ? " (reduced to fit the browser’s limit)" : ""}`}
+            />
             {format === "jpg" && <Range label="Quality" min={10} max={100} step={1} value={quality} onChange={setQuality} display={`${quality}`} />}
+            {format === "png" && (
+              <ChoiceGroup
+                label="PNG quality"
+                value={pngQuality}
+                onChange={(v) => setPngQuality(v as PngQuality)}
+                options={(Object.keys(PNG_QUALITIES) as PngQuality[]).map((q) => ({ value: q, label: PNG_QUALITIES[q].label }))}
+                hint={PNG_QUALITIES[pngQuality].hint}
+              />
+            )}
             {format === "png" && <Switch label="Transparent background" checked={transparent} onChange={setTransparent} hint="Removes the page background colour" />}
           </>
         )}

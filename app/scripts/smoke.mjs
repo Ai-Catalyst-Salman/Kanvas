@@ -412,6 +412,7 @@ check("C1 uploaded SVG sanitized (no handlers)", await imgEl.locator("img").eval
 // C2. Edit image panel + filter preset (one step)
 await toolbar().getByRole("button", { name: "Edit", exact: true }).click();
 check("C2 edit image panel opens", (await page.getByRole("region", { name: "Edit image", exact: true }).count()) === 1);
+await page.getByRole("button", { name: /^Filter, current: / }).click(); // Batch 4F: filters sit in a dropdown
 await page.getByRole("button", { name: "Filter Noir" }).click();
 const noir = await cssFilter(imgEl);
 check("C2 Noir preset renders a CSS filter", noir.includes("grayscale(1)"), noir);
@@ -428,6 +429,56 @@ await page.evaluate(() => document.activeElement?.blur()); // shortcuts are igno
 await pressUndo();
 check("C3 slider change undone in one step", (await cssFilter(imgEl)) === "none");
 await page.getByRole("button", { name: "Go back" }).click();
+
+// ================= Batch 4F: Image Edit (Tools, Filter dropdown + intensity, Duotone + Custom) =================
+const editRegion = () => page.getByRole("region", { name: "Edit image", exact: true });
+const imgState = async () => { await page.waitForTimeout(800); return page.evaluate((id) => JSON.parse(localStorage.getItem("easel:document:v1")).pages.flatMap((p) => p.elements).find((e) => e.id === id), imgId); };
+const imgId = await imgEl.getAttribute("data-element-id");
+const filterUrl = (loc) => loc.evaluate((n) => [...n.querySelectorAll("*")].map((x) => getComputedStyle(x).filter).find((f) => f.includes("url(")) ?? "none");
+// IE1. Tools: Enhance (Adjust, Auto enhance, Blur) and Edit (Crop, Flip H, Flip V, Shadows)
+const toolNames = async (group) => (await editRegion().getByRole("group", { name: group }).getByRole("button").allInnerTexts()).map((t) => t.trim()).join(",");
+check("IE1 Tools: Enhance and Edit groups", (await toolNames("Enhance")) === "Adjust,Auto enhance,Blur" && (await toolNames("Edit")) === "Crop,Flip H,Flip V,Shadows", `${await toolNames("Enhance")} | ${await toolNames("Edit")}`);
+// IE2. Filter dropdown: preset, intensity drag = one step, Reset
+const filterBtn = () => editRegion().getByRole("button", { name: /^Filter, current: / });
+if ((await filterBtn().getAttribute("aria-expanded")) !== "true") await filterBtn().click();
+await editRegion().getByRole("button", { name: "Filter Retro" }).click();
+check("IE2 Filter dropdown shows the current filter", (await filterBtn().getAttribute("aria-label")) === "Filter, current: Retro");
+const fiSlider = editRegion().getByRole("slider", { name: "Filter intensity" });
+check("IE2 intensity slider at 100 after choosing a filter", (await fiSlider.inputValue()) === "100");
+await fiSlider.fill("50");
+const retroHalf = await cssFilter(imgEl);
+check("IE2 intensity 50 halves the preset (sepia 0.225)", retroHalf.includes("sepia(0.225)"), retroHalf);
+await page.evaluate(() => document.activeElement?.blur());
+await pressUndo();
+check("IE2 intensity change undone in one step (back to 100)", (await cssFilter(imgEl)).includes("sepia(0.45)") && (await imgState()).filterIntensity === 100, await cssFilter(imgEl));
+await editRegion().getByRole("button", { name: "Reset filter" }).click();
+check("IE2 Reset filter clears the look", (await cssFilter(imgEl)) === "none" && (await imgState()).filter === "none");
+await pressUndo();
+check("IE2 reset undone in one step", (await imgState()).filter === "retro");
+await editRegion().getByRole("button", { name: "Reset filter" }).click();
+// IE3. Duotone preset: inline SVG filter, one step
+await editRegion().getByRole("button", { name: "Duotone Lagoon" }).click();
+const lagoonF = await filterUrl(imgEl);
+check("IE3 duotone preset renders an inline SVG filter", lagoonF.includes("easel-duo-1e3a8a-a5f3fc-100") && (await imgEl.locator("filter[data-duotone='lagoon']").count()) === 1, lagoonF);
+await pressUndo();
+check("IE3 duotone undone in one step", (await filterUrl(imgEl)) === "none" && !(await imgState()).duotone);
+// IE4. Duotone → Custom: Highlights / Shadows pickers and intensity; each change one step
+await editRegion().getByRole("button", { name: "Duotone Custom" }).click();
+check("IE4 Custom view with Highlights and Shadows pickers", (await editRegion().locator("[data-duotone-custom]").count()) === 1 && (await editRegion().getByLabel("Highlights colour").count()) === 1 && (await editRegion().getByLabel("Shadows colour").count()) === 1);
+await editRegion().getByLabel("Highlights colour").fill("#ff0000");
+await editRegion().getByLabel("Shadows colour").fill("#0000ff");
+await editRegion().getByRole("slider", { name: "Duotone intensity" }).fill("60");
+await page.evaluate(() => document.activeElement?.blur());
+const duo4 = (await imgState()).duotone;
+check("IE4 custom duotone stored (red highlights, blue shadows, 60%)", duo4?.preset === "custom" && duo4.highlight === "#ff0000" && duo4.shadow === "#0000ff" && duo4.intensity === 60, JSON.stringify(duo4));
+await pressUndo();
+const duo4u = (await imgState()).duotone;
+check("IE4 intensity undone in one step; colours kept", duo4u?.intensity === 100 && duo4u.highlight === "#ff0000" && duo4u.shadow === "#0000ff", JSON.stringify(duo4u));
+await pressUndo();
+check("IE4 shadow colour undone in one step", (await imgState()).duotone?.shadow !== "#0000ff");
+await editRegion().getByRole("button", { name: "Remove duotone" }).click();
+await editRegion().getByRole("button", { name: "Go back" }).click();
+check("IE4 Remove duotone clears it", !(await imgState()).duotone && (await filterUrl(imgEl)) === "none");
 
 // C4. Crop mode with 1:1 ratio
 const ib = await box(imgEl);
@@ -553,7 +604,7 @@ check("D2 Esc closes only the listbox", (await page.getByRole("listbox").count()
 
 // D3. PNG: one page, 2x, transparent
 await openDownload("PNG");
-await dlDialog().getByRole("slider", { name: "Size" }).fill("2");
+await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: "2×" }).click();
 await dlDialog().getByRole("switch", { name: "Transparent background" }).click();
 await dlDialog().getByRole("button", { name: "Select pages" }).click();
 await dlDialog().getByRole("checkbox", { name: /^All pages/ }).uncheck();
@@ -644,7 +695,7 @@ await view.waitForTimeout(400);
 const shot = await view.getByRole("img", { name: /^Page 1/ }).screenshot();
 const pngFull = (await (async () => {
   await openDownload("PNG");
-  await dlDialog().getByRole("slider", { name: "Size" }).fill("1");
+  await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: "1×" }).click();
   const t = dlDialog().getByRole("switch", { name: "Transparent background" });
   if ((await t.getAttribute("aria-checked")) === "true") await t.click();
   await dlDialog().getByRole("button", { name: "Select pages" }).click();
@@ -850,7 +901,7 @@ const sd = await savedDoc();
 const sel = sd.pages[0].elements[0];
 const pngShadow = (await (async () => {
   await openDownload("PNG");
-  await dlDialog().getByRole("slider", { name: "Size" }).fill("1");
+  await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: "1×" }).click();
   const t = dlDialog().getByRole("switch", { name: "Transparent background" });
   if ((await t.getAttribute("aria-checked")) === "true") await t.click();
   return runDownload();
@@ -1106,7 +1157,7 @@ await page.keyboard.press("Escape");
 
 // F7. Exports: PNG pixels (grid slot, table border, donut), PPTX native table
 await openDownload("PNG");
-await dlDialog().getByRole("slider", { name: "Size" }).fill("1");
+await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: "1×" }).click();
 const t7 = dlDialog().getByRole("switch", { name: "Transparent background" });
 if ((await t7.getAttribute("aria-checked")) === "true") await t7.click();
 const png7 = await runDownload();
@@ -1247,7 +1298,7 @@ await page.keyboard.press("Escape");
 
 // G8. Exports: PNG has the chart colours; PPTX has a picture with alt text per chart
 await openDownload("PNG");
-await dlDialog().getByRole("slider", { name: "Size" }).fill("1");
+await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: "1×" }).click();
 const png8 = await runDownload();
 const colours8 = await page.evaluate(async (b64) => {
   const i = new Image();
@@ -1480,7 +1531,7 @@ for (const reduced of [false, true]) {
 // H10. Static exports render the resting state (PNG pixels) and PPTX still builds
 await page.getByRole("button", { name: /^Page 1/ }).click();
 await openDownload("PNG");
-await dlDialog().getByRole("slider", { name: "Size" }).fill("1");
+await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: "1×" }).click();
 await dlDialog().getByRole("button", { name: "Select pages" }).click();
 await dlDialog().getByRole("checkbox", { name: /^All pages/ }).uncheck();
 await dlDialog().getByRole("checkbox", { name: "Page 1", exact: true }).check();
@@ -2189,13 +2240,118 @@ check(
   [...new Set(faces)].join(","),
 );
 
+// ================= Batch 4F: image export quality (1×/2×/3×, PNG/JPG quality, duotone preserved) =================
+async function onlyPage(n) {
+  await dlDialog().getByRole("button", { name: "Select pages" }).click();
+  // Check then uncheck "All pages" so an earlier single-page choice is cleared (otherwise two pages = ZIP).
+  await dlDialog().getByRole("checkbox", { name: /^All pages/ }).check();
+  await dlDialog().getByRole("checkbox", { name: /^All pages/ }).uncheck();
+  await dlDialog().getByRole("checkbox", { name: `Page ${n}`, exact: true }).check();
+  await dlDialog().getByRole("button", { name: "Done" }).click();
+}
+const pngPixels = (bytes, points) =>
+  page.evaluate(
+    async ([b64, pts]) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const x = c.getContext("2d");
+      x.drawImage(img, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      const colours = new Set();
+      for (let i = 0; i < d.length; i += 4) colours.add((d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | d[i + 3]);
+      return { colours: colours.size, at: pts.map(([px, py]) => [...x.getImageData(px, py, 1, 1).data]) };
+    },
+    [Buffer.from(bytes).toString("base64"), points],
+  );
+await page.keyboard.press("Escape");
+await page.getByRole("button", { name: "Add page" }).click();
+await settle();
+const qPage = await pageTotal();
+await openTab("Uploads");
+// Re-upload: the media list from C1 may be gone after the earlier new-document steps.
+await page.locator('input[type="file"]').setInputFiles(svgPath);
+const qPhotoBtn = page.getByRole("button", { name: /photo\.svg/ }).first();
+await qPhotoBtn.waitFor();
+await qPhotoBtn.click();
+await toolbar().getByRole("button", { name: "Edit", exact: true }).click();
+await editRegion().getByRole("button", { name: "Duotone Custom" }).click();
+await editRegion().getByLabel("Highlights colour").fill("#ff0000");
+await editRegion().getByLabel("Shadows colour").fill("#0000ff");
+await editRegion().getByRole("button", { name: "Go back" }).click();
+await page.keyboard.press("Escape");
+const qDoc = await savedDoc();
+const qImg = qDoc.pages[qPage - 1].elements.find((e) => e.type === "image");
+check("Q0 duotone image on a fresh page", qImg?.duotone?.highlight === "#ff0000" && qImg.duotone.shadow === "#0000ff", JSON.stringify(qImg?.duotone));
+// Q1. 1× / 2× / 3× radio group: exact output sizes
+await openDownload("PNG");
+const sizeGroup = dlDialog().getByRole("radiogroup", { name: "Size" });
+check("Q1 Size offers 1×, 2×, 3×", (await sizeGroup.getByRole("radio").allInnerTexts()).join(",") === "1×,2×,3×");
+await onlyPage(qPage);
+await sizeGroup.getByRole("radio", { name: "3×" }).click();
+check("Q1 3× shows the output pixel size", (await dlDialog().getByText(`${qDoc.size.width * 3} × ${qDoc.size.height * 3} px`).count()) === 1);
+const q3 = await runDownload();
+const q3h = new DataView(q3.bytes.buffer, q3.bytes.byteOffset);
+check("Q1 3× PNG is exactly 3× the page", q3h.getUint32(16) === qDoc.size.width * 3 && q3h.getUint32(20) === qDoc.size.height * 3, `${q3h.getUint32(16)}x${q3h.getUint32(20)}`);
+// Q2. Duotone survives export: the photo's centre (sky, light) maps onto the red→blue ramp with no green.
+const cx3 = Math.round((qImg.x + qImg.width / 2) * 3);
+const cy3 = Math.round((qImg.y + qImg.height / 4) * 3);
+const q3px = (await pngPixels(q3.bytes, [[cx3, cy3]])).at[0];
+check("Q2 exported PNG carries the custom duotone (red/blue, no green)", q3px[1] < 40 && q3px[0] > 110 && q3px[2] > 40, JSON.stringify(q3px));
+await sizeGroup.getByRole("radio", { name: "2×" }).click();
+const q2 = await runDownload();
+const q2h = new DataView(q2.bytes.buffer, q2.bytes.byteOffset);
+check("Q1 2× PNG is exactly 2× the page", q2h.getUint32(16) === qDoc.size.width * 2 && q2h.getUint32(20) === qDoc.size.height * 2);
+// Q3. PNG quality: Best (lossless) vs Smaller file (≤256 colours), on a page with a >256-colour gradient image.
+await page.keyboard.press("Escape");
+const gradPath = join(OUT, "gradient.png");
+writeFileSync(gradPath, Buffer.from((await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 256; c.height = 256; const x = c.getContext("2d"); for (let i = 0; i < 256; i++) for (let j = 0; j < 256; j += 4) { x.fillStyle = `rgb(${i},${j},${255 - i})`; x.fillRect(i, j, 1, 4); } return c.toDataURL("image/png"); })).split(",")[1], "base64"));
+await page.getByRole("button", { name: "Add page" }).click();
+await settle();
+const gPage = await pageTotal();
+await openTab("Uploads");
+await page.locator('input[type="file"]').setInputFiles(gradPath);
+const gradBtn = page.getByRole("button", { name: /gradient\.png/ }).first();
+await gradBtn.waitFor();
+await gradBtn.click();
+await page.keyboard.press("Escape");
+await openDownload("PNG");
+await sizeGroup.getByRole("radio", { name: "1×" }).click();
+await onlyPage(gPage);
+const pngQ = dlDialog().getByRole("radiogroup", { name: "PNG quality" });
+await pngQ.getByRole("radio", { name: "Best" }).click();
+const pBest = await runDownload();
+await pngQ.getByRole("radio", { name: "Smaller file" }).click();
+const pSmall = await runDownload();
+const cBest = (await pngPixels(pBest.bytes, [])).colours;
+const cSmall = (await pngPixels(pSmall.bytes, [])).colours;
+check("Q3 Smaller file PNG: ≤256 colours and fewer bytes than Best", cSmall <= 256 && cBest > 256 && pSmall.bytes.length < pBest.bytes.length, `best ${pBest.bytes.length}B/${cBest}c, smaller ${pSmall.bytes.length}B/${cSmall}c`);
+await pngQ.getByRole("radio", { name: "Best" }).click();
+// Q4. JPG quality changes the file size.
+await openDownload("JPG");
+await onlyPage(1);
+await dlDialog().getByRole("slider", { name: "Quality" }).fill("30");
+const j30 = await runDownload();
+await dlDialog().getByRole("slider", { name: "Quality" }).fill("95");
+const j95 = await runDownload();
+check("Q4 JPG quality 30 is smaller than 95", sniff(j30.bytes) === "jpg" && j30.bytes.length < j95.bytes.length * 0.8, `${j30.bytes.length} vs ${j95.bytes.length}`);
+// Q5. SVG export: the duotone image falls back to a raster picture (look preserved).
+await openDownload("SVG");
+await onlyPage(qPage);
+const qSvg = Buffer.from((await runDownload()).bytes).toString("utf8");
+check("Q5 SVG export keeps the duotone look as a rendered image", /href="data:image\/png;base64,/.test(qSvg) && !/foreignObject/.test(qSvg));
+await page.keyboard.press("Escape");
+
 // ================= Drawer stability: opening / switching panels never jitters the stage or bars =================
 // (Full probe: scripts/drawer-jitter.mjs.) Samples rects every frame after each toggle:
 // each box may move at most once (one layout step) and never return to an earlier value.
-async function drawerSteps(act) {
-  await page.evaluate(() => {
+async function drawerSteps(act, extra = {}) {
+  await page.evaluate((extra) => {
     const q = (s) => document.querySelector(s);
-    const pick = { stage: 'main .overflow-auto', page: 'main [role="group"]', top: '[role="banner"]', bottom: '[role="contentinfo"]' };
+    const pick = { stage: 'main .overflow-auto', page: 'main [role="group"]', top: '[role="banner"]', bottom: '[role="contentinfo"]', ...extra };
     const rows = [];
     const t0 = performance.now();
     window.__drawerProbe = new Promise((done) => {
@@ -2206,11 +2362,11 @@ async function drawerSteps(act) {
       };
       requestAnimationFrame(tick);
     });
-  });
+  }, extra);
   await act();
   const rows = await page.evaluate(() => window.__drawerProbe);
   const out = {};
-  for (const k of ["stage", "page", "top", "bottom"]) {
+  for (const k of ["stage", "page", "top", "bottom", ...Object.keys(extra)]) {
     const runs = rows.map((r) => r[k]).filter((v, i, a) => i === 0 || v !== a[i - 1]);
     out[k] = { moves: runs.length - 1, revisits: runs.length - new Set(runs).size };
   }
@@ -2231,6 +2387,28 @@ const m2 = await page.evaluate(() => {
 });
 check("M2 drawer: no width transition; body has overflow-anchor none, stable gutter, containment; will-change cleared at rest",
   !/width|all/.test(m2.transition) && m2.anchor === "none" && /stable/.test(m2.gutter) && /layout|content|strict/.test(m2.contain) && m2.willChange === "", JSON.stringify(m2));
+
+// Q6. Batch 4F zero layout shift: Image Edit controls (Filter dropdown, Duotone Custom view, Back) and the
+// Download Size / PNG quality radios must not move the stage, page, bars, side panel or dialog at all.
+await els().last().click(); // the gradient image from Q3 (only element on the active page)
+await toolbar().getByRole("button", { name: "Edit", exact: true }).click();
+await editRegion().waitFor();
+const q6 = [];
+const still = (r) => Object.values(r).every((v) => v.moves === 0);
+const panelPick = { panel: "#rail-panel" };
+const fBtn = editRegion().getByRole("button", { name: /^Filter, current: / });
+q6.push(["filter open", await drawerSteps(() => fBtn.click(), panelPick)]);
+q6.push(["filter pick", await drawerSteps(() => editRegion().getByRole("button", { name: "Filter Retro" }).click(), panelPick)]);
+q6.push(["filter close", await drawerSteps(() => fBtn.click(), panelPick)]);
+q6.push(["duotone custom", await drawerSteps(() => editRegion().getByRole("button", { name: "Duotone Custom" }).click(), panelPick)]);
+q6.push(["custom back", await drawerSteps(() => editRegion().getByRole("button", { name: "Go back" }).click(), panelPick)]);
+await openDownload("PNG");
+const dlPick = { dialog: '[role="dialog"][aria-label="Download"]' };
+for (const s of ["3×", "2×", "1×"]) q6.push([`size ${s}`, await drawerSteps(() => dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: s }).click(), dlPick)]);
+for (const s of ["Smaller file", "Best"]) q6.push([`png ${s}`, await drawerSteps(() => dlDialog().getByRole("radiogroup", { name: "PNG quality" }).getByRole("radio", { name: s }).click(), dlPick)]);
+await page.keyboard.press("Escape");
+const q6bad = q6.filter(([, r]) => !still(r));
+check("Q6 Image Edit + Download quality controls: zero layout shift (no box moves)", q6bad.length === 0, q6bad.map(([n, r]) => `${n}:${JSON.stringify(r)}`).join(" ") || `${q6.length} interactions`);
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 if (errors.length && failedRequests.length) console.log("failed requests:\n  " + failedRequests.slice(0, 12).join("\n  "));
