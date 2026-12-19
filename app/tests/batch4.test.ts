@@ -325,7 +325,9 @@ describe("view-only sources", () => {
     expect(viewSourceFor("?preview=1").id).toBe(`local:${PREVIEW_STORAGE_KEY}`);
     expect(viewSourceFor("").id).toBe(`local:${DOC_STORAGE_KEY}`);
     expect(viewSourceFor("?preview=1", "abc").id).toBe("drive:abc");
-    await expect(driveViewSource("abc").load()).rejects.toThrow(/Batch 5/);
+    // Batch 5 filled the seam: without a session or API key it explains how to get access (no request is made).
+    await expect(driveViewSource("abc").load()).rejects.toThrow(/isn't valid|Sign in/);
+    await expect(driveViewSource("abcdef123").load()).rejects.toThrow(/Sign in/);
   });
 });
 

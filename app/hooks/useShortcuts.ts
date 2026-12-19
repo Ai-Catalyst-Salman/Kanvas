@@ -11,6 +11,8 @@ import { stageApi } from "@/components/editor/stageApi";
 import { openCommentComposer } from "@/components/editor/ProButtons";
 import { clearSlot, startCellEdit } from "@/components/editor/dataActions";
 import { colsOf, expandRange, rowsOf, stepCell, mergeCovering } from "@/lib/table";
+import { useDrive } from "@/store/drive";
+import { saveNow } from "@/components/editor/drive/driveRuntime";
 
 /** Keys while table cells are selected (not editing). Returns true when handled. */
 function handleCellKeys(e: KeyboardEvent): boolean {
@@ -103,6 +105,12 @@ export function useShortcuts() {
         e.preventDefault();
         if ((e.target as HTMLElement | null)?.isContentEditable) (e.target as HTMLElement).blur();
         s.openFind(key === "h" ? "replace" : "find");
+        return;
+      }
+      // Batch 5: Ctrl+S saves to Google Drive now (signed in); never the browser's "Save page".
+      if (mod && !e.altKey && !e.shiftKey && key === "s") {
+        e.preventDefault();
+        if (useDrive.getState().status === "signedIn") void saveNow({ thumbnail: true });
         return;
       }
       if (isTypingTarget(e.target)) return;

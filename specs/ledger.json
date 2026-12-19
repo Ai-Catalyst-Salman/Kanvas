@@ -164,6 +164,10 @@
       "spec": "specs/parity/batch4f-image-edit-quality.md",
       "targets": "ev_f674f2b1d1d4498320c5344546142c9ef822f3d35436bab8e01bff7438b89031",
       "capture": "REA attached read-only to 127.0.0.1:9222; the only page target was Canva Home (no design open). Read-only mode forbids navigation/clicks, so the Image Edit panel (Filter dropdown, Duotone -> Custom, Tools) was not captured. No cookies, tokens, storage, bundles or screenshots taken. Layout is clean-room."
+    },
+    "batch5_google_drive": {
+      "spec": "specs/parity/batch5-google-drive.md",
+      "capture": "No REA capture for this batch (storage, auth and sharing are app infrastructure, built clean-room against the public Google Drive v3 and Google Identity Services contracts). Verification uses an in-memory Drive v3 + GIS fake (app/scripts/fake-drive.mjs); no real Google account, token or network call was used."
     }
   },
   "status_values": [
@@ -205,7 +209,7 @@
         "persist.autosave"
       ],
       "status": "in_progress",
-      "notes": "Done: Home, File (new, import, export), Resize, undo/redo, save state, editable title, Present. Still to do: Share (M2), comments, avatar menu.",
+      "notes": "Done: Home (opens Projects), File (new, import, export, Drive actions), Resize, undo/redo, save state (browser or Drive), editable title, Share, Present, comments, Google account badge (Batch 5). Still to do: avatar menu extras (settings, help).",
       "milestone": "M1"
     },
     {
@@ -295,7 +299,7 @@
         "backend.imgproxy"
       ],
       "status": "in_progress",
-      "notes": "Picker and drop zone (panel, canvas and paste) go through the MediaStore seam (lib/media.ts): local data URLs now, /api/drive/media/[fileId] in Batch 5 (route already allowed by the src validator). SVG uploads are DOMPurify-sanitized. 25 MB limit. Clicking an upload while a frame is selected fills the frame. Object storage and progress arrive with backend.storage. Batch 4D: uploads and stock photos share placeMedia (frame / grid slot / centre).",
+      "notes": "Picker and drop zone (panel, canvas and paste) go through the MediaStore seam (lib/media.ts). SVG uploads are DOMPurify-sanitized; 25 MB limit; frame / grid fill rules. Batch 5: signed in, uploads are also stored in Google Drive Easel Designs/Uploads and listed as 'In your Drive'; designs keep data URLs so they stay self-contained. Still to do: upload progress and server-side thumbnails.",
       "milestone": "M1",
       "batch": "B3"
     },
@@ -708,14 +712,18 @@
       "priority": "P0",
       "evidence": "menuitem 'All changes saved'",
       "acceptance": [
-        "no data loss on tab close"
+        "no data loss on tab close",
+        "Drive save debounced 1.5 s, serialized, Ctrl+S immediate (smoke R3)",
+        "offline and expired states keep the browser copy and catch up (unit + smoke R15/R16)"
       ],
       "deps": [
+        "backend.auth",
         "backend.db"
       ],
-      "status": "in_progress",
-      "notes": "Debounced localStorage autosave with save indicator. Supabase persistence arrives in M2.",
-      "milestone": "M1"
+      "status": "done",
+      "notes": "Browser autosave (localStorage) in every state; signed in, the design is also saved to its Google Drive file with metadata, thumbnail and modifiedTime. Status slot: Saving to Drive / Saved to Drive / Offline / Not saved / reconnect.",
+      "milestone": "M1",
+      "batch": "B5"
     },
     {
       "id": "collab.realtime",
@@ -751,44 +759,60 @@
       "priority": "P1",
       "evidence": "specs/parity/batch4-export-present.md §2, §5.1",
       "acceptance": [
-        "row-level security enforced"
+        "people (view/edit) and general access are Drive permissions (unit + smoke R13)",
+        "/view/<fileId> opens public files signed out and explains restricted ones (smoke R14)"
       ],
       "deps": [
         "backend.auth"
       ],
       "status": "in_progress",
-      "batch": "B4",
-      "notes": "Share popover built (Copy view-only link, Download, Present, View-only link, PowerPoint, Backup JSON, Import JSON). The link is a local-storage snapshot for now; access roles, invites and row-level security need backend.auth (Batch 5)."
+      "batch": "B5",
+      "notes": "Batch 4 popover plus Batch 5 Share with people: invite by email (Can view / Can edit, Google notification), remove, General access Restricted / Anyone with the link, /view/<fileId> link. Still to do: comment role and real-time collaboration (collab.realtime); drive.file limits what collaborators can open through Easel without a Picker."
     },
     {
       "id": "backend.auth",
       "family": "backend",
-      "title": "Auth (Supabase Auth / Auth.js / Keycloak)",
+      "title": "Auth: Sign in with Google (Google Identity Services token model, drive.file scope)",
       "priority": "P0",
-      "evidence": "-",
-      "acceptance": [],
+      "evidence": "app/lib/drive/auth.ts; app/components/editor/drive/driveRuntime.ts",
+      "acceptance": [
+        "token only in sessionStorage, expiry margin 60 s, scope checked (unit)",
+        "sign in / reconnect / use another account / sign out with revoke (smoke R2, R16, R18)"
+      ],
       "deps": [],
-      "status": "todo"
+      "status": "done",
+      "batch": "B5",
+      "notes": "No server sessions: GIS popup grants a short-lived access token; silent refresh on 401; expired state shows Reconnect."
     },
     {
       "id": "backend.db",
       "family": "backend",
-      "title": "Postgres schema: users, designs (JSONB snapshot), assets, templates, brand_kits, comments, shares",
+      "title": "Design and user-data persistence: Google Drive files (Easel Designs/ layout), no database",
       "priority": "P0",
-      "evidence": "-",
-      "acceptance": [],
+      "evidence": "app/lib/drive/repo.ts; specs/parity/batch5-google-drive.md §2",
+      "acceptance": [
+        "designs are schemaVersion 1 JSON validated on open (unit)",
+        "folders, rename, move, copy, trash/restore, delete forever (unit + smoke R4-R10)",
+        "brand kits / recents / font recents in .easel/ (unit + smoke R2, R12)"
+      ],
       "deps": [],
-      "status": "todo"
+      "status": "done",
+      "batch": "B5",
+      "notes": "Batch 5 replaces the planned Postgres schema with the user's own Google Drive. Templates stay bundled; comments and notes live inside the design file."
     },
     {
       "id": "backend.storage",
       "family": "backend",
-      "title": "S3-compatible object storage (R2 / MinIO), presigned uploads",
+      "title": "Media storage: Google Drive Easel Designs/Uploads (multipart upload, no presigned object storage)",
       "priority": "P0",
-      "evidence": "separate media/template hosts",
-      "acceptance": [],
+      "evidence": "app/components/editor/drive/driveRuntime.ts driveMediaStore; app/lib/drive/repo.ts uploadMedia",
+      "acceptance": [
+        "uploads land in Uploads/ after sanitising (smoke R11)",
+        "Drive upload tiles insert the image (smoke R11)"
+      ],
       "deps": [],
-      "status": "todo"
+      "status": "done",
+      "batch": "B5"
     },
     {
       "id": "backend.imgproxy",
@@ -1996,7 +2020,7 @@
       "priority": "P1",
       "evidence": "app/public/fonts/google-fonts-v1.json; app/scripts/build-font-manifest.mjs; app/lib/fonts.ts parseFontManifest / registerFontManifest / loadFontManifest / setShadowedFamilies",
       "acceptance": [
-        "1,217 open-source (OFL/Apache/UFL) Latin, non-colour, CSS-safe families in a versioned static manifest (~10 KB gzipped), fetched once on drawer open or when a document uses a non-bundled family; no backend / Supabase",
+        "1,217 open-source (OFL/Apache/UFL) Latin, non-colour, CSS-safe families in a versioned static manifest (~10 KB gzipped), fetched once on drawer open or when a document uses a non-bundled family; no backend",
         "categories Sans serif, Serif, Display, Handwriting, Monospace; search by name, category and synonyms over bundled (first) + extended",
         "malformed/unsafe/duplicate/bundled rows dropped; offline falls back to the 44 bundled fonts with a status line",
         "uploaded fonts keep precedence over a same-named manifest family; new uploads are suffixed ' Custom'",
@@ -2184,6 +2208,137 @@
       ],
       "status": "done",
       "batch": "B4F"
+    },
+    {
+      "id": "drive.root",
+      "family": "backend",
+      "title": "Sign in provisions or finds the Easel Designs folder (by appProperties) with Uploads/ and .easel/",
+      "priority": "P0",
+      "evidence": "app/lib/drive/repo.ts ensureRoot/ensureUploads/ensureSystem",
+      "acceptance": [
+        "created once, found again after a rename (unit)",
+        "single root in Drive after sign-in (smoke R2)"
+      ],
+      "deps": [
+        "backend.auth"
+      ],
+      "status": "done",
+      "batch": "B5"
+    },
+    {
+      "id": "drive.crud",
+      "family": "backend",
+      "title": "Drive file flows: New, Open, Save / Auto-save, Make a copy (Save As), Rename, Move to folder (with new subfolder), Trash / Restore / Delete forever",
+      "priority": "P0",
+      "evidence": "app/components/editor/drive/driveRuntime.ts; app/components/editor/panels/ProjectsPanel.tsx; DriveUI.tsx dialogs",
+      "acceptance": [
+        "unit runtime + repo tests",
+        "smoke R3-R10"
+      ],
+      "deps": [
+        "drive.root",
+        "backend.db"
+      ],
+      "status": "done",
+      "batch": "B5"
+    },
+    {
+      "id": "drive.projects_panel",
+      "family": "panels",
+      "title": "Projects drawer: Designs / Trash tabs, breadcrumbs, folders, thumbnails, row menus",
+      "priority": "P0",
+      "evidence": "app/components/editor/panels/ProjectsPanel.tsx",
+      "acceptance": [
+        "fixed-height rows; open / switch moves the stage at most once (smoke R17)",
+        "Home button opens Projects"
+      ],
+      "deps": [
+        "drive.crud",
+        "shell.drawer_stability"
+      ],
+      "status": "done",
+      "batch": "B5"
+    },
+    {
+      "id": "drive.undo_contract",
+      "family": "editor",
+      "title": "Drive I/O never creates undo steps; renaming the open design is one step; opening resets history",
+      "priority": "P0",
+      "evidence": "store/drive.ts outside zundo; renameFile → setTitle",
+      "acceptance": [
+        "unit: sign-in, save, brand pull add no step; rename = 1 step",
+        "smoke R2, R6, R8"
+      ],
+      "deps": [
+        "drive.crud"
+      ],
+      "status": "done",
+      "batch": "B5"
+    },
+    {
+      "id": "drive.sync_user_data",
+      "family": "backend",
+      "title": "Brand Kits, Recently used items and fonts synced through .easel/*.json with the prepared merge hooks",
+      "priority": "P1",
+      "evidence": "app/lib/drive/sync.ts; driveRuntime watchUserData/pullAll",
+      "acceptance": [
+        "per-kit LWW merge, push-authoritative deletions, starter kit not duplicated (unit)",
+        "second browser pulls the brand kit (smoke R12)"
+      ],
+      "deps": [
+        "drive.root",
+        "panel.brand",
+        "elements.recents_persist",
+        "text.font_recents"
+      ],
+      "status": "done",
+      "batch": "B5"
+    },
+    {
+      "id": "drive.share_view",
+      "family": "backend",
+      "title": "Share with people / General access as Drive permissions; /view/<fileId> view-only link",
+      "priority": "P0",
+      "evidence": "app/components/editor/SharePopover.tsx DriveShare; app/app/view/[fileId]/page.tsx; app/lib/viewSource.ts driveViewSource",
+      "acceptance": [
+        "smoke R13-R14",
+        "unit: token, API-key and restricted paths"
+      ],
+      "deps": [
+        "collab.share",
+        "view.client"
+      ],
+      "status": "done",
+      "batch": "B5"
+    },
+    {
+      "id": "drive.error_states",
+      "family": "backend",
+      "title": "Clear unconfigured / signed-out / offline / expired / permission / not-found states with browser fallback",
+      "priority": "P0",
+      "evidence": "lib/drive/client.ts error kinds; DriveUI SaveStatus/AccountBadge",
+      "acceptance": [
+        "smoke R0, R1, R15, R16, R18",
+        "unit client classification + runtime offline/expired"
+      ],
+      "deps": [
+        "backend.auth"
+      ],
+      "status": "done",
+      "batch": "B5"
+    },
+    {
+      "id": "drive.no_supabase",
+      "family": "backend",
+      "title": "Zero Supabase: no @supabase packages, URLs, keys, tables or buckets",
+      "priority": "P0",
+      "evidence": "tests/batch5.test.ts scans package.json and source",
+      "acceptance": [
+        "unit scan passes"
+      ],
+      "deps": [],
+      "status": "done",
+      "batch": "B5"
     }
   ],
   "unknowns": [
@@ -2520,6 +2675,42 @@
         "Custom duotone pairs are not saved to a library or Brand Kit",
         "Smaller file PNG is palette-reduced pixels in a truecolour PNG, not indexed PNG-8",
         "No DPI / print size / CMYK options; PPTX bakes looks into pictures"
+      ]
+    },
+    "B5": {
+      "title": "Batch 5: 100% direct Google Drive storage, Google sign-in, file management, Brand Kit / recents sync and sharing (no Supabase)",
+      "completed": "2026-12-19",
+      "spec": "specs/parity/batch5-google-drive.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (327/327: 302 earlier + 25 in tests/batch5.test.ts; batch4 Drive-seam test updated to the real behaviour)",
+        "specs/document.schema.json unchanged (schemaVersion 1, no schema change)",
+        "npm run build (TEMP/TMP on D:\\rea-tmp)",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (12/12 STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 twice in a row (411/411 both: 368 earlier with D1 re-anchored to the Share button, + R0-R18 Google Drive, 43 checks, against the in-memory Drive/GIS fake)"
+      ],
+      "obligations": [
+        "persist.autosave",
+        "backend.auth",
+        "backend.db",
+        "backend.storage",
+        "drive.root",
+        "drive.crud",
+        "drive.projects_panel",
+        "drive.undo_contract",
+        "drive.sync_user_data",
+        "drive.share_view",
+        "drive.error_states",
+        "drive.no_supabase"
+      ],
+      "not_done": [
+        "No Google Picker: drive.file only sees files Easel created or opened",
+        "Collaborators can only open a shared design in Easel after opening it through Easel/Picker; /view works for them via 'Anyone with the link'",
+        "No real-time co-editing or conflict detection (last writer wins per file); comment role not offered",
+        "Uploaded font library not synced (only recently used fonts)",
+        "No shared drives, no folder-level sharing UI",
+        "Not exercised against real Google endpoints here (no OAuth client provisioned); verified with the in-memory Drive v3 / GIS fake"
       ]
     }
   }

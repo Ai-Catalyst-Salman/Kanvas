@@ -23,11 +23,15 @@ node scripts/smoke.mjs http://localhost:3100   # browser smoke test (uses instal
 | `components/editor/SelectionOverlay.tsx` | Screen-space handles, rotation, guides. |
 | `hooks/useShortcuts.ts` | Keyboard and clipboard contracts. |
 
+## Storage: Google Drive (Batch 5)
+- Sign in with Google (Google Identity Services, `drive.file` scope only). Designs, folders, uploads, brand kits and recents are stored in the user's Drive under `Easel Designs/`. There is no backend database. See `../specs/parity/batch5-google-drive.md`.
+- Configure with `NEXT_PUBLIC_GOOGLE_CLIENT_ID` (OAuth Web client; add your origin to its authorized JavaScript origins). `NEXT_PUBLIC_GOOGLE_API_KEY` is optional: it lets signed-out visitors open designs shared as "Anyone with the link" on `/view/<fileId>`. Without a client id, the editor keeps working with browser storage only.
+- Signed out, offline or with an expired session, `useLocalAutosave` keeps the open design in this browser.
+
 ## Integration points for later milestones
-- **M2 (Supabase + R2):** replace `useLocalAutosave` in `Editor.tsx` with a Supabase repository that stores `doc` as JSONB, validated against `specs/document.schema.json`. Replace the `data:` image URLs from `lib/io.ts#readImageFile` with R2 presigned uploads. The schema already accepts `https:` sources.
 - **M3 (Playwright / PptxGenJS):** render `PageView` from exported JSON in a headless route for PNG/PDF. Map elements 1:1 to PptxGenJS shapes, text and images; geometry is already in logical units with centre-based rotation.
 
 ## Known limits (tracked in `../specs/ledger.json`)
 - Resize and rotate apply to single selections only. There is no grouping or align/distribute yet.
 - Fonts are the browser's system fonts until the M2 font catalogue.
-- Uploaded images are stored inline as data URLs, which makes large designs too big for localStorage (the save indicator shows this).
+- Uploaded images are stored inline as data URLs, which can make large designs too big for localStorage (the save indicator shows this). Signed in, the Drive copy has no such limit.

@@ -20,6 +20,9 @@ import { FindReplaceBar } from "./FindReplaceBar";
 import { DEFAULT_VIEW, RECENTS_MAX, type ViewPrefs } from "@/store/editor";
 import { RECENTS_STORAGE_KEY, mergeRecents, parseRecents, serializeRecents } from "@/lib/recents";
 import { FONT_RECENTS_KEY, mergeFontRecents, parseFontRecents, serializeFontRecents } from "@/lib/fontRecents";
+import { useDrive } from "@/store/drive";
+import { initDrive, watchDocument, watchUserData } from "./drive/driveRuntime";
+import { DriveDialogHost } from "./drive/DriveUI";
 
 const VIEW_KEY = "easel:view:v1";
 
@@ -67,7 +70,30 @@ function useRecentsPersistence() {
   }, []);
 }
 
-/** Local autosave until Milestone 2 replaces it with Supabase persistence. */
+/**
+ * Batch 5: Google Drive. Restores the tab's session, autosaves the open design
+ * to Drive while signed in, and syncs brand kits / recents. The browser
+ * autosave below keeps running in every state (signed out, offline, expired).
+ */
+function useDriveSync() {
+  useEffect(() => {
+    void initDrive();
+    const unDoc = watchDocument();
+    const unUser = watchUserData();
+    const onUnload = (e: BeforeUnloadEvent) => {
+      const d = useDrive.getState();
+      if (d.status === "signedIn" && d.sync === "saving") e.preventDefault(); // unsaved Drive changes (still kept in this browser)
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      unDoc();
+      unUser();
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, []);
+}
+
+/** Browser autosave: always on, the fallback when signed out / offline (Drive sync is useDriveSync). */
 function useLocalAutosave() {
   useEffect(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -128,6 +154,7 @@ export default function Editor() {
   useViewPrefs();
   useRecentsPersistence();
   useLocalAutosave();
+  useDriveSync();
   useConsistency();
 
   return (
@@ -156,6 +183,7 @@ export default function Editor() {
       </div>
       <BottomBar />
       {presenting && <PresentMode />}
+      <DriveDialogHost />
     </div>
   );
 }

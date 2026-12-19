@@ -1,0 +1,224 @@
+import { DRIVE_SCOPE, GIS_SCRIPT_URL } from "./config";
+
+/**
+ * Batch 5: Google Identity Services (OAuth 2.0 token model) with the
+ * `drive.file` scope only.
+ *
+ * Session handling:
+ * - The access token lives in sessionStorage (this tab only, gone when the tab
+ *   closes) with its expiry. It is never written to localStorage, the
+ *   document, Drive or any server.
+ * - localStorage keeps only an account hint (`{ email, name }`), so the badge can
+ *   offer "Reconnect as …" and GIS can pre-select the account.
+ * - Sign out revokes the token with Google and clears both.
+ */
+
+export const SESSION_KEY = "easel:drive:session:v1";
+export const ACCOUNT_KEY = "easel:drive:account:v1";
+/** Treat tokens as expired this long before Google does. */
+export const EXPIRY_MARGIN_MS = 60_000;
+
+export interface DriveSession {
+  accessToken: string;
+  /** Epoch ms. */
+  expiresAt: number;
+  scope: string;
+}
+
+export interface AccountHint {
+  email: string;
+  name: string;
+}
+
+export type AuthErrorKind = "unconfigured" | "unavailable" | "popup_closed" | "popup_blocked" | "denied" | "scope";
+
+export class AuthError extends Error {
+  constructor(
+    public kind: AuthErrorKind,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
+export function describeAuthError(e: unknown): string {
+  if (!(e instanceof AuthError)) return (e as Error)?.message || "Google sign-in failed.";
+  switch (e.kind) {
+    case "unconfigured":
+      return "Google sign-in isn't set up for this site (missing OAuth client id).";
+    case "unavailable":
+      return "Couldn't reach Google sign-in. Check your connection and try again.";
+    case "popup_closed":
+      return "Sign-in was cancelled.";
+    case "popup_blocked":
+      return "The sign-in window was blocked. Allow pop-ups for this site and try again.";
+    case "denied":
+      return "Google sign-in was denied.";
+    case "scope":
+      return "Easel needs permission to see and save the files it creates in your Google Drive. Tick the Drive box when signing in.";
+  }
+}
+
+// ---------------------------------------------------------------- GIS types (the parts we use)
+
+interface TokenResponse {
+  access_token?: string;
+  expires_in?: number | string;
+  scope?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface TokenClient {
+  requestAccessToken(o?: { prompt?: string; hint?: string }): void;
+}
+
+export interface GoogleOAuth2 {
+  initTokenClient(cfg: {
+    client_id: string;
+    scope: string;
+    callback: (r: TokenResponse) => void;
+    error_callback?: (e: { type?: string; message?: string }) => void;
+    hint?: string;
+  }): TokenClient;
+  hasGrantedAllScopes?(r: TokenResponse, ...scopes: string[]): boolean;
+  revoke?(token: string, done?: () => void): void;
+}
+
+declare global {
+  interface Window {
+    google?: { accounts?: { oauth2?: GoogleOAuth2 } };
+  }
+}
+
+let gisPromise: Promise<GoogleOAuth2> | null = null;
+
+/** Load the GIS script once. */
+export function loadGis(timeoutMs = 15_000): Promise<GoogleOAuth2> {
+  if (typeof window === "undefined") return Promise.reject(new AuthError("unavailable", "No window"));
+  if (window.google?.accounts?.oauth2) return Promise.resolve(window.google.accounts.oauth2);
+  if (gisPromise) return gisPromise;
+  gisPromise = new Promise<GoogleOAuth2>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = GIS_SCRIPT_URL;
+    s.async = true;
+    s.defer = true;
+    const timer = setTimeout(() => fail(), timeoutMs);
+    const fail = () => {
+      clearTimeout(timer);
+      gisPromise = null;
+      s.remove();
+      reject(new AuthError("unavailable", "Google sign-in could not be loaded."));
+    };
+    s.onerror = fail;
+    s.onload = () => {
+      clearTimeout(timer);
+      const o = window.google?.accounts?.oauth2;
+      if (o) resolve(o);
+      else fail();
+    };
+    document.head.appendChild(s);
+  });
+  return gisPromise;
+}
+
+/** Turn a GIS token response into a session (or throw a classified AuthError). */
+export function sessionFromResponse(r: TokenResponse, now = Date.now(), gis?: GoogleOAuth2): DriveSession {
+  if (r.error) throw new AuthError("denied", r.error_description || r.error);
+  if (!r.access_token) throw new AuthError("denied", "No access token returned.");
+  const scope = r.scope ?? "";
+  const granted = gis?.hasGrantedAllScopes ? gis.hasGrantedAllScopes(r, DRIVE_SCOPE) : scope.split(/\s+/).includes(DRIVE_SCOPE);
+  if (!granted) throw new AuthError("scope", "drive.file was not granted.");
+  const seconds = Math.max(60, Number(r.expires_in) || 3600);
+  return { accessToken: r.access_token, expiresAt: now + seconds * 1000, scope };
+}
+
+/**
+ * Ask GIS for an access token. `prompt: ""` reuses an existing grant (the
+ * popup closes by itself); "consent" / "select_account" force the chooser.
+ */
+export async function requestToken(clientId: string | null, o: { prompt?: "" | "consent" | "select_account"; hint?: string } = {}): Promise<DriveSession> {
+  if (!clientId) throw new AuthError("unconfigured", "Missing client id");
+  const gis = await loadGis();
+  return new Promise<DriveSession>((resolve, reject) => {
+    const client = gis.initTokenClient({
+      client_id: clientId,
+      scope: DRIVE_SCOPE,
+      hint: o.hint,
+      callback: (r) => {
+        try {
+          resolve(sessionFromResponse(r, Date.now(), gis));
+        } catch (e) {
+          reject(e);
+        }
+      },
+      error_callback: (e) => reject(new AuthError(e?.type === "popup_failed_to_open" ? "popup_blocked" : e?.type === "popup_closed" ? "popup_closed" : "unavailable", e?.message || "Sign-in failed")),
+    });
+    client.requestAccessToken({ prompt: o.prompt ?? "", hint: o.hint });
+  });
+}
+
+// ---------------------------------------------------------------- storage
+
+const store = (kind: "session" | "local"): Storage | null => {
+  try {
+    return typeof window === "undefined" ? null : kind === "session" ? window.sessionStorage : window.localStorage;
+  } catch {
+    return null;
+  }
+};
+
+/** The stored session if it is still valid (with the safety margin). */
+export function readSession(now = Date.now()): DriveSession | null {
+  try {
+    const raw = store("session")?.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as DriveSession;
+    if (typeof s?.accessToken !== "string" || typeof s.expiresAt !== "number") return null;
+    return s.expiresAt - EXPIRY_MARGIN_MS > now ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(s: DriveSession) {
+  try {
+    store("session")?.setItem(SESSION_KEY, JSON.stringify(s));
+  } catch {
+    /* private mode: memory only */
+  }
+}
+
+export function clearSession() {
+  store("session")?.removeItem(SESSION_KEY);
+}
+
+export function readAccountHint(): AccountHint | null {
+  try {
+    const a = JSON.parse(store("local")?.getItem(ACCOUNT_KEY) ?? "null") as AccountHint | null;
+    return a && typeof a.email === "string" && typeof a.name === "string" ? { email: a.email.slice(0, 200), name: a.name.slice(0, 200) } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAccountHint(a: AccountHint | null) {
+  const s = store("local");
+  if (!s) return;
+  if (a) s.setItem(ACCOUNT_KEY, JSON.stringify({ email: a.email, name: a.name }));
+  else s.removeItem(ACCOUNT_KEY);
+}
+
+/** Revoke with Google (best effort) and forget the session and hint. */
+export async function revokeSession(token: string | null) {
+  clearSession();
+  saveAccountHint(null);
+  if (!token) return;
+  try {
+    const gis = window.google?.accounts?.oauth2;
+    if (gis?.revoke) await new Promise<void>((r) => gis.revoke!(token, () => r()));
+  } catch {
+    /* already revoked / offline: the token expires within the hour anyway */
+  }
+}

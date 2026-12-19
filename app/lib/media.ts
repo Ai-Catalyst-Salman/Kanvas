@@ -3,10 +3,14 @@ import { isImageSrcAllowed, readImageFile, readSvgFile } from "./io";
 
 /**
  * Media storage seam. Panels and the stage only talk to the active
- * `MediaStore`; Batch 1-4 use the local store (data URLs kept in the
- * document), and Batch 5 swaps in a Drive-backed store whose assets are
- * served from `/api/drive/media/<fileId>`. Image elements only ever hold a
- * `src` string, so the schema does not change when the store does.
+ * `MediaStore`. Signed out, the local store keeps data URLs in the document.
+ * Batch 5: signed in, the Drive store (components/editor/drive/driveRuntime)
+ * also keeps a copy of every upload in `Easel Designs/Uploads` so it shows up
+ * in any browser. Designs still embed their images as data URLs, which keeps
+ * them self-contained: a design shared on /view/<fileId> needs no access to
+ * the uploads. Image elements only hold a `src` string, so the schema doesn't
+ * change. The `/api/drive/media/` form is still accepted when parsing, for
+ * compatibility, but nothing writes it.
  */
 
 export interface MediaAsset {
@@ -17,6 +21,8 @@ export interface MediaAsset {
   height: number;
   /** Batch 4D: attribution for stock media. */
   credit?: MediaCredit;
+  /** Batch 5: id of the copy in Drive › Easel Designs › Uploads. */
+  driveId?: string;
 }
 
 export interface MediaStore {

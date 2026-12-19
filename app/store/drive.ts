@@ -1,0 +1,72 @@
+"use client";
+
+import { create } from "zustand";
+import type { DriveFile, DriveUser } from "@/lib/drive/client";
+import type { AccountHint } from "@/lib/drive/auth";
+
+/**
+ * Batch 5: Google Drive session + sync state. A separate store with no zundo
+ * history: signing in, saving, listing and sharing never create undo steps
+ * and never touch the document. The access token is NOT kept here (see
+ * lib/drive/auth and the runtime in components/editor/drive/driveRuntime).
+ */
+
+/** unconfigured: no OAuth client id. expired: had a session, the token lapsed (reconnect needed). */
+export type DriveStatus = "unconfigured" | "signedOut" | "connecting" | "signedIn" | "expired";
+
+/** local: not bound to Drive (browser autosave only). */
+export type SyncStatus = "local" | "saving" | "saved" | "offline" | "error";
+
+export type DriveDialog =
+  | { kind: "rename"; fileId: string; name: string; isFolder?: boolean }
+  | { kind: "saveAs"; name: string }
+  | { kind: "newFolder"; parentId: string }
+  | { kind: "move"; fileId: string; name: string; isFolder?: boolean; fromFolderId?: string | null }
+  | null;
+
+export interface DriveState {
+  status: DriveStatus;
+  user: DriveUser | null;
+  hint: AccountHint | null;
+  /** Last sign-in problem (shown by the badge / Projects panel). */
+  authError: string | null;
+
+  /** Drive file the open design is saved to (null = not saved to Drive yet). */
+  fileId: string | null;
+  /** Folder that holds it. */
+  folderId: string | null;
+  rootId: string | null;
+  sync: SyncStatus;
+  syncError: string | null;
+  lastSavedAt: string | null;
+
+  /** Bumped after any create / rename / move / trash so open lists reload. */
+  listVersion: number;
+  media: DriveFile[];
+  mediaError: string | null;
+  dialog: DriveDialog;
+
+  set: (p: Partial<DriveState>) => void;
+  bumpLists: () => void;
+}
+
+export const useDrive = create<DriveState>()((set) => ({
+  status: "signedOut",
+  user: null,
+  hint: null,
+  authError: null,
+  fileId: null,
+  folderId: null,
+  rootId: null,
+  sync: "local",
+  syncError: null,
+  lastSavedAt: null,
+  listVersion: 0,
+  media: [],
+  mediaError: null,
+  dialog: null,
+  set: (p) => set(p),
+  bumpLists: () => set((s) => ({ listVersion: s.listVersion + 1 })),
+}));
+
+export const isSignedIn = () => useDrive.getState().status === "signedIn";

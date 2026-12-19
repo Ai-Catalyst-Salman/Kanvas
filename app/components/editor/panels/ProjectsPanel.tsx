@@ -1,0 +1,267 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { ChevronRight, Cloud, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { useEditor } from "@/store/editor";
+import { useDrive } from "@/store/drive";
+import { describeDriveError, type DriveFile } from "@/lib/drive/client";
+import { ROOT_FOLDER_NAME } from "@/lib/drive/config";
+import type { DesignListing } from "@/lib/drive/repo";
+import { relativeTime } from "@/lib/comments";
+import { Menu, cx } from "../ui";
+import { DriveThumb } from "../drive/DriveUI";
+import { deleteForever, duplicateFile, getRepo, newDesign, openDesign, restoreFile, signIn, trashFile } from "../drive/driveRuntime";
+
+/**
+ * Batch 5: Projects (left rail). Easel's Google Drive folder: designs and
+ * folders with breadcrumbs, New design / New folder, per-item Open, Rename,
+ * Make a copy, Move to folder and Move to trash, plus a Trash view with
+ * Restore / Delete forever. Rows have fixed heights, so loading and
+ * refreshing don't shift the drawer.
+ */
+
+type Crumb = { id: string; name: string };
+
+function SignedOut() {
+  const status = useDrive((s) => s.status);
+  const hint = useDrive((s) => s.hint);
+  const authError = useDrive((s) => s.authError);
+  const off = status === "unconfigured";
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="rounded-xl border border-neutral-200 p-4">
+        <Cloud className="mb-2 text-violet-600" />
+        <p className="font-medium">{status === "expired" ? "Reconnect Google Drive" : "Keep your designs in Google Drive"}</p>
+        <p className="mt-1 text-xs leading-5 text-neutral-600">
+          {off
+            ? "Google sign-in isn't set up for this site, so designs are saved in this browser only."
+            : status === "expired"
+              ? `Your Google session ended${hint ? ` (${hint.email})` : ""}. Your work is still saved in this browser; reconnect to sync it to Drive.`
+              : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_NAME}” folder in your Drive. Easel can only see files it creates.`}
+        </p>
+        {!off && (
+          <button
+            type="button"
+            disabled={status === "connecting"}
+            onClick={() => void signIn()}
+            className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 font-medium text-white hover:bg-violet-700 disabled:opacity-60"
+          >
+            {status === "connecting" ? <Loader2 size={16} className="animate-spin" /> : status === "expired" ? <RefreshCw size={16} /> : <Cloud size={16} />}
+            {status === "expired" ? "Reconnect" : "Sign in with Google"}
+          </button>
+        )}
+        {authError && (
+          <p role="alert" className="mt-2 text-xs text-red-600">
+            {authError}
+          </p>
+        )}
+      </div>
+      <p className="text-xs text-neutral-500">Until then, the open design is saved in this browser. Use File › Export JSON for a backup.</p>
+    </div>
+  );
+}
+
+interface ListState {
+  /** Which request this result answers; loading = a newer request is pending. */
+  key: string;
+  listing: DesignListing | null;
+  trash: DriveFile[] | null;
+  error: string | null;
+}
+
+function useListing(folderId: string | null, trash: boolean) {
+  const version = useDrive((s) => s.listVersion);
+  const [tick, setTick] = useState(0);
+  const [state, setState] = useState<ListState>({ key: "", listing: null, trash: null, error: null });
+  const key = `${folderId}|${trash}|${version}|${tick}`;
+  useEffect(() => {
+    if (!folderId) return;
+    let alive = true;
+    const r = getRepo();
+    (trash ? r.listTrash().then((t) => ({ trash: t, listing: null })) : r.listFolder(folderId).then((l) => ({ listing: l, trash: null })))
+      .then((v) => alive && setState({ key, ...v, error: null }))
+      .catch((e) => alive && setState({ key, listing: null, trash: null, error: describeDriveError(e) }));
+    return () => {
+      alive = false;
+    };
+  }, [folderId, trash, key]);
+  // Keep showing the previous list while a refresh loads (no flash, no height change), unless the view changed.
+  const sameView = state.key.split("|").slice(0, 2).join("|") === `${folderId}|${trash}`;
+  return {
+    listing: sameView ? state.listing : null,
+    trash: sameView ? state.trash : null,
+    error: state.key === key ? state.error : null,
+    loading: state.key !== key,
+    reload: () => setTick((t) => t + 1),
+  };
+}
+
+function Row({ children, active }: { children: React.ReactNode; active?: boolean }) {
+  return <li className={cx("group flex h-14 items-center gap-2 rounded-lg px-1.5", active ? "bg-violet-50" : "hover:bg-neutral-50")}>{children}</li>;
+}
+
+const run = (p: Promise<unknown>, setError: (e: string | null) => void) => {
+  setError(null);
+  p.catch((e) => setError(describeDriveError(e)));
+};
+
+export function ProjectsPanel() {
+  const status = useDrive((s) => s.status);
+  const rootId = useDrive((s) => s.rootId);
+  const openId = useDrive((s) => s.fileId);
+  const [path, setPath] = useState<Crumb[]>([]);
+  const [view, setView] = useState<"designs" | "trash">("designs");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  // A path from another session / account (different root) falls back to the root.
+  const crumbs = rootId ? (path[0]?.id === rootId ? path : [{ id: rootId, name: ROOT_FOLDER_NAME }]) : [];
+  const folderId = crumbs.at(-1)?.id ?? null;
+  const { listing, trash, error, loading, reload } = useListing(status === "signedIn" ? folderId : null, view === "trash");
+
+  if (status !== "signedIn") return <SignedOut />;
+  if (!rootId) return <p className="text-sm text-neutral-500">Connecting to Google Drive…</p>;
+
+  const dialog = (d: NonNullable<ReturnType<typeof useDrive.getState>["dialog"]>) => useDrive.getState().set({ dialog: d });
+  const open = (f: DriveFile) => {
+    setBusyId(f.id);
+    setActionError(null);
+    openDesign(f.id)
+      .catch((e) => setActionError(describeDriveError(e)))
+      .finally(() => setBusyId(null));
+  };
+  const enter = (f: DriveFile) => setPath([...crumbs, { id: f.id, name: f.name }]);
+
+  return (
+    <div className="space-y-3" data-projects-folder={folderId ?? ""}>
+      <div role="tablist" aria-label="Projects view" className="grid h-9 grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1">
+        {(["designs", "trash"] as const).map((v) => (
+          <button key={v} role="tab" type="button" aria-selected={view === v} onClick={() => setView(v)} className={cx("rounded-md text-sm font-medium", view === v ? "bg-white shadow-sm" : "text-neutral-600 hover:text-neutral-900")}>
+            {v === "designs" ? "Designs" : "Trash"}
+          </button>
+        ))}
+      </div>
+
+      {view === "designs" && (
+        <>
+          <nav aria-label="Folder path" className="flex h-6 items-center gap-0.5 overflow-hidden text-xs text-neutral-600">
+            {crumbs.map((c, i) => (
+              <span key={c.id} className="flex min-w-0 items-center gap-0.5">
+                {i > 0 && <ChevronRight size={12} className="shrink-0" />}
+                <button type="button" aria-current={i === crumbs.length - 1 ? "page" : undefined} onClick={() => setPath(crumbs.slice(0, i + 1))} className="truncate rounded px-1 hover:bg-neutral-100 aria-[current=page]:font-semibold aria-[current=page]:text-neutral-900">
+                  {c.name}
+                </button>
+              </span>
+            ))}
+          </nav>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => run(newDesign(folderId), setActionError)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-violet-600 text-sm font-medium text-white hover:bg-violet-700">
+              <Plus size={16} /> New design
+            </button>
+            <button type="button" onClick={() => folderId && dialog({ kind: "newFolder", parentId: folderId })} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-neutral-300 text-sm font-medium hover:bg-neutral-50">
+              <FolderPlus size={16} /> New folder
+            </button>
+          </div>
+        </>
+      )}
+
+      <p role="alert" className="min-h-4 text-xs text-red-600">
+        {actionError ?? error}
+      </p>
+      {loading && !listing && !trash ? (
+        <p className="flex h-14 items-center gap-2 text-sm text-neutral-500">
+          <Loader2 size={16} className="animate-spin" /> Loading…
+        </p>
+      ) : view === "designs" && listing ? (
+        listing.folders.length + listing.designs.length === 0 ? (
+          <p className="flex h-14 items-center text-sm text-neutral-500">This folder is empty.</p>
+        ) : (
+          <ul aria-label="Designs and folders" className="space-y-0.5">
+            {listing.folders.map((f) => (
+              <Row key={f.id}>
+                <button type="button" aria-label={`Open folder ${f.name}`} onClick={() => enter(f)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-amber-50 text-amber-600">
+                    <Folder size={20} />
+                  </span>
+                  <span className="truncate text-sm">{f.name}</span>
+                </button>
+                <Menu
+                  label={`More options for ${f.name}`}
+                  trigger={<MoreHorizontal size={16} />}
+                  triggerClassName="h-8 w-8 justify-center px-0 text-neutral-600 hover:bg-neutral-200"
+                  items={[
+                    { label: "Open", onSelect: () => enter(f) },
+                    { label: "Rename…", onSelect: () => dialog({ kind: "rename", fileId: f.id, name: f.name, isFolder: true }) },
+                    { label: "Move to folder…", onSelect: () => dialog({ kind: "move", fileId: f.id, name: f.name, isFolder: true, fromFolderId: folderId }) },
+                    { label: "Move to trash", onSelect: () => confirm(`Move the folder “${f.name}” and everything in it to the trash?`) && run(trashFile(f.id), setActionError) },
+                  ]}
+                />
+              </Row>
+            ))}
+            {listing.designs.map((f) => (
+              <Row key={f.id} active={f.id === openId}>
+                <button type="button" aria-label={`Open design ${f.name}`} disabled={busyId === f.id} onClick={() => open(f)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                  <DriveThumb file={f} className="h-11 w-11 shrink-0 rounded-md border border-neutral-200" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm">{f.name}</span>
+                    <span className="block truncate text-xs text-neutral-500">{busyId === f.id ? "Opening…" : f.id === openId ? "Open now" : f.modifiedTime ? `Edited ${relativeTime(f.modifiedTime)}` : ""}</span>
+                  </span>
+                </button>
+                <Menu
+                  label={`More options for ${f.name}`}
+                  trigger={<MoreHorizontal size={16} />}
+                  triggerClassName="h-8 w-8 justify-center px-0 text-neutral-600 hover:bg-neutral-200"
+                  items={[
+                    { label: "Open", onSelect: () => open(f) },
+                    { label: "Rename…", onSelect: () => dialog({ kind: "rename", fileId: f.id, name: f.id === openId ? useEditor.getState().doc.title : f.name }) },
+                    { label: "Make a copy", onSelect: () => run(duplicateFile(f.id, f.name), setActionError) },
+                    { label: "Move to folder…", onSelect: () => dialog({ kind: "move", fileId: f.id, name: f.name, fromFolderId: folderId }) },
+                    { label: "Move to trash", onSelect: () => run(trashFile(f.id), setActionError) },
+                  ]}
+                />
+              </Row>
+            ))}
+          </ul>
+        )
+      ) : view === "trash" && trash ? (
+        trash.length === 0 ? (
+          <p className="flex h-14 items-center text-sm text-neutral-500">Trash is empty.</p>
+        ) : (
+          <ul aria-label="Trash" className="space-y-0.5">
+            {trash.map((f) => {
+              const folder = f.appProperties?.easel === "folder";
+              return (
+                <Row key={f.id}>
+                  {folder ? (
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-amber-50 text-amber-600">
+                      <Folder size={20} />
+                    </span>
+                  ) : (
+                    <DriveThumb file={f} className="h-11 w-11 shrink-0 rounded-md border border-neutral-200" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
+                  <button type="button" aria-label={`Restore ${f.name}`} title="Restore" onClick={() => run(restoreFile(f.id), setActionError)} className="flex h-8 w-8 items-center justify-center rounded-md text-neutral-600 hover:bg-neutral-200">
+                    <RotateCcw size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${f.name} forever`}
+                    title="Delete forever"
+                    onClick={() => confirm(`Delete “${f.name}” forever? This can't be undone.`) && run(deleteForever(f.id), setActionError)}
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </Row>
+              );
+            })}
+          </ul>
+        )
+      ) : null}
+      {!loading && error && (
+        <button type="button" onClick={reload} className="text-xs font-medium text-violet-700 hover:underline">
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}

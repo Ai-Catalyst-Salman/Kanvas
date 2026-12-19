@@ -1,0 +1,230 @@
+import type { EditorDocument } from "../schema";
+import { SCHEMA_VERSION } from "../schema";
+import { parseDocument, serializeDocument } from "../io";
+import { DriveClient, DriveError, qs, type DriveFile } from "./client";
+import {
+  DESIGN_MIME,
+  FOLDER_MIME,
+  ROOT_FOLDER_NAME,
+  SETTINGS_FILES,
+  SETTINGS_MIME,
+  SYSTEM_FOLDER_NAME,
+  UPLOADS_FOLDER_NAME,
+  type EaselRole,
+  type SettingsKey,
+} from "./config";
+
+/**
+ * Batch 5: Easel's Drive layout and file operations (spec batch5-google-drive §3).
+ *
+ *   My Drive/
+ *     Easel Designs/                 appProperties.easel = root
+ *       <Design title>               application/vnd.easel.design+json, easel = design
+ *       <Folder>/                    easel = folder (any depth)
+ *       Uploads/                     easel = uploads, holds media (easel = media)
+ *       .easel/                      easel = system
+ *         brand-kits.json            easel = settings
+ *         recents.json
+ *         font-recents.json
+ *
+ * Easel finds its folders by `appProperties`, never by name alone, so
+ * renaming "Easel Designs" in Drive does not break anything. With the
+ * `drive.file` scope, Drive only returns files Easel created.
+ */
+
+export const MAX_TITLE = 200;
+export const UNTITLED = "Untitled design";
+
+export const designName = (title: string) => title.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, MAX_TITLE) || UNTITLED;
+
+export interface DesignListing {
+  folders: DriveFile[];
+  designs: DriveFile[];
+}
+
+export interface SaveOptions {
+  fileId?: string | null;
+  parentId?: string | null;
+  /** PNG bytes for Drive's thumbnail (contentHints). */
+  thumbnail?: Uint8Array | null;
+  /** Drive file name; defaults to the document title. */
+  name?: string;
+}
+
+const role = (r: EaselRole) => `appProperties has { key='easel' and value='${r}' }`;
+
+/** base64url, as Drive's contentHints.thumbnail.image expects. */
+export function base64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export class DriveRepo {
+  private folders = new Map<EaselRole, Promise<string>>();
+  private settingsIds = new Map<SettingsKey, string>();
+
+  constructor(public readonly client: DriveClient) {}
+
+  // ---------------------------------------------------------------- folders
+
+  /** Locate (by appProperties) or create one of Easel's own folders. Cached per session. */
+  private ensure(r: "root" | "uploads" | "system", name: string, parent: () => Promise<string | null>): Promise<string> {
+    const hit = this.folders.get(r);
+    if (hit) return hit;
+    const p = (async () => {
+      const parentId = await parent();
+      const scope = parentId ? ` and ${qs(parentId)} in parents` : "";
+      const found = await this.client.list(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role(r)}${scope}`, { orderBy: "createdTime", pageSize: 10 });
+      if (found.files?.length) return found.files[0].id;
+      return (await this.client.createFolder(name, parentId, { easel: r })).id;
+    })();
+    this.folders.set(r, p);
+    p.catch(() => this.folders.delete(r));
+    return p;
+  }
+
+  ensureRoot() {
+    return this.ensure("root", ROOT_FOLDER_NAME, async () => null);
+  }
+  ensureUploads() {
+    return this.ensure("uploads", UPLOADS_FOLDER_NAME, () => this.ensureRoot());
+  }
+  ensureSystem() {
+    return this.ensure("system", SYSTEM_FOLDER_NAME, () => this.ensureRoot());
+  }
+
+  /** Forget cached ids (after sign-out or if a cached folder was trashed). */
+  reset() {
+    this.folders.clear();
+    this.settingsIds.clear();
+  }
+
+  async createFolder(name: string, parentId: string): Promise<DriveFile> {
+    const n = designName(name).slice(0, 120);
+    return this.client.createFolder(n === UNTITLED ? "New folder" : n, parentId, { easel: "folder" });
+  }
+
+  /** Folders and designs directly inside a folder (newest designs first). */
+  async listFolder(folderId: string): Promise<DesignListing> {
+    const files = await this.client.listAll(`${qs(folderId)} in parents and trashed = false`, { orderBy: "modifiedTime desc" });
+    return {
+      folders: files.filter((f) => f.mimeType === FOLDER_MIME && f.appProperties?.easel === "folder").sort((a, b) => a.name.localeCompare(b.name)),
+      designs: files.filter((f) => f.mimeType === DESIGN_MIME),
+    };
+  }
+
+  /** Every Easel folder (for the Move dialog), any depth. */
+  async listAllFolders(): Promise<DriveFile[]> {
+    return (await this.client.listAll(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role("folder")}`)).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Designs and folders the user put in the trash (not their implicitly trashed children). */
+  async listTrash(): Promise<DriveFile[]> {
+    const [designs, folders] = await Promise.all([
+      this.client.listAll(`trashed = true and ${role("design")}`, { orderBy: "modifiedTime desc" }),
+      this.client.listAll(`trashed = true and ${role("folder")}`, { orderBy: "modifiedTime desc" }),
+    ]);
+    return [...folders, ...designs].filter((f) => f.explicitlyTrashed !== false);
+  }
+
+  // ---------------------------------------------------------------- designs
+
+  /** Create or overwrite a design file: content, name, appProperties and thumbnail in one request. */
+  async saveDesign(doc: EditorDocument, o: SaveOptions = {}): Promise<DriveFile> {
+    const meta: Partial<DriveFile> & { contentHints?: unknown } = {
+      name: designName(o.name ?? doc.title),
+      appProperties: { easel: "design", schemaVersion: String(SCHEMA_VERSION), docId: doc.id.slice(0, 64) },
+    };
+    if (o.thumbnail?.length) meta.contentHints = { thumbnail: { image: base64Url(o.thumbnail), mimeType: "image/png" } };
+    const body = serializeDocument(doc);
+    if (o.fileId) return this.client.updateContent(o.fileId, meta, body, DESIGN_MIME);
+    return this.client.createFile({ ...meta, mimeType: DESIGN_MIME, parents: [o.parentId ?? (await this.ensureRoot())] }, body, DESIGN_MIME);
+  }
+
+  /**
+   * Download and validate a design (zod + DOMPurify via parseDocument). The
+   * Drive name wins over the title stored inside, so a rename in Drive (or a
+   * server-side copy) shows up on open.
+   */
+  async openDesign(fileId: string): Promise<{ file: DriveFile; doc: EditorDocument }> {
+    const [file, res] = await Promise.all([this.client.get(fileId), this.client.download(fileId)]);
+    if (file.trashed) throw new DriveError("notFound", "This design is in the trash. Restore it first.", 404);
+    const r = parseDocument(await res.text());
+    if (!r.ok) throw new DriveError("invalid", `This file isn't a valid Easel design: ${r.error}`);
+    return { file, doc: file.name && file.name !== r.doc.title ? { ...r.doc, title: file.name } : r.doc };
+  }
+
+  rename(fileId: string, name: string) {
+    return this.client.update(fileId, { name: designName(name) });
+  }
+
+  /** Move a design or folder into another folder (single parent). */
+  async move(fileId: string, toFolderId: string): Promise<DriveFile> {
+    if (fileId === toFolderId) throw new DriveError("invalid", "A folder can't be moved into itself.");
+    const f = await this.client.get(fileId);
+    const from = (f.parents ?? []).filter((p) => p !== toFolderId).join(",");
+    return this.client.update(fileId, {}, { addParents: toFolderId, removeParents: from || undefined });
+  }
+
+  trash(fileId: string) {
+    return this.client.update(fileId, { trashed: true });
+  }
+
+  restore(fileId: string) {
+    return this.client.update(fileId, { trashed: false });
+  }
+
+  deleteForever(fileId: string) {
+    return this.client.remove(fileId);
+  }
+
+  /** Server-side copy next to the original ("Make a copy" in Projects). */
+  async duplicate(fileId: string, name: string): Promise<DriveFile> {
+    const f = await this.client.get(fileId);
+    return this.client.copy(fileId, { name: designName(name), parents: f.parents, appProperties: f.appProperties });
+  }
+
+  // ---------------------------------------------------------------- settings (brand kits, recents)
+
+  private async settingsFile(key: SettingsKey): Promise<string | null> {
+    const cached = this.settingsIds.get(key);
+    if (cached) return cached;
+    const sys = await this.ensureSystem();
+    const r = await this.client.list(`${qs(sys)} in parents and trashed = false and name = ${qs(SETTINGS_FILES[key])}`, { pageSize: 5 });
+    const id = r.files?.[0]?.id ?? null;
+    if (id) this.settingsIds.set(key, id);
+    return id;
+  }
+
+  async readSettings(key: SettingsKey): Promise<string | null> {
+    const id = await this.settingsFile(key);
+    if (!id) return null;
+    return (await this.client.download(id)).text();
+  }
+
+  async writeSettings(key: SettingsKey, json: string): Promise<void> {
+    const id = await this.settingsFile(key);
+    if (id) {
+      await this.client.updateContent(id, {}, json, SETTINGS_MIME);
+      return;
+    }
+    const f = await this.client.createFile({ name: SETTINGS_FILES[key], mimeType: SETTINGS_MIME, parents: [await this.ensureSystem()], appProperties: { easel: "settings" } }, json, SETTINGS_MIME);
+    this.settingsIds.set(key, f.id);
+  }
+
+  // ---------------------------------------------------------------- media (Uploads folder)
+
+  async uploadMedia(file: Blob, name: string, meta: { width: number; height: number }): Promise<DriveFile> {
+    return this.client.createFile(
+      { name: name.slice(0, 200) || "image", mimeType: file.type || "application/octet-stream", parents: [await this.ensureUploads()], appProperties: { easel: "media", w: String(Math.round(meta.width)), h: String(Math.round(meta.height)) } },
+      file,
+      file.type || "application/octet-stream",
+    );
+  }
+
+  async listMedia(max = 200): Promise<DriveFile[]> {
+    const up = await this.ensureUploads();
+    return this.client.listAll(`${qs(up)} in parents and trashed = false and ${role("media")}`, { orderBy: "createdTime desc", max });
+  }
+}

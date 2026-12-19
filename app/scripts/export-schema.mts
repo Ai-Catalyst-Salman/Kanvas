@@ -1,5 +1,5 @@
-// Writes the document JSON Schema used by Milestone 2 (Supabase JSONB validation)
-// and Milestone 3 (export workers). Run: npm run schema
+// Writes the document JSON Schema (the contract for design files stored in Google Drive
+// and for export workers). Run: npm run schema
 import { writeFileSync, mkdirSync } from "node:fs";
 import * as z from "zod";
 import { DocumentSchema } from "../lib/schema.ts";

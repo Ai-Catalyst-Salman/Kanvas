@@ -1,10 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ImagePlus } from "lucide-react";
 import { useEditor } from "@/store/editor";
+import { useDrive } from "@/store/drive";
 import { getMediaStore, type MediaAsset } from "@/lib/media";
+import { describeDriveError, type DriveFile } from "@/lib/drive/client";
 import { dragProps, placeMedia } from "./insert";
+import { DriveThumb } from "../drive/DriveUI";
+import { loadDriveMedia, refreshMedia } from "../drive/driveRuntime";
 
 /**
  * Uploads: file picker + drop zone through the active MediaStore (local data
@@ -12,8 +16,39 @@ import { dragProps, placeMedia } from "./insert";
  * fills the frame; otherwise it adds an image. Tiles drag onto the page or
  * onto a frame.
  */
+/** Batch 5: one image from Drive › Easel Designs › Uploads. Downloaded and re-validated on use. */
+function DriveMediaTile({ f, onError }: { f: DriveFile; onError: (e: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const fallback = useCallback(() => loadDriveMedia(f).then((a) => a.src), [f]);
+  return (
+    <button
+      type="button"
+      title={`${f.name}: click to add`}
+      aria-label={`Add ${f.name} from Drive`}
+      aria-busy={busy || undefined}
+      onClick={() => {
+        setBusy(true);
+        loadDriveMedia(f)
+          .then((a) => placeMedia(a))
+          .catch((e) => onError(`${f.name}: ${describeDriveError(e)}`))
+          .finally(() => setBusy(false));
+      }}
+      className="relative overflow-hidden rounded-md hover:ring-2 hover:ring-violet-500"
+    >
+      <DriveThumb file={f} className="aspect-square w-full" fallback={fallback} />
+      {busy && <span className="absolute inset-0 flex items-center justify-center bg-white/60 text-xs">Adding…</span>}
+    </button>
+  );
+}
+
 export function UploadsPanel() {
-  const uploads = useEditor((s) => s.uploads);
+  const allUploads = useEditor((s) => s.uploads);
+  const status = useDrive((s) => s.status);
+  const media = useDrive((s) => s.media);
+  const mediaError = useDrive((s) => s.mediaError);
+  const signedIn = status === "signedIn";
+  // Signed in, uploads saved to Drive are listed once, in the Drive library below.
+  const uploads = signedIn ? allUploads.filter((u) => !u.driveId) : allUploads;
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(0);
@@ -55,7 +90,10 @@ export function UploadsPanel() {
       >
         <ImagePlus className="text-violet-600" />
         <span className="font-medium">Upload images</span>
-        <span className="text-xs text-neutral-500">Click or drop files (PNG, JPEG, WebP, GIF or SVG, up to 25 MB). They stay in this browser until cloud storage arrives.</span>
+        <span className="text-xs text-neutral-500">
+          Click or drop files (PNG, JPEG, WebP, GIF or SVG, up to 25 MB).{" "}
+          {signedIn ? "A copy is saved in Google Drive › Easel Designs › Uploads." : "They stay in this browser. Sign in with Google to keep them in your Drive."}
+        </span>
         <input type="file" accept="image/*" multiple aria-label="Upload images" className="sr-only" onChange={(e) => e.target.files && void handleFiles(e.target.files)} />
       </label>
       {busy > 0 && <p className="text-xs text-neutral-500">Reading {busy} file{busy > 1 ? "s" : ""}…</p>}
@@ -81,6 +119,30 @@ export function UploadsPanel() {
           </button>
         ))}
       </div>
+      {signedIn && (
+        <section aria-label="Your Drive uploads" className="space-y-2 pt-1">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-neutral-800">In your Drive</h3>
+            <button type="button" onClick={() => void refreshMedia()} className="text-xs font-medium text-violet-700 hover:underline">
+              Refresh
+            </button>
+          </div>
+          {mediaError && (
+            <p role="alert" className="text-xs text-red-600">
+              {mediaError}
+            </p>
+          )}
+          {media.length === 0 ? (
+            <p className="text-xs text-neutral-500">Images you upload while signed in appear here in any browser.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {media.map((f) => (
+                <DriveMediaTile key={f.id} f={f} onError={setError} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

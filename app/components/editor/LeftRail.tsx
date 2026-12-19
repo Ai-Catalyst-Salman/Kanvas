@@ -19,6 +19,7 @@ import { ShadowPanel } from "./panels/ShadowPanel";
 import { ChartPanel } from "./panels/ChartPanel";
 import { AnimatePanel } from "./panels/AnimatePanel";
 import { TransitionsPanel } from "./panels/TransitionsPanel";
+import { ProjectsPanel } from "./panels/ProjectsPanel";
 
 const SIDE_TITLES = { effects: "Effects", font: "Font", image: "Edit image", crop: "Crop", notes: "Notes", shadow: "Shadows", chart: "Chart", animate: "Animate", transition: "Transitions" } as const;
 
@@ -51,7 +52,7 @@ function PanelBody({ tab }: { tab: RailTab }) {
     case "ai":
       return <PlaceholderPanel title="AI assistant" milestone="a later milestone" body="Describe what you want and get text, layouts or images as edits you can undo." />;
     case "projects":
-      return <PlaceholderPanel title="Projects" milestone="Milestone 2 (Supabase)" body="Browse your saved designs and assets." />;
+      return <ProjectsPanel />;
     case "apps":
       return <PlaceholderPanel title="Apps" milestone="a later milestone" body="Sandboxed plugins that can add content to your design." />;
   }

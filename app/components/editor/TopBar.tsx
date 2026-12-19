@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CloudOff, Eye, Home, Loader2, Maximize, MessageSquare, MonitorPlay, Play, Redo2, Undo2 } from "lucide-react";
+import { ChevronDown, Eye, Home, Maximize, MessageSquare, MonitorPlay, Play, Redo2, Undo2 } from "lucide-react";
 import { useEditor, useHistory, undo, redo } from "@/store/editor";
 import { writePreviewSnapshot } from "@/lib/viewSource";
 import { Menu } from "./ui";
@@ -9,6 +9,15 @@ import { ShareButton } from "./SharePopover";
 import { ResizePopover } from "./ResizePopover";
 import { AddGuidesDialog } from "./AddGuidesDialog";
 import { confirmReplace, exportDocumentJson, importDocumentFromFile } from "./docActions";
+import { AccountBadge, SaveStatus, showProjects, useDriveFileItems } from "./drive/DriveUI";
+import { newDesign } from "./drive/driveRuntime";
+import { useDrive } from "@/store/drive";
+
+/** New design: into the current Drive folder when signed in (no confirm: the open one is saved there). */
+function startNew(w: number, h: number) {
+  if (useDrive.getState().status === "signedIn") void newDesign(useDrive.getState().folderId, w, h).catch(() => undefined);
+  else if (confirmReplace()) useEditor.getState().newDocument(w, h);
+}
 
 export { exportDocumentJson, importDocumentFromFile } from "./docActions";
 
@@ -124,6 +133,7 @@ export function TopBar() {
   const view = useEditor((s) => s.view);
   const [guidesDialog, setGuidesDialog] = useState(false);
   const { canUndo, canRedo } = useHistory();
+  const driveItems = useDriveFileItems();
   const toggle = (k: "rulers" | "margins" | "bleed") => () => useEditor.getState().setView({ [k]: !useEditor.getState().view[k] });
 
   return (
@@ -131,15 +141,24 @@ export function TopBar() {
       <div role="menubar" aria-label="Main" aria-orientation="horizontal" className="flex flex-1 items-center gap-1">
         <div className="flex items-center gap-1" role="group" aria-label="Document controls">
           <span className="mr-2 select-none font-semibold tracking-tight">Easel</span>
-          <button role="menuitem" type="button" aria-label="Home" title="Home (projects arrive in Milestone 2)" className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-white/15">
+          <button
+            role="menuitem"
+            type="button"
+            aria-label="Home"
+            title="Projects: your designs in Google Drive"
+            onClick={showProjects}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-white/15"
+          >
             <Home size={18} />
           </button>
           <Menu
             label="File"
             trigger={<>File <ChevronDown size={14} /></>}
             items={[
-              { label: "New presentation (1920×1080)", onSelect: () => confirmReplace() && useEditor.getState().newDocument(1920, 1080) },
-              { label: "New poster (1414×2000)", onSelect: () => confirmReplace() && useEditor.getState().newDocument(1414, 2000) },
+              { label: "New presentation (1920×1080)", onSelect: () => startNew(1920, 1080) },
+              { label: "New poster (1414×2000)", onSelect: () => startNew(1414, 2000) },
+              "divider",
+              ...driveItems,
               "divider",
               { label: "Find and replace", hint: "Ctrl+F", onSelect: () => useEditor.getState().openFind("find") },
               "divider",
@@ -166,11 +185,7 @@ export function TopBar() {
           <button role="menuitem" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-white/15 disabled:opacity-40">
             <Redo2 size={18} />
           </button>
-          <span role="status" className="ml-2 inline-flex items-center gap-1 text-xs text-white/80">
-            {saveState === "saving" && <><Loader2 size={14} className="animate-spin" /> Saving…</>}
-            {saveState === "saved" && <><Check size={14} /> Saved in this browser</>}
-            {saveState === "error" && <><CloudOff size={14} /> Not saved (design too large for local storage)</>}
-          </span>
+          <SaveStatus local={saveState} />
         </div>
 
         <div className="flex flex-1 justify-center">
@@ -186,6 +201,7 @@ export function TopBar() {
           <CommentsButton />
           <PresentSplit />
           <ShareButton />
+          <AccountBadge />
         </div>
       </div>
       {guidesDialog && <AddGuidesDialog onClose={() => setGuidesDialog(false)} />}

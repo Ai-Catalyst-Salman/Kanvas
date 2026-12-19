@@ -4,6 +4,7 @@ import { chromium } from "@playwright/test";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { join } from "node:path";
+import { createFakeDrive, FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_GIS_SCRIPT, FAKE_TOKEN } from "./fake-drive.mjs";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const OUT = join(process.cwd(), ".smoke");
@@ -61,10 +62,25 @@ await context.route("https://api.iconify.design/**", (route) => {
   return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/svg+xml" }, body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" onload="alert(1)"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' });
 });
 
+// Batch 5: Google Identity Services and the Drive v3 API are routed to an in-memory fake (scripts/fake-drive.mjs).
+// Nothing reaches Google; the app only uses them once a client id is configured (Batch 5 section).
+const drive = createFakeDrive();
+async function routeDrive(ctx) {
+  await ctx.route("https://accounts.google.com/gsi/client", (route) => route.fulfill({ status: 200, headers: { "content-type": "text/javascript" }, body: FAKE_GIS_SCRIPT }));
+  await ctx.route("https://www.googleapis.com/**", async (route) => {
+    const req = route.request();
+    const buf = req.postDataBuffer();
+    const r = drive.handle({ method: req.method(), url: req.url(), headers: await req.allHeaders(), body: buf ? new Uint8Array(buf) : null });
+    return route.fulfill({ status: r.status, headers: { ...r.headers, ...drive.CORS }, body: typeof r.body === "string" ? r.body : Buffer.from(r.body) });
+  });
+}
+await routeDrive(context);
+
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
-page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+// Drive error statuses (401 / 403 / 404) are injected on purpose in the Batch 5 section; the browser logs those loads.
+page.on("console", (m) => m.type() === "error" && !(/Failed to load resource/.test(m.text()) && (m.location()?.url ?? "").startsWith("https://www.googleapis.com/")) && errors.push(m.text()));
 const failedRequests = [];
 page.on("requestfailed", (r) => failedRequests.push(`${r.failure()?.errorText} ${r.url().slice(0, 120)}`));
 
@@ -586,7 +602,9 @@ async function runDownload() {
 // D1. Share popover geometry + actions
 await page.getByRole("menuitem", { name: "Share" }).click();
 const sb4 = await shareDialog().boundingBox();
-check("D1 share popover opens right-aligned (~440px)", sb4 && Math.abs(sb4.width - 440) < 3 && sb4.x + sb4.width <= 1600 && sb4.x + sb4.width > 1560, sb4 && `${sb4.x},${sb4.width}`);
+// Batch 5: the Google account badge sits right of Share, so the popover is right-aligned to the Share button (not the viewport).
+const shareBtnBox = await page.getByRole("menuitem", { name: "Share" }).boundingBox();
+check("D1 share popover opens right-aligned under Share (~440px)", sb4 && Math.abs(sb4.width - 440) < 3 && Math.abs(sb4.x + sb4.width - (shareBtnBox.x + shareBtnBox.width)) < 2 && sb4.x + sb4.width <= 1600, sb4 && `${sb4.x},${sb4.width} btn→${shareBtnBox.x + shareBtnBox.width}`);
 const tileNames = await shareDialog().locator(".grid button").allInnerTexts();
 check("D1 action grid: Download, Present, View-only link, PowerPoint, Backup JSON, Import JSON", tileNames.map((t) => t.trim()).join("|") === "Download|Present|View-only link|PowerPoint|Backup JSON|Import JSON", tileNames.join("|"));
 await page.keyboard.press("Escape");
@@ -2409,6 +2427,286 @@ for (const s of ["Smaller file", "Best"]) q6.push([`png ${s}`, await drawerSteps
 await page.keyboard.press("Escape");
 const q6bad = q6.filter(([, r]) => !still(r));
 check("Q6 Image Edit + Download quality controls: zero layout shift (no box moves)", q6bad.length === 0, q6bad.map(([n, r]) => `${n}:${JSON.stringify(r)}`).join(" ") || `${q6.length} interactions`);
+
+// ================= Batch 5: Google Drive storage, auth, projects, sync and sharing (fake GIS + fake Drive) =================
+{
+  const titleBox = () => page.getByRole("textbox", { name: "Design title" });
+  const syncState = () => page.locator("[data-sync]").getAttribute("data-sync");
+  const statusText = () => page.locator("[data-sync]").innerText();
+  const waitFor = async (fn, ms = 8000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
+  };
+  const designs = () => drive.byRole("design").filter((f) => !f.trashed);
+  const projects = () => page.getByRole("tabpanel", { name: "Projects" });
+  const dlg = (name) => page.getByRole("dialog", { name });
+  const row = (name) => projects().getByRole("button", { name: `Open design ${name}`, exact: true });
+  const more = async (name) => {
+    await projects().getByRole("menuitem", { name: `More options for ${name}`, exact: true }).click();
+  };
+  const signInBtn = () => page.getByRole("menuitem", { name: "Sign in with Google" });
+  const undoBtn = () => page.getByRole("menuitem", { name: "Undo" });
+  const withConfig = (ctx) => ctx.addInitScript(([clientId, apiKey]) => (window.__EASEL_GOOGLE__ = { clientId, apiKey }), [FAKE_CLIENT_ID, FAKE_API_KEY]);
+  await page.keyboard.press("Escape");
+
+  // R0. No OAuth client id: browser-only, nothing sent to Google.
+  check("R0 no client id: Sign in disabled, no request to Google", (await signInBtn().isDisabled()) && drive.calls.length === 0, `${drive.calls.length} calls`);
+  await openTab("Projects");
+  check("R0 Projects explains browser-only storage", (await projects().getByText(/isn.t set up for this site/).count()) === 1);
+
+  // R1. Configured, signed out.
+  await withConfig(page);
+  await page.reload();
+  await titleBox().waitFor();
+  check("R1 configured + signed out: Sign in enabled, saved in this browser", (await signInBtn().isEnabled()) && /Saved in this browser/.test(await statusText()), await statusText());
+  await page.getByRole("menuitem", { name: "File" }).click();
+  check("R1 File menu offers Sign in to save to Google Drive", (await page.getByRole("menuitem", { name: "Sign in to save to Google Drive…" }).count()) === 1);
+  await page.keyboard.press("Escape");
+
+  // R2. Sign in: account badge, Easel Designs root, open design saved, no undo step, no top-bar shift, token in sessionStorage only.
+  const titleRect0 = await titleBox().boundingBox();
+  const undo0 = await undoBtn().isDisabled();
+  const doc0 = await savedDoc();
+  await signInBtn().click();
+  await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+  await waitFor(async () => (await syncState()) === "saved" && designs().length === 1);
+  const rootId = drive.byRole("root")[0]?.id;
+  const d0 = designs()[0];
+  check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && d0.parents[0] === rootId && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
+  check("R2 Drive file: validated design JSON, schemaVersion 1, PNG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/png;base64,/.test(d0.thumbnailLink ?? ""));
+  check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) === undo0 && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
+  const st = await page.evaluate(() => ({ local: JSON.stringify(localStorage), session: JSON.stringify(sessionStorage) }));
+  check("R2 access token in sessionStorage only (never localStorage)", st.session.includes(FAKE_TOKEN) && !st.local.includes(FAKE_TOKEN));
+  await waitFor(() => drive.byRole("settings").length >= 3 && drive.byRole("uploads").length === 1);
+  const settingNames = drive.byRole("settings").map((f) => f.name).sort().join(",");
+  const sysId = drive.byRole("system")[0]?.id;
+  check("R2 .easel holds brand kits, recents and font recents; Uploads folder made", settingNames === "brand-kits.json,font-recents.json,recents.json" && drive.byRole("settings").every((f) => f.parents[0] === sysId) && drive.files.get(sysId)?.parents[0] === rootId, settingNames);
+  const localRecents = await page.evaluate(() => JSON.parse(localStorage.getItem("easel:recents:v1") ?? "{\"items\":[]}").items.length);
+  const driveRecents = JSON.parse(drive.text(drive.byRole("settings").find((f) => f.name === "recents.json").id)).items.length;
+  check("R2 Recently used merged into Drive (prepared merge hook)", localRecents > 0 && driveRecents === localRecents, `${driveRecents}/${localRecents}`);
+
+  // R3. Autosave (same file, name + content) and Ctrl+S.
+  await titleBox().fill("Drive Q4 Review");
+  check("R3 autosave: title edit saved to the same Drive file", (await waitFor(() => drive.files.get(d0.id).name === "Drive Q4 Review" && JSON.parse(drive.text(d0.id)).title === "Drive Q4 Review")) && designs().length === 1);
+  await titleBox().fill("Drive Q4 Review!");
+  const patches = () => drive.calls.filter((c) => c.method === "PATCH" && c.path.includes(d0.id)).length;
+  const p0 = patches();
+  await page.keyboard.press("Control+s");
+  check("R3 Ctrl+S saves at once (before the 1.5 s autosave delay)", await waitFor(() => patches() > p0, 900));
+  await titleBox().fill("Drive Q4 Review");
+  await waitFor(() => drive.files.get(d0.id).name === "Drive Q4 Review");
+
+  // R4. Projects: open design listed; New folder.
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await openTab("Projects");
+  await row("Drive Q4 Review").waitFor();
+  check("R4 Projects lists the open design in Easel Designs", (await projects().getByText("Open now").count()) === 1 && (await projects().getByRole("navigation", { name: "Folder path" }).innerText()).includes("Easel Designs"));
+  await projects().getByRole("button", { name: "New folder" }).click();
+  await dlg("New folder").getByRole("textbox").fill("Clients");
+  await dlg("New folder").getByRole("button", { name: "Create folder" }).click();
+  await projects().getByRole("button", { name: "Open folder Clients" }).waitFor();
+  const clients = drive.byRole("folder").find((f) => f.name === "Clients");
+  check("R4 New folder created inside Easel Designs", clients?.parents[0] === rootId);
+
+  // R5. Move to folder with a new subfolder.
+  await more("Drive Q4 Review");
+  await page.getByRole("menuitem", { name: "Move to folder…" }).click();
+  const mv = dlg("Move “Drive Q4 Review”");
+  await mv.getByRole("radio", { name: "Clients", exact: true }).click();
+  await mv.getByRole("textbox", { name: "New folder name" }).fill("Acme");
+  await mv.getByRole("button", { name: "Create" }).click();
+  await mv.getByRole("radio", { name: "Acme", exact: true }).waitFor();
+  const acme = drive.byRole("folder").find((f) => f.name === "Acme");
+  check("R5 Move dialog: subfolder created in the selected folder and selected", acme?.parents[0] === clients.id && (await mv.getByRole("radio", { name: "Acme", exact: true }).getAttribute("aria-checked")) === "true");
+  await mv.getByRole("button", { name: "Move here" }).click();
+  await mv.waitFor({ state: "detached" });
+  await waitFor(async () => (await row("Drive Q4 Review").count()) === 0);
+  check("R5 design moved to Clients › Acme (single parent), gone from the root list", JSON.stringify(drive.files.get(d0.id).parents) === JSON.stringify([acme.id]) && (await row("Drive Q4 Review").count()) === 0);
+
+  // R6. Folder navigation + rename from Projects (one undo step).
+  await projects().getByRole("button", { name: "Open folder Clients" }).click();
+  await projects().getByRole("button", { name: "Open folder Acme" }).click();
+  await row("Drive Q4 Review").waitFor();
+  check("R6 breadcrumbs follow the folders", /Easel Designs[\s\S]*Clients[\s\S]*Acme/.test(await projects().getByRole("navigation", { name: "Folder path" }).innerText()));
+  await more("Drive Q4 Review");
+  await page.getByRole("menuitem", { name: "Rename…" }).click();
+  await dlg("Rename design").getByRole("textbox").fill("Q4 Review");
+  await dlg("Rename design").getByRole("button", { name: "Rename" }).click();
+  check("R6 rename updates Drive and the open design's title", (await waitFor(() => drive.files.get(d0.id).name === "Q4 Review")) && (await titleBox().inputValue()) === "Q4 Review");
+  await undoBtn().click();
+  check("R6 rename is one undo step", (await titleBox().inputValue()) === "Drive Q4 Review");
+  await page.getByRole("menuitem", { name: "Redo" }).click();
+  await waitFor(() => drive.files.get(d0.id).name === "Q4 Review");
+
+  // R7. File › Make a copy (Save As).
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Make a copy…" }).click();
+  await dlg("Make a copy").getByRole("textbox").fill("Q4 Review (client)");
+  await dlg("Make a copy").getByRole("button", { name: "Save copy" }).click();
+  await waitFor(() => designs().some((f) => f.name === "Q4 Review (client)"));
+  const copyF = designs().find((f) => f.name === "Q4 Review (client)");
+  await waitFor(async () => (await titleBox().inputValue()) === "Q4 Review (client)");
+  check("R7 Make a copy: new file in the same folder, editor on the copy, new design id", copyF?.parents[0] === acme.id && (await titleBox().inputValue()) === "Q4 Review (client)" && JSON.parse(drive.text(copyF.id)).id !== JSON.parse(drive.text(d0.id)).id);
+
+  // R8. Open the original from Projects.
+  await row("Q4 Review").click();
+  await waitFor(async () => (await titleBox().inputValue()) === "Q4 Review");
+  const opened = await savedDoc();
+  check("R8 Open from Drive loads the design with a fresh undo history", opened.id === JSON.parse(drive.text(d0.id)).id && opened.pages.length === JSON.parse(drive.text(d0.id)).pages.length && (await undoBtn().isDisabled()));
+
+  // R9. New design inside the current folder.
+  await projects().getByRole("button", { name: "New design" }).click();
+  await waitFor(() => designs().length === 3);
+  const blank = designs().find((f) => f.id !== d0.id && f.id !== copyF.id);
+  check("R9 New design: blank canvas, created in the current Drive folder", (await count()) === 0 && blank?.parents[0] === acme.id, blank?.name);
+
+  // R10. Trash, Restore, Delete forever.
+  await row(blank.name).waitFor();
+  await more(blank.name);
+  await page.getByRole("menuitem", { name: "Move to trash" }).click();
+  check("R10 Move to trash: Drive file trashed; the open copy stays in this browser", (await waitFor(() => drive.files.get(blank.id).trashed)) && (await waitFor(async () => /in this browser/.test(await statusText()))));
+  await projects().getByRole("tab", { name: "Trash" }).click();
+  await projects().getByRole("button", { name: `Restore ${blank.name}` }).waitFor();
+  await projects().getByRole("button", { name: `Restore ${blank.name}` }).click();
+  check("R10 Restore from Trash", await waitFor(() => !drive.files.get(blank.id).trashed));
+  await projects().getByRole("tab", { name: "Designs" }).click();
+  await row(blank.name).waitFor();
+  await more(blank.name);
+  await page.getByRole("menuitem", { name: "Move to trash" }).click();
+  await waitFor(() => drive.files.get(blank.id).trashed);
+  await projects().getByRole("tab", { name: "Trash" }).click();
+  page.once("dialog", (d) => d.accept().catch(() => {}));
+  await projects().getByRole("button", { name: `Delete ${blank.name} forever` }).click();
+  check("R10 Delete forever removes the file from Drive", await waitFor(() => !drive.files.has(blank.id)));
+  await projects().getByRole("tab", { name: "Designs" }).click();
+
+  // R11. Uploads: kept in Drive › Easel Designs › Uploads; the Drive tile inserts the image.
+  await openTab("Uploads");
+  check("R11 Uploads explains Drive storage", (await page.getByText(/A copy is saved in Google Drive/).count()) === 1);
+  await page.locator('input[type="file"]').setInputFiles(svgPath);
+  await waitFor(() => drive.byRole("media").length === 1);
+  const media = drive.byRole("media")[0];
+  check("R11 upload stored in Uploads (sanitized SVG)", media?.parents[0] === drive.byRole("uploads")[0].id && !drive.text(media.id).includes("onload"));
+  const n11 = await count();
+  await page.getByRole("button", { name: "Add photo.svg from Drive" }).click();
+  check("R11 Drive upload tile inserts the image", await waitFor(async () => (await count()) === n11 + 1));
+  await waitFor(async () => (await syncState()) === "saved");
+  const cur = designs().find((f) => ![d0.id, copyF.id].includes(f.id));
+  check("R11 the unbound design is saved to Drive again on the next edit", !!cur && JSON.parse(drive.text(cur.id)).pages[0].elements.length === 1);
+
+  // R12. Brand Kit push, then a second browser pulls it.
+  await openTab("Brand");
+  await page.getByRole("textbox", { name: "New brand colour hex" }).fill("#0b7a75");
+  await page.getByRole("button", { name: "Add colour" }).click();
+  const brandFile = drive.byRole("settings").find((f) => f.name === "brand-kits.json");
+  check("R12 Brand Kit change synced to .easel/brand-kits.json", await waitFor(() => drive.text(brandFile.id).includes("#0b7a75"), 6000));
+  {
+    const ctx2 = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    await routeDrive(ctx2);
+    await withConfig(ctx2);
+    const p2 = await ctx2.newPage();
+    await p2.goto(BASE);
+    const before2 = designs().length;
+    await p2.getByRole("menuitem", { name: "Sign in with Google" }).click();
+    await p2.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+    const pulled = await (async () => {
+      for (let i = 0; i < 60; i++) {
+        const b = await p2.evaluate(() => localStorage.getItem("easel:brand:v1") ?? "");
+        if (b.includes("#0b7a75")) return true;
+        await p2.waitForTimeout(100);
+      }
+      return false;
+    })();
+    await p2.getByRole("tab", { name: "Projects" }).click();
+    await p2.getByRole("button", { name: "Open folder Clients" }).waitFor();
+    check("R12 another browser: brand kits pulled from Drive, same Projects, blank design not uploaded", pulled && designs().length === before2);
+    await ctx2.close();
+  }
+
+  // R13. Share: people (Can edit, notified), General access, /view link.
+  await page.keyboard.press("Escape");
+  await page.getByRole("menuitem", { name: "Share" }).click();
+  const sh = shareDialog();
+  await sh.getByText("Owner").waitFor();
+  const fileId = await sh.locator("[data-drive-share]").getAttribute("data-drive-share");
+  await sh.getByRole("textbox", { name: "Add people by email" }).fill("Friend@Example.com");
+  await sh.getByRole("combobox", { name: "Permission for new people" }).selectOption("writer");
+  await sh.getByRole("button", { name: "Share", exact: true }).click();
+  await sh.getByText("friend@example.com").waitFor();
+  const perm = drive.files.get(fileId).permissions.find((p) => p.emailAddress === "friend@example.com");
+  check("R13 person added as editor with a Google notification", fileId === cur.id && perm?.role === "writer" && perm.notified === true);
+  await sh.getByRole("combobox", { name: "General access" }).selectOption("anyone");
+  check("R13 General access → Anyone with the link can view", await waitFor(() => drive.files.get(fileId).permissions.some((p) => p.type === "anyone" && p.role === "reader")));
+  await sh.getByRole("button", { name: "Copy view-only link" }).click();
+  await waitFor(async () => (await page.evaluate(() => navigator.clipboard.readText())).includes("/view/"));
+  check("R13 Copy view-only link gives /view/<fileId>", (await page.evaluate(() => navigator.clipboard.readText())) === `${BASE}/view/${fileId}`);
+  await sh.getByRole("button", { name: "Remove friend@example.com" }).click();
+  check("R13 Remove person", await waitFor(() => !drive.files.get(fileId).permissions.some((p) => p.emailAddress === "friend@example.com")));
+
+  // R14. /view/<fileId> in a signed-out browser: works with link access, clear message without.
+  {
+    const vctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await routeDrive(vctx);
+    await withConfig(vctx);
+    const vp = await vctx.newPage();
+    const vErr = [];
+    vp.on("pageerror", (e) => vErr.push(String(e)));
+    await vp.goto(`${BASE}/view/${fileId}`);
+    await vp.getByText(/^Page 1 \/ \d+$/).waitFor();
+    const docTitle = JSON.parse(drive.text(fileId)).title;
+    check("R14 anyone-with-link design opens signed out (API key, no session)", (await vp.title()).startsWith(docTitle) && drive.calls.some((c) => c.path.endsWith(`/files/${fileId}`) && c.query.key === FAKE_API_KEY && c.query.alt === "media") && (await vp.locator('meta[name="referrer"][content="no-referrer"]').count()) === 1);
+    await sh.getByRole("combobox", { name: "General access" }).selectOption("restricted");
+    await waitFor(() => !drive.files.get(fileId).permissions.some((p) => p.type === "anyone"));
+    await vp.reload();
+    await vp.getByText(/isn.t shared with you/).waitFor();
+    check("R14 restricted design: clear message, no crash", vErr.length === 0, vErr.join(" | "));
+    await vctx.close();
+  }
+  await page.keyboard.press("Escape");
+
+  // R15. Offline: kept in this browser, Drive catches up when back online.
+  await page.evaluate(() => Object.defineProperty(Navigator.prototype, "onLine", { configurable: true, get: () => false }));
+  await titleBox().fill("Offline edit");
+  check("R15 offline: status says so; edit kept in this browser", (await waitFor(async () => (await syncState()) === "offline")) && (await savedDoc()).title === "Offline edit", await statusText());
+  await page.evaluate(() => {
+    Object.defineProperty(Navigator.prototype, "onLine", { configurable: true, get: () => true });
+    window.dispatchEvent(new Event("online"));
+  });
+  check("R15 back online: Drive catches up", await waitFor(() => drive.files.get(fileId).name === "Offline edit"));
+
+  // R16. Expired session (refresh denied): Reconnect, edits kept; reconnecting resumes saving.
+  drive.revokeToken(FAKE_TOKEN);
+  await page.evaluate(() => (window.__FAKE_GIS__.deny = true));
+  await titleBox().fill("Expired edit");
+  const reconnect = page.getByRole("menuitem", { name: /^Reconnect Google Drive/ });
+  await reconnect.waitFor();
+  check("R16 expired: Reconnect badge, edit kept in this browser", /reconnect/i.test(await statusText()) && (await savedDoc()).title === "Expired edit", await statusText());
+  drive.addToken("renewed-token");
+  await page.evaluate(() => Object.assign(window.__FAKE_GIS__, { deny: false, token: "renewed-token" }));
+  await reconnect.click();
+  check("R16 reconnect resumes Drive saves", await waitFor(() => drive.files.get(fileId).name === "Expired edit"));
+
+  // R17. Drawer stability with the Drive-backed Projects panel.
+  const r17 = [];
+  for (const name of ["Projects", "Uploads", "Projects"]) r17.push([name, await drawerSteps(() => page.getByRole("tab", { name }).click())]);
+  const r17bad = r17.filter(([, r]) => r.stage.moves > 1 || r.page.moves > 1 || r.top.moves || r.bottom.moves || r.stage.revisits || r.page.revisits);
+  check("R17 Projects drawer open / switch: stage moves at most once, bars never move", r17bad.length === 0, r17bad.map(([n, r]) => `${n}:${JSON.stringify(r)}`).join(" "));
+
+  // R18. Sign out: revoked, session / binding / account hint gone, design kept in this browser.
+  await page.getByRole("menuitem", { name: /^Google account:/ }).click();
+  await page.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+  await signInBtn().waitFor();
+  const out = await page.evaluate(() => ({ s: sessionStorage.getItem("easel:drive:session:v1"), b: localStorage.getItem("easel:drive:binding:v1"), a: localStorage.getItem("easel:drive:account:v1"), revoked: window.__FAKE_GIS__.revoked }));
+  check(
+    "R18 sign out: token revoked; session, binding and account hint cleared; design kept locally",
+    !out.s && !out.b && !out.a && out.revoked.includes("renewed-token") && (await savedDoc()).title === "Expired edit" && /Saved in this browser/.test(await statusText()),
+    JSON.stringify({ ...out, status: await statusText() }),
+  );
+}
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 if (errors.length && failedRequests.length) console.log("failed requests:\n  " + failedRequests.slice(0, 12).join("\n  "));

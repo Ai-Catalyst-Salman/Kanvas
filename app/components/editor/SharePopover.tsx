@@ -31,6 +31,10 @@ import { EXPORT_SCALES, PNG_QUALITIES, jpgQuality, normalizeScale, safeScale, ty
 import { ScaledPage } from "./PageView";
 import { cx } from "./ui";
 import { importDocumentFromFile } from "./docActions";
+import { useDrive } from "@/store/drive";
+import { viewUrl } from "@/lib/drive/config";
+import { describeDriveError, type DrivePermission } from "@/lib/drive/client";
+import { EMAIL, addPerson, ensureSavedForSharing, listPermissions, removePermission, setLinkAccess } from "./drive/driveRuntime";
 
 /**
  * Share popover + Download panel (parity spec batch 4 §2–3, §5.1–5.2).
@@ -130,10 +134,125 @@ export function ShareButton() {
 
 // ---------------------------------------------------------------- main view
 
+/**
+ * Batch 5: Drive sharing for the open design. People (Can view / Can edit,
+ * notified by Google), General access (Restricted / Anyone with the link can
+ * view) and removal, all as Drive permissions on the design file. The design
+ * is saved first, so the link always opens the latest version.
+ */
+function DriveShare() {
+  const [fileId, setFileId] = useState<string | null>(null);
+  const [perms, setPerms] = useState<DrivePermission[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"reader" | "writer">("reader");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    ensureSavedForSharing()
+      .then(async (id) => {
+        const p = await listPermissions(id);
+        if (!alive) return;
+        setFileId(id);
+        setPerms(p);
+      })
+      .catch((e) => alive && setError(describeDriveError(e)));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const act = async (fn: (id: string) => Promise<unknown>) => {
+    if (!fileId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await fn(fileId);
+      setPerms(await listPermissions(fileId));
+    } catch (e) {
+      setError(describeDriveError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const anyone = !!perms?.some((p) => p.type === "anyone");
+  const people = (perms ?? []).filter((p) => p.type === "user" || p.type === "group");
+  return (
+    <section aria-label="Share with people" className="mt-4 space-y-3" data-drive-share={fileId ?? ""}>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void act((id) => addPerson(id, email, role)).then(() => setEmail(""));
+        }}
+      >
+        <input
+          type="email"
+          aria-label="Add people by email"
+          placeholder="Add people by email"
+          value={email}
+          maxLength={254}
+          onChange={(e) => setEmail(e.target.value)}
+          className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-300 px-3 text-sm outline-none focus:border-violet-500"
+        />
+        <select aria-label="Permission for new people" value={role} onChange={(e) => setRole(e.target.value as "reader" | "writer")} className="h-10 rounded-lg border border-neutral-300 px-2 text-sm">
+          <option value="reader">Can view</option>
+          <option value="writer">Can edit</option>
+        </select>
+        <button type="submit" disabled={busy || !fileId || !EMAIL.test(email.trim())} className="h-10 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
+          Share
+        </button>
+      </form>
+      <ul aria-label="People with access" className="max-h-40 min-h-10 space-y-1 overflow-y-auto">
+        {!perms && !error && <li className="flex h-10 items-center gap-2 text-sm text-neutral-500"><Loader2 size={14} className="animate-spin" /> Saving to Drive and loading access…</li>}
+        {people.map((p) => (
+          <li key={p.id} className="flex h-10 items-center gap-2 text-sm">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{p.displayName || p.emailAddress}</span>
+              {p.displayName && p.emailAddress && <span className="block truncate text-xs text-neutral-500">{p.emailAddress}</span>}
+            </span>
+            <span className="text-xs text-neutral-600">{p.role === "owner" ? "Owner" : p.role === "writer" ? "Can edit" : p.role === "commenter" ? "Can comment" : "Can view"}</span>
+            {p.role !== "owner" && (
+              <button type="button" aria-label={`Remove ${p.emailAddress ?? p.displayName}`} disabled={busy} onClick={() => void act((id) => removePermission(id, p.id))} className="h-7 rounded-md px-2 text-xs text-red-700 hover:bg-red-50 disabled:opacity-40">
+                Remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <label className="flex items-center justify-between gap-3 text-sm">
+        <span className="font-medium">General access</span>
+        <select
+          aria-label="General access"
+          value={anyone ? "anyone" : "restricted"}
+          disabled={busy || !perms}
+          onChange={(e) => void act((id) => setLinkAccess(id, e.target.value === "anyone", perms ?? []))}
+          className="h-9 rounded-lg border border-neutral-300 px-2 text-sm"
+        >
+          <option value="restricted">Restricted: only people added</option>
+          <option value="anyone">Anyone with the link can view</option>
+        </select>
+      </label>
+      <p role="alert" className="min-h-4 text-xs text-red-600">
+        {error}
+      </p>
+    </section>
+  );
+}
+
 function ShareMain({ onDownload, onClose }: { onDownload: (f?: ExportFormat) => void; onClose: () => void }) {
   const [copied, setCopied] = useState<string | null>(null);
+  const driveStatus = useDrive((s) => s.status);
+  const onDrive = driveStatus === "signedIn";
+  /** Signed in: the Drive /view/<fileId> link (saved first). Otherwise the same-browser preview snapshot. */
+  const linkUrl = async () => (onDrive ? viewUrl(await ensureSavedForSharing()) : writePreviewSnapshot(useEditor.getState().doc));
   const copy = async () => {
-    const url = writePreviewSnapshot(useEditor.getState().doc);
+    let url: string;
+    try {
+      url = await linkUrl();
+    } catch (e) {
+      setCopied(describeDriveError(e));
+      return;
+    }
     try {
       await navigator.clipboard.writeText(url);
       setCopied("View-only link copied");
@@ -156,7 +275,19 @@ function ShareMain({ onDownload, onClose }: { onDownload: (f?: ExportFormat) => 
       label: "View-only link",
       Icon: Eye,
       onClick: () => {
-        window.open(writePreviewSnapshot(useEditor.getState().doc), "_blank", "noopener");
+        if (!onDrive) {
+          window.open(writePreviewSnapshot(useEditor.getState().doc), "_blank", "noopener");
+          return;
+        }
+        // Drive: open the tab synchronously (popup blockers), then point it at the saved file's link.
+        const w = window.open("about:blank", "_blank");
+        if (w) w.opener = null;
+        linkUrl()
+          .then((url) => (w ? w.location.replace(url) : window.open(url, "_blank", "noopener")))
+          .catch((e) => {
+            w?.close();
+            setCopied(describeDriveError(e));
+          });
       },
       tone: "bg-neutral-100 text-neutral-800",
     },
@@ -178,7 +309,9 @@ function ShareMain({ onDownload, onClose }: { onDownload: (f?: ExportFormat) => 
       <h2 className="text-lg font-semibold">Share design</h2>
       <p className="mt-4 text-sm font-medium">View-only link</p>
       <p className="mt-1 text-xs text-neutral-500">
-        Opens a clean, read-only preview of the current design. Until cloud sharing is enabled the link works in this browser only.
+        {onDrive
+          ? "Opens a clean, read-only view of the design saved in your Google Drive. People you add below, or anyone with the link if you allow it, can open it."
+          : "Opens a clean, read-only preview of the current design. Sign in with Google to share it with other people; until then the link works in this browser only."}
       </p>
       <button
         type="button"
@@ -191,6 +324,7 @@ function ShareMain({ onDownload, onClose }: { onDownload: (f?: ExportFormat) => 
       <p role="status" className="mt-1 min-h-4 break-all text-xs text-emerald-700">
         {copied}
       </p>
+      {onDrive && <DriveShare />}
       <div className="my-4 h-px bg-neutral-200" />
       <div className="grid grid-cols-4 gap-x-2 gap-y-4">
         {tiles.map(({ label, Icon, onClick, tone }) => (
