@@ -6,8 +6,8 @@ import { useDrive, isSignedIn } from "@/store/drive";
 import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
-import type { EditorDocument } from "@/lib/schema";
-import { googleConfig } from "@/lib/drive/config";
+import type { EditorDocument, Page } from "@/lib/schema";
+import { googleConfig, inAllowedDomain } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, designName } from "@/lib/drive/repo";
 import {
@@ -110,28 +110,33 @@ function bind(docId: string | null, file: DriveFile | null) {
 // ---------------------------------------------------------------- session
 
 /** Called once by the editor (and by the viewer for its own token use). */
-export async function initDrive() {
-  const { clientId } = googleConfig();
-  const hint = readAccountHint();
+/** Resolves "restored" when this tab's stored session reconnected (Batch 5B: Home is then the landing view). */
+export async function initDrive(): Promise<"restored" | "none"> {
+  const { clientId, domain } = googleConfig();
+  useDrive.getState().set({ domain });
+  const stored = readAccountHint();
+  // A remembered account outside the configured Workspace domain is not offered for Reconnect.
+  const hint = stored && inAllowedDomain(stored.email) ? stored : null;
   if (!clientId) {
     useDrive.getState().set({ status: "unconfigured", hint });
-    return;
+    return "none";
   }
   const s = readSession();
   if (s) {
     await connect(s, hint);
-    return;
+    return useDrive.getState().status === "signedIn" ? "restored" : "none";
   }
   useDrive.getState().set({ status: hint ? "expired" : "signedOut", hint });
+  return "none";
 }
 
 /** Interactive sign-in (from a click: GIS needs a user gesture for its popup). */
 export async function signIn() {
-  const { clientId } = googleConfig();
+  const { clientId, domain } = googleConfig();
   const hint = useDrive.getState().hint;
   useDrive.getState().set({ status: "connecting", authError: null });
   try {
-    const s = await requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email });
+    const s = await requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email, domain });
     await connect(s, hint);
   } catch (e) {
     useDrive.getState().set({ status: e instanceof AuthError && e.kind === "unconfigured" ? "unconfigured" : hint ? "expired" : "signedOut", authError: describeAuthError(e) });
@@ -147,7 +152,8 @@ export async function switchAccount() {
 async function silentRefresh(): Promise<string | null> {
   const hint = useDrive.getState().hint;
   try {
-    const s = await requestToken(googleConfig().clientId, { prompt: "", hint: hint?.email });
+    const { clientId, domain } = googleConfig();
+    const s = await requestToken(clientId, { prompt: "", hint: hint?.email, domain });
     session = s;
     saveSession(s);
     return s.accessToken;
@@ -173,6 +179,12 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
   d.set({ status: "connecting" });
   try {
     const user = await repo.client.about();
+    const { domain } = googleConfig();
+    if (!inAllowedDomain(user.emailAddress, domain)) {
+      // UX check only; the OAuth consent screen's "Internal" audience is the real gate.
+      await refuseAccount(user.emailAddress, domain!);
+      return;
+    }
     if (hint && hint.email !== user.emailAddress) localStorage.removeItem(BINDING_KEY); // another account
     const newHint = { email: user.emailAddress, name: user.displayName || user.emailAddress };
     saveAccountHint(newHint);
@@ -200,6 +212,18 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
     }
     d.set({ status: hint ? "expired" : "signedOut", authError: describeDriveError(e) });
   }
+}
+
+/** An account outside the Workspace domain: nothing is read or written; the token is revoked. */
+async function refuseAccount(email: string, domain: string) {
+  const t = session?.accessToken ?? null;
+  session = null;
+  repo?.reset();
+  repo = null;
+  setMediaStore(localMediaStore);
+  await revokeSession(t);
+  const e = new AuthError("domain", `Easel is for @${domain} accounts. You chose ${email}; sign in with your @${domain} Google account.`);
+  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: describeAuthError(e), fileId: null, folderId: null, rootId: null, sync: "local", syncError: null });
 }
 
 export async function signOut() {
@@ -307,6 +331,8 @@ async function runSave(forceThumb: boolean): Promise<boolean> {
     const thumb = forceThumb || !d.fileId || Date.now() - lastThumbAt > THUMB_EVERY_MS ? await makeThumbnail(doc) : null;
     if (thumb) lastThumbAt = Date.now();
     const fileId = boundDocId === doc.id ? d.fileId : null;
+    // The Drive name follows the title: an open Projects list must show the new name.
+    const renamed = !!fileId && lastSavedDoc?.id === doc.id && lastSavedDoc.title !== doc.title;
     let file: DriveFile;
     let recreated = false;
     try {
@@ -325,7 +351,7 @@ async function runSave(forceThumb: boolean): Promise<boolean> {
       lastSavedAt: file.modifiedTime ?? new Date().toISOString(),
       syncError: recreated ? "The Drive file was missing, so Easel saved this design as a new file." : null,
     });
-    if (!fileId || recreated) useDrive.getState().bumpLists();
+    if (!fileId || recreated || renamed) useDrive.getState().bumpLists();
     if (changedSince) rerun = true;
     return true;
   } catch (e) {
@@ -375,13 +401,17 @@ export async function openDesign(fileId: string) {
   }
 }
 
-/** New design in a folder (created in Drive right away so it shows up in Projects). */
-export async function newDesign(folderId: string | null, width = 1920, height = 1080) {
+/** New design in a Drive folder (created right away so it shows up in Projects); `from` starts it with template pages and a title (fresh undo history). */
+export async function newDesign(folderId: string | null, width = 1920, height = 1080, from?: { pages: Page[]; title?: string }) {
   await saveNow();
   boundDocId = null;
   useDrive.getState().set({ fileId: null, folderId: folderId ?? useDrive.getState().rootId });
   writeBinding();
   useEditor.getState().newDocument(width, height);
+  if (from?.pages.length) {
+    const d = useEditor.getState().doc;
+    useEditor.getState().loadDocument({ ...d, title: from.title ?? d.title, pages: from.pages });
+  }
   if (isSignedIn()) await saveNow({ thumbnail: true });
 }
 

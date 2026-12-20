@@ -5,8 +5,15 @@
  * - `NEXT_PUBLIC_GOOGLE_CLIENT_ID`: OAuth 2.0 Web client (Google Identity Services token model).
  * - `NEXT_PUBLIC_GOOGLE_API_KEY`: optional; lets signed-out visitors open designs shared
  *   as "Anyone with the link" on /view/<fileId>.
- * A deployment (or the smoke test) may also provide them at runtime through
- * `window.__EASEL_GOOGLE__ = { clientId, apiKey }`, set before the app loads.
+ * - `NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN`: optional (e.g. `kahanievents.in`). Sent to Google
+ *   as the `hd` hint and checked after sign-in, so other accounts get a clear message.
+ *   This is UX only: the real gate is the OAuth consent screen's "Internal" user type in
+ *   Google Cloud, which lets only accounts of that Workspace organisation sign in.
+ * The OAuth client *secret* is never used: the token model runs entirely in the browser.
+ *
+ * A deployment (or the smoke test) may provide the values at runtime instead through
+ * `window.__EASEL_GOOGLE__ = { clientId, apiKey, domain }`, set before the app loads.
+ * When present it replaces the build-time values as a whole (`{}` = not configured).
  */
 
 /** Only `drive.file`: Easel sees the files it created or that were opened with it, nothing else. */
@@ -38,22 +45,42 @@ export type SettingsKey = keyof typeof SETTINGS_FILES;
 export interface GoogleConfig {
   clientId: string | null;
   apiKey: string | null;
+  /** Google Workspace domain the editor is meant for (lower case), or null for any account. */
+  domain: string | null;
 }
 
 declare global {
   interface Window {
-    __EASEL_GOOGLE__?: { clientId?: string; apiKey?: string };
+    __EASEL_GOOGLE__?: { clientId?: string; apiKey?: string; domain?: string };
   }
 }
 
 const CLIENT_ID = /^[\w.-]+\.apps\.googleusercontent\.com$/;
 const API_KEY = /^[\w-]{20,60}$/;
+const DOMAIN = /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 export function googleConfig(): GoogleConfig {
   const rt = typeof window !== "undefined" ? window.__EASEL_GOOGLE__ : undefined;
-  const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || rt?.clientId || "";
-  const apiKey = process.env.NEXT_PUBLIC_GOOGLE_API_KEY || rt?.apiKey || "";
-  return { clientId: CLIENT_ID.test(clientId) ? clientId : null, apiKey: API_KEY.test(apiKey) ? apiKey : null };
+  // NEXT_PUBLIC_* must be read with literal property names so Next.js inlines them at build time.
+  const src = rt ?? {
+    clientId: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID,
+    apiKey: process.env.NEXT_PUBLIC_GOOGLE_API_KEY,
+    domain: process.env.NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN,
+  };
+  const clientId = (src.clientId ?? "").trim();
+  const apiKey = (src.apiKey ?? "").trim();
+  const domain = (src.domain ?? "").trim().toLowerCase().replace(/^@/, "");
+  return {
+    clientId: CLIENT_ID.test(clientId) ? clientId : null,
+    apiKey: API_KEY.test(apiKey) ? apiKey : null,
+    domain: DOMAIN.test(domain) ? domain : null,
+  };
+}
+
+/** True when `email` belongs to the configured Workspace domain (or no domain is configured). */
+export function inAllowedDomain(email: string | undefined | null, domain = googleConfig().domain): boolean {
+  if (!domain) return true;
+  return typeof email === "string" && email.toLowerCase().endsWith(`@${domain}`);
 }
 
 /** Shareable view-only URL for a Drive design. */

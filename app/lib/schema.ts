@@ -74,6 +74,13 @@ const BaseElement = z.object({
   shadow: ElementShadowSchema.default({ ...NO_SHADOW }),
   // Batch 4C (optional)
   animation: ElementAnimationSchema.optional(),
+  // Batch 5B (optional): alternative text for screen readers / PPTX, and a link opened from view-only links.
+  alt: z.string().max(1000).optional(),
+  link: z
+    .string()
+    .max(2048)
+    .regex(/^(https?:\/\/|mailto:|tel:)/i)
+    .optional(),
 });
 
 // ---------------------------------------------------------------- text

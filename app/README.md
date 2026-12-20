@@ -25,7 +25,7 @@ node scripts/smoke.mjs http://localhost:3100   # browser smoke test (uses instal
 
 ## Storage: Google Drive (Batch 5)
 - Sign in with Google (Google Identity Services, `drive.file` scope only). Designs, folders, uploads, brand kits and recents are stored in the user's Drive under `Easel Designs/`. There is no backend database. See `../specs/parity/batch5-google-drive.md`.
-- Configure with `NEXT_PUBLIC_GOOGLE_CLIENT_ID` (OAuth Web client; add your origin to its authorized JavaScript origins). `NEXT_PUBLIC_GOOGLE_API_KEY` is optional: it lets signed-out visitors open designs shared as "Anyone with the link" on `/view/<fileId>`. Without a client id, the editor keeps working with browser storage only.
+- Configure in `.env.local` (git-ignored; copy `.env.example`): `NEXT_PUBLIC_GOOGLE_CLIENT_ID` (OAuth Web client; add every origin you run on, such as `http://localhost:3000`, to its authorized JavaScript origins; never add the client secret). `NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN` optionally limits the account chooser to one Workspace domain and explains the mismatch; real enforcement is the consent screen's "Internal" audience. `NEXT_PUBLIC_GOOGLE_API_KEY` is optional: it lets signed-out visitors open designs shared as "Anyone with the link" on `/view/<fileId>`. Without a client id, the editor keeps working with browser storage only.
 - Signed out, offline or with an expired session, `useLocalAutosave` keeps the open design in this browser.
 
 ## Integration points for later milestones

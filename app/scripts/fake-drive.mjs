@@ -319,6 +319,9 @@ export const FAKE_GIS_SCRIPT = `(() => {
           const c = cfg();
           c.requests = (c.requests || 0) + 1;
           c.lastPrompt = r && r.prompt;
+          c.lastHd = o.hd;
+          c.lastLoginHint = (r && r.login_hint) || o.login_hint;
+          c.lastClientId = o.client_id;
           setTimeout(() => {
             if (c.deny) return o.error_callback && o.error_callback({ type: "popup_closed", message: "closed" });
             o.callback({ access_token: c.token || ${JSON.stringify(FAKE_TOKEN)}, expires_in: c.expiresIn || 3599, scope: c.noScope ? "email" : ${JSON.stringify(DRIVE_FILE_SCOPE)}, token_type: "Bearer" });

@@ -22,6 +22,8 @@ export type DriveDialog =
   | { kind: "saveAs"; name: string }
   | { kind: "newFolder"; parentId: string }
   | { kind: "move"; fileId: string; name: string; isFolder?: boolean; fromFolderId?: string | null }
+  /** Batch 5B: rename the design kept in this browser (signed out / offline Home card). */
+  | { kind: "renameLocal"; name: string }
   | null;
 
 export interface DriveState {
@@ -30,6 +32,8 @@ export interface DriveState {
   hint: AccountHint | null;
   /** Last sign-in problem (shown by the badge / Projects panel). */
   authError: string | null;
+  /** Workspace domain sign-in is meant for (from config; UX hint only), e.g. "example.com". */
+  domain: string | null;
 
   /** Drive file the open design is saved to (null = not saved to Drive yet). */
   fileId: string | null;
@@ -55,6 +59,7 @@ export const useDrive = create<DriveState>()((set) => ({
   user: null,
   hint: null,
   authError: null,
+  domain: null,
   fileId: null,
   folderId: null,
   rootId: null,

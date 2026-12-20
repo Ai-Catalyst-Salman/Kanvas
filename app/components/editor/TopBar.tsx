@@ -9,7 +9,8 @@ import { ShareButton } from "./SharePopover";
 import { ResizePopover } from "./ResizePopover";
 import { AddGuidesDialog } from "./AddGuidesDialog";
 import { confirmReplace, exportDocumentJson, importDocumentFromFile } from "./docActions";
-import { AccountBadge, SaveStatus, showProjects, useDriveFileItems } from "./drive/DriveUI";
+import { AccountBadge, SaveStatus, useDriveFileItems } from "./drive/DriveUI";
+import { goHome } from "../home/homeActions";
 import { newDesign } from "./drive/driveRuntime";
 import { useDrive } from "@/store/drive";
 
@@ -145,8 +146,8 @@ export function TopBar() {
             role="menuitem"
             type="button"
             aria-label="Home"
-            title="Projects: your designs in Google Drive"
-            onClick={showProjects}
+            title="Home: your designs, templates and account"
+            onClick={() => goHome()}
             className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-white/15"
           >
             <Home size={18} />

@@ -17,6 +17,18 @@ const check = (name, ok, detail = "") => {
 };
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+// The build may carry a real NEXT_PUBLIC_GOOGLE_CLIENT_ID (.env.local). Smoke stays hermetic: every context starts
+// "not configured" (runtime config replaces build-time values); the Batch 5 section opts in with the fake ids.
+{
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (opts) => {
+    const ctx = await newContext(opts);
+    await ctx.addInitScript(() => {
+      window.__EASEL_GOOGLE__ ??= {};
+    });
+    return ctx;
+  };
+}
 const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
 await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
 
@@ -2450,7 +2462,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   };
   const signInBtn = () => page.getByRole("menuitem", { name: "Sign in with Google" });
   const undoBtn = () => page.getByRole("menuitem", { name: "Undo" });
-  const withConfig = (ctx) => ctx.addInitScript(([clientId, apiKey]) => (window.__EASEL_GOOGLE__ = { clientId, apiKey }), [FAKE_CLIENT_ID, FAKE_API_KEY]);
+  // The fake account is test.user@example.com, so the Workspace domain hint is example.com.
+  const withConfig = (ctx) => ctx.addInitScript(([clientId, apiKey]) => (window.__EASEL_GOOGLE__ = { clientId, apiKey, domain: "example.com" }), [FAKE_CLIENT_ID, FAKE_API_KEY]);
   await page.keyboard.press("Escape");
 
   // R0. No OAuth client id: browser-only, nothing sent to Google.
@@ -2463,6 +2476,11 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await page.reload();
   await titleBox().waitFor();
   check("R1 configured + signed out: Sign in enabled, saved in this browser", (await signInBtn().isEnabled()) && /Saved in this browser/.test(await statusText()), await statusText());
+  await openTab("Projects");
+  check(
+    "R1 Workspace domain is stated (Sign in tooltip and Projects)",
+    /with your @example\.com Google account/.test((await signInBtn().getAttribute("title")) ?? "") && (await projects().locator('[data-workspace-domain="example.com"]').count()) === 1,
+  );
   await page.getByRole("menuitem", { name: "File" }).click();
   check("R1 File menu offers Sign in to save to Google Drive", (await page.getByRole("menuitem", { name: "Sign in to save to Google Drive…" }).count()) === 1);
   await page.keyboard.press("Escape");
@@ -2476,6 +2494,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await waitFor(async () => (await syncState()) === "saved" && designs().length === 1);
   const rootId = drive.byRole("root")[0]?.id;
   const d0 = designs()[0];
+  check("R2 GIS asked with the Workspace hd hint", (await page.evaluate(() => window.__FAKE_GIS__?.lastHd)) === "example.com");
   check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && d0.parents[0] === rootId && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
   check("R2 Drive file: validated design JSON, schemaVersion 1, PNG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/png;base64,/.test(d0.thumbnailLink ?? ""));
   check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) === undo0 && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
@@ -2503,6 +2522,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // R4. Projects: open design listed; New folder.
   await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
   await openTab("Projects");
+  if (!(await projects().isVisible())) await page.getByRole("tab", { name: "Projects" }).click(); // tab selected but drawer closed
   await row("Drive Q4 Review").waitFor();
   check("R4 Projects lists the open design in Easel Designs", (await projects().getByText("Open now").count()) === 1 && (await projects().getByRole("navigation", { name: "Folder path" }).innerText()).includes("Easel Designs"));
   await projects().getByRole("button", { name: "New folder" }).click();
@@ -2706,6 +2726,399 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     !out.s && !out.b && !out.a && out.revoked.includes("renewed-token") && (await savedDoc()).title === "Expired edit" && /Saved in this browser/.test(await statusText()),
     JSON.stringify({ ...out, status: await statusText() }),
   );
+
+  // ================= Batch 5B: no dev badge, Home dashboard, account popover, element context menu =================
+  const home = () => page.locator("[data-home]");
+  const homeBtn = () => page.getByRole("menuitem", { name: "Home", exact: true });
+  const toast = () => page.locator("[data-toast]");
+  const clipText = () => page.evaluate(() => navigator.clipboard.readText());
+  const card = (name) => home().getByRole("button", { name: `Open design ${name}`, exact: true });
+  const acct = () => page.getByRole("dialog", { name: "Google account" });
+  const goHomeNow = async () => {
+    await homeBtn().click();
+    await home().waitFor();
+  };
+
+  // S0. Header: no Next.js dev-tools badge; top-bar controls never overlap or overflow at 1280–1600 px.
+  const s0 = [];
+  for (const w of [1280, 1440, 1600]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await settle();
+    s0.push(
+      await page.evaluate(() => {
+        const header = document.querySelector("header");
+        const all = [...header.querySelectorAll('[role="menuitem"], button, input, [data-sync], [data-drive-status]')].filter((n) => {
+          const r = n.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        const set = new Set(all);
+        const top = all.filter((n) => {
+          for (let p = n.parentElement; p && p !== header; p = p.parentElement) if (set.has(p)) return false;
+          return true;
+        });
+        const rs = top.map((n) => n.getBoundingClientRect());
+        let overlaps = 0;
+        for (let i = 0; i < rs.length; i++)
+          for (let j = i + 1; j < rs.length; j++) {
+            const a = rs[i];
+            const b = rs[j];
+            if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) overlaps++;
+          }
+        const last = top.at(-1).getBoundingClientRect();
+        const hitSelf = top.at(-1).contains(document.elementFromPoint(last.left + last.width / 2, last.top + last.height / 2));
+        return {
+          w: innerWidth,
+          portals: document.querySelectorAll("nextjs-portal, [data-nextjs-toast], [data-next-badge-root]").length,
+          overlaps,
+          outside: rs.filter((r) => r.left < 0 || r.right > innerWidth + 0.5).length,
+          overflow: header.scrollWidth > header.clientWidth + 1,
+          hitSelf,
+          n: top.length,
+        };
+      }),
+    );
+  }
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const s0bad = s0.filter((r) => r.portals || r.overlaps || r.outside || r.overflow || !r.hitSelf);
+  check("S0 no dev-tools N badge; header controls don't overlap or overflow at 1280 / 1440 / 1600 px", s0bad.length === 0 && s0.every((r) => r.n >= 8), JSON.stringify(s0));
+
+  // S1. Editor Home button → Home dashboard (editor kept underneath, inert).
+  const undoS1 = await undoBtn().isDisabled();
+  await goHomeNow();
+  const rail = page.getByRole("navigation", { name: "Main menu" });
+  check(
+    "S1 Home: left rail, pastel hero, search, quick-create strip; editor inert underneath",
+    (await page.getByRole("heading", { name: "What will you design today?" }).count()) === 1 &&
+      (await page.getByRole("searchbox", { name: "Search your designs and templates" }).count()) === 1 &&
+      (await rail.getByRole("button").allInnerTexts()).map((t) => t.trim()).filter(Boolean).join(",") === "Create,Home,Projects,Templates,Brand" &&
+      (await rail.getByRole("button", { name: "Account" }).count()) === 1 &&
+      (await page.getByRole("region", { name: "Quick create" }).locator("[data-quick-create]").count()) === 7 &&
+      (await page.locator("[inert]").count()) === 1 &&
+      /gradient/.test(await page.locator("section[aria-labelledby=home-hero]").evaluate((n) => getComputedStyle(n).backgroundImage)),
+  );
+
+  // S2. Signed out: Continue designing falls back to the design in this browser, with the reason.
+  const contSec = () => page.locator("section[aria-labelledby=home-continue]");
+  check(
+    "S2 signed out: Continue designing shows this browser's design and says why",
+    (await contSec().getAttribute("data-designs-source")) === "browser" && /Sign in with Google/.test(await page.locator("[data-home-notice]").innerText()) && (await card("Expired edit").count()) === 1,
+  );
+
+  // S3. Live search over designs and templates.
+  const search = () => page.getByRole("searchbox", { name: "Search your designs and templates" });
+  const tplCards = () => home().locator("[data-template-card]");
+  const tName = await tplCards().first().getAttribute("aria-label");
+  await search().fill("expired");
+  const s3a = (await card("Expired edit").count()) === 1 && (await tplCards().count()) === 0;
+  await search().fill(tName);
+  const s3b = (await card("Expired edit").count()) === 0 && (await tplCards().count()) >= 1 && (await home().getByText(/No designs match/).count()) === 1;
+  await search().fill("");
+  check("S3 search filters designs and templates live", s3a && s3b, tName);
+
+  // S4. Templates mode + category chips.
+  await page.getByRole("group", { name: "Search in" }).getByRole("button", { name: "Templates" }).click();
+  await page.getByRole("heading", { name: "All templates" }).waitFor();
+  const allT = await tplCards().count();
+  await page.getByRole("group", { name: "Template categories" }).getByRole("button", { name: "Resumes" }).click();
+  const resumes = await tplCards().count();
+  await page.getByRole("group", { name: "Template categories" }).getByRole("button", { name: "All" }).click();
+  check("S4 Templates mode lists every template; categories filter", allT === 10 && resumes >= 1 && resumes < allT && (await page.getByRole("region", { name: "Quick create" }).count()) === 0, `${resumes}/${allT}`);
+  await page.getByRole("group", { name: "Search in" }).getByRole("button", { name: "Home" }).click();
+
+  // S5. Account popover signed out → sign in from Home; Continue designing goes live from Drive.
+  await rail.getByRole("button", { name: "Account" }).click();
+  check(
+    "S5 account popover signed out: status, Copy email disabled, Sign in offered",
+    /Signed out/.test(await acct().locator("[data-drive-sync]").innerText()) && (await acct().getByRole("button", { name: "Copy email" }).isDisabled()) && (await acct().getByRole("button", { name: "Copy view-only link" }).isDisabled()),
+  );
+  await acct().getByRole("button", { name: "Sign in with Google" }).click();
+  await waitFor(async () => (await contSec().getAttribute("data-designs-source")) === "drive", 10000);
+  // Signing in again saves the open design as a new Drive file (R18 forgot the old binding): find it through the binding.
+  const boundId = () => page.evaluate(() => JSON.parse(localStorage.getItem("easel:drive:binding:v1") ?? "null")?.fileId ?? null);
+  await waitFor(async () => !!(await boundId()));
+  const expiredFile = drive.files.get(await boundId());
+  const firstCard = () => home().locator("[data-design-card]").first().getAttribute("data-design-card");
+  check(
+    "S5 signed in: Continue designing lists Drive designs (Easel Designs/), newest first",
+    !!expiredFile && (await waitFor(async () => (await firstCard()) === expiredFile.id && (await home().locator('[data-design-card="local"]').count()) === 0)) && (await home().locator("[data-design-card]").count()) === designs().length,
+    `${await firstCard()} / ${expiredFile?.id}`,
+  );
+
+  // S6. Account popover signed in: who, sync state, Copy email / Copy view-only link with toasts.
+  await rail.getByRole("button", { name: "Account: Test User" }).click();
+  const a6 = acct();
+  check(
+    "S6 account popover: name, email, Easel Designs/ ready",
+    (await a6.locator("[data-account-name]").innerText()) === "Test User" && (await a6.locator("[data-account-email]").innerText()) === "test.user@example.com" && /Easel Designs\/ ready/.test(await a6.locator("[data-drive-sync]").innerText()),
+  );
+  await a6.getByRole("button", { name: "Copy email" }).click();
+  await toast().filter({ hasText: "Email copied" }).waitFor();
+  check("S6 Copy email → clipboard + toast", (await clipText()) === "test.user@example.com");
+  await a6.getByRole("button", { name: "Copy view-only link" }).click();
+  await toast().filter({ hasText: "View-only link copied" }).waitFor();
+  check("S6 Copy view-only link → /view/<fileId> + toast", (await clipText()) === `${BASE}/view/${expiredFile.id}`, await clipText());
+  await page.keyboard.press("Escape");
+  check("S6 Escape closes the popover", (await acct().count()) === 0);
+
+  // S7. Quick create: exact size, new Drive design, editor opens with a fresh history.
+  const before7 = designs().length;
+  await page.locator('[data-quick-create="instagram-post"]').click();
+  await home().waitFor({ state: "detached" });
+  await waitFor(async () => designs().length === before7 + 1 && (await boundId()) !== expiredFile.id);
+  const post = drive.files.get(await boundId());
+  const d7 = await savedDoc();
+  check(
+    "S7 Instagram Post: 1080 × 1080 design in Drive, blank, fresh undo history",
+    d7.size.width === 1080 && d7.size.height === 1080 && post?.appProperties.w === "1080" && post.appProperties.h === "1080" && (await count()) === 0 && (await undoBtn().isDisabled()),
+    post?.name,
+  );
+
+  // S8. Card quick actions: Rename, Make a copy, Move to trash.
+  await goHomeNow();
+  await home().getByRole("button", { name: `Rename ${post.name}`, exact: true }).click();
+  await dlg("Rename design").getByRole("textbox").fill("Home Post");
+  await dlg("Rename design").getByRole("button", { name: "Rename" }).click();
+  check("S8 Rename from a Home card renames the Drive file", await waitFor(() => drive.files.get(post.id).name === "Home Post"));
+  await card("Home Post").waitFor();
+  await home().getByRole("button", { name: "Make a copy of Home Post", exact: true }).click();
+  await card("Copy of Home Post").waitFor();
+  const copy8 = designs().find((f) => f.name === "Copy of Home Post");
+  check("S8 Make a copy from a Home card", !!copy8 && copy8.parents[0] === post.parents[0]);
+  await home().getByRole("button", { name: "Move Copy of Home Post to trash", exact: true }).click();
+  check("S8 Move to trash from a Home card", (await waitFor(() => drive.files.get(copy8.id).trashed)) && (await waitFor(async () => (await card("Copy of Home Post").count()) === 0)));
+
+  // S9. Create menu (rail) → Custom size.
+  await rail.getByRole("button", { name: "Create a design" }).click();
+  const cm = page.getByRole("dialog", { name: "Create a design" });
+  await cm.getByRole("textbox", { name: "Custom width" }).fill("1200");
+  await cm.getByRole("textbox", { name: "Custom height" }).fill("628");
+  await cm.getByRole("button", { name: "Create new design" }).click();
+  await home().waitFor({ state: "detached" });
+  check("S9 Create › Custom size 1200 × 628 opens the editor at that size", await waitFor(async () => (await savedDoc()).size.width === 1200 && designs().some((f) => f.appProperties.w === "1200" && f.appProperties.h === "628")));
+
+  // S10. Templates for you → Use template (new design at the template's size, fresh history).
+  await goHomeNow();
+  const t10 = tplCards().first();
+  const t10name = await t10.getAttribute("aria-label");
+  await t10.hover();
+  await t10.getByRole("button", { name: `Use template ${t10name}` }).click();
+  await home().waitFor({ state: "detached" });
+  await waitFor(async () => (await titleBox().inputValue()) === t10name);
+  check("S10 Use template: new design named after the template, content in place, no undo step", (await titleBox().inputValue()) === t10name && (await count()) > 0 && (await undoBtn().isDisabled()));
+
+  // S11. Open a card → editor on that design; Home/navigation added no undo steps.
+  await goHomeNow();
+  await card("Home Post").click();
+  await home().waitFor({ state: "detached" });
+  check("S11 Open from Continue designing loads the design", await waitFor(async () => (await titleBox().inputValue()) === "Home Post"));
+  check("S11 Home ↔ editor switching adds no undo step", (await undoBtn().isDisabled()) === true && undoS1 !== undefined);
+
+  // S12. Landing: a restored session lands on Home; ?view=editor keeps the direct editor route.
+  await page.reload();
+  await home().waitFor({ timeout: 10000 });
+  check("S12 reload with a Google session lands on Home", (await home().count()) === 1);
+  await page.goto(`${BASE}/?view=editor`);
+  await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+  await page.waitForTimeout(600);
+  check("S12 ?view=editor stays in the editor", (await home().count()) === 0 && (await titleBox().inputValue()) === "Home Post", `${await home().count()} / ${await titleBox().inputValue()}`);
+
+  // ---- Element right-click menu ----
+  const menu = () => page.getByRole("menu", { name: "Element actions" });
+  const item = (name) => menu().getByRole("menuitem", { name, exact: true });
+  const doc = () => savedDoc();
+  const showTab = async (name, probe) => {
+    await openTab(name);
+    if (!(await probe().first().isVisible())) await page.getByRole("tab", { name }).click();
+    await probe().first().waitFor();
+  };
+  // Each new element lands in the middle and stays selected: drag it aside so the three don't overlap.
+  const dragBy = async (loc, dx, dy) => {
+    const b = await loc.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(b.x + b.width / 2 + (dx * i) / 6, b.y + b.height / 2 + (dy * i) / 6);
+    await page.mouse.up();
+  };
+  const addSquare = () => page.getByRole("button", { name: "Add Square graphic to the canvas" });
+  await showTab("Elements", addSquare);
+  const n0 = await count();
+  await addSquare().first().click();
+  await waitFor(async () => (await count()) === n0 + 1);
+  const idA = await els().last().getAttribute("data-element-id");
+  await dragBy(els().last(), -220, -120);
+  await addSquare().first().click();
+  await waitFor(async () => (await count()) === n0 + 2);
+  await dragBy(els().last(), 220, -120);
+  const addPhoto = () => page.getByRole("button", { name: /^Add photo\.svg/ });
+  await showTab("Uploads", () => page.locator('input[type="file"]'));
+  const media0 = drive.byRole("media").length;
+  await page.locator('input[type="file"]').setInputFiles(svgPath);
+  await waitFor(() => drive.byRole("media").length === media0 + 1);
+  await addPhoto().first().click();
+  await waitFor(async () => (await count()) === n0 + 3);
+  const idImg = await els().last().getAttribute("data-element-id");
+  await dragBy(els().last(), 0, 160);
+  const shapeA = page.locator(`[data-element-id="${idA}"]`);
+  const imgM = page.locator(`[data-element-id="${idImg}"]`);
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+
+  // M1. Right-click selects the element and opens the grouped menu near the pointer.
+  const ba = await shapeA.boundingBox();
+  await page.mouse.click(ba.x + 10, ba.y + 10, { button: "right" });
+  await menu().waitFor();
+  const groups = await menu().getByRole("group").evaluateAll((g) => g.map((n) => n.getAttribute("aria-label")));
+  const mb = await menu().boundingBox();
+  check(
+    "M1 right-click selects the element and opens Clipboard / Layer / Element groups at the pointer",
+    groups.join("|") === "Clipboard and edit|Layer|Element" &&
+      (await page.locator('[data-handle="se"]').count()) === 1 &&
+      Math.abs(mb.x - (ba.x + 10)) <= 1 &&
+      Math.abs(mb.y - (ba.y + 10)) <= 1 &&
+      (await item("Copy").getAttribute("aria-keyshortcuts")) === "Control+C" &&
+      /Ctrl\+D/.test(await item("Duplicate").innerText()),
+    groups.join("|"),
+  );
+  check("M1 focus starts on the first item; arrows move it", (await item("Copy").evaluate((n) => n === document.activeElement)) && (await page.keyboard.press("ArrowDown"), await item("Copy style").evaluate((n) => n === document.activeElement)));
+
+  // M2. Close: Escape, outside click, wheel.
+  await page.keyboard.press("Escape");
+  const m2a = (await menu().count()) === 0 && (await page.locator('[data-handle="se"]').count()) === 1;
+  await page.mouse.click(ba.x + 10, ba.y + 10, { button: "right" });
+  await menu().waitFor();
+  await page.getByRole("banner").click({ position: { x: 600, y: 5 } });
+  const m2b = (await menu().count()) === 0;
+  await page.mouse.click(ba.x + 10, ba.y + 10, { button: "right" });
+  await menu().waitFor();
+  await page.mouse.move(ba.x - 30, ba.y + 10); // over the canvas, not the menu (scrolling inside the menu keeps it open)
+  await page.mouse.wheel(0, 120);
+  const m2c = await waitFor(async () => (await menu().count()) === 0, 1500);
+  check("M2 menu closes on Escape (selection kept), outside click and scroll", m2a && m2b && m2c, `${m2a} ${m2b} ${m2c}`);
+
+  // M3. Viewport clamping: opened at the bottom-right corner it flips up/left and stays on screen.
+  await shapeA.evaluate((n) => n.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: innerWidth - 4, clientY: innerHeight - 4 })));
+  await menu().waitFor();
+  const m3 = await menu().evaluate((n) => ({ r: n.getBoundingClientRect().toJSON(), fx: n.dataset.flipX, fy: n.dataset.flipY, vw: innerWidth, vh: innerHeight }));
+  check("M3 menu flips and is clamped inside the viewport", m3.fx === "true" && m3.fy === "true" && m3.r.left >= 8 && m3.r.top >= 8 && m3.r.right <= m3.vw - 8 + 0.5 && m3.r.bottom <= m3.vh - 8 + 0.5, JSON.stringify(m3));
+  await page.keyboard.press("Escape");
+
+  // M4. Clipboard / edit / layer / lock actions: one undo step each.
+  const openOn = async (loc) => {
+    const b = await loc.boundingBox();
+    await page.mouse.click(b.x + Math.min(10, b.width / 2), b.y + Math.min(10, b.height / 2), { button: "right" });
+    await menu().waitFor();
+  };
+  const elA = () => page.locator(`[data-element-id="${idA}"]`);
+  const orderIds = () => els().evaluateAll((n) => n.map((x) => x.dataset.elementId));
+  const m4 = {};
+  const c0 = await count();
+  await openOn(elA());
+  await item("Duplicate").click();
+  m4.dup = (await count()) === c0 + 1 && (await menu().count()) === 0;
+  await pressUndo();
+  m4.dupUndo = (await count()) === c0;
+  await openOn(elA());
+  await item("Copy").click();
+  await toast().filter({ hasText: "Copied" }).waitFor();
+  await openOn(elA());
+  await item("Paste").click();
+  m4.paste = (await count()) === c0 + 1;
+  await pressUndo();
+  m4.pasteUndo = (await count()) === c0;
+  const order0 = (await orderIds()).join();
+  await openOn(elA());
+  await item("Bring to front").click();
+  m4.front = (await orderIds()).at(-1) === idA;
+  await pressUndo();
+  m4.frontUndo = (await orderIds()).join() === order0;
+  await openOn(elA());
+  await item("Lock").click();
+  m4.lock = (await doc()).pages[0].elements.find((e) => e.id === idA)?.locked === true;
+  await openOn(elA());
+  m4.unlockLabel = (await item("Unlock").count()) === 1 && (await item("Delete").getAttribute("aria-disabled")) === "true";
+  await page.keyboard.press("Escape");
+  await pressUndo();
+  m4.lockUndo = (await doc()).pages[0].elements.find((e) => e.id === idA)?.locked === false;
+  await openOn(elA());
+  await item("Delete").click();
+  m4.del = (await count()) === c0 - 1;
+  await pressUndo();
+  m4.delUndo = (await count()) === c0;
+  check("M4 Duplicate / Copy+Paste / Bring to front / Lock / Delete: each one undo step", Object.values(m4).every(Boolean), JSON.stringify(m4));
+
+  // M5. Element actions: Link, Alternative text, Comment, Show element timing.
+  await openOn(elA());
+  await item("Link").click();
+  await dlg("Link").getByRole("textbox", { name: "Link address" }).fill("javascript:alert(1)");
+  await dlg("Link").getByRole("button", { name: "Save" }).click();
+  const m5bad = (await dlg("Link").getByRole("alert").count()) === 1;
+  await dlg("Link").getByRole("textbox", { name: "Link address" }).fill("easel.app/brand");
+  await dlg("Link").getByRole("button", { name: "Save" }).click();
+  await toast().filter({ hasText: "Link added" }).waitFor();
+  const m5link = (await doc()).pages[0].elements.find((e) => e.id === idA)?.link === "https://easel.app/brand";
+  await openOn(elA());
+  await item("Alternative text").click();
+  await dlg("Alternative text").getByRole("textbox", { name: "Alternative text" }).fill("Brand square");
+  await dlg("Alternative text").getByRole("button", { name: "Save" }).click();
+  const m5alt = (await doc()).pages[0].elements.find((e) => e.id === idA)?.alt === "Brand square" && (await elA().getAttribute("aria-label")) === "Brand square";
+  await pressUndo();
+  const m5altUndo = (await doc()).pages[0].elements.find((e) => e.id === idA)?.alt === undefined;
+  await pressUndo();
+  const m5linkUndo = (await doc()).pages[0].elements.find((e) => e.id === idA)?.link === undefined;
+  check("M5 Link (scheme-checked) and Alternative text save as one undo step each", m5bad && m5link && m5alt && m5altUndo && m5linkUndo, JSON.stringify({ m5bad, m5link, m5alt, m5altUndo, m5linkUndo }));
+  await openOn(elA());
+  await item("Comment").click();
+  check("M5 Comment opens the comment composer", (await page.getByRole("region", { name: "Comments" }).getByRole("textbox", { name: "Comment" }).count()) === 1);
+  await page.keyboard.press("Escape");
+  await openOn(elA());
+  await item("Show element timing").click();
+  check("M5 Show element timing opens Animate on the element tab", (await page.getByRole("region", { name: "Animate", exact: true }).count()) === 1);
+  await page.keyboard.press("Escape");
+
+  // M6. Image actions.
+  await openOn(imgM);
+  const imgGroup = menu().getByRole("group", { name: "Image" });
+  const g6 = await menu().getByRole("group").evaluateAll((g) => g.map((n) => n.getAttribute("aria-label")).join("|"));
+  const sel6 = await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem("easel:document:v1"));
+    return d.pages[0].elements.map((e) => `${e.type}:${e.id.slice(-4)}`).join(",");
+  });
+  check(
+    "M6 image menu adds the Image group",
+    (await imgGroup.getByRole("menuitem").allInnerTexts()).map((t) => t.trim()).join("|") === "Set image as background|Apply colours to page|Download selection|Info",
+    `${g6} · ${sel6} · clicked ${(await imgM.getAttribute("data-element-id"))?.slice(-4)}`,
+  );
+  await item("Info").click();
+  const info = await dlg("Image info").locator("[data-image-info]").innerText();
+  check("M6 Info shows the original size and source", /400 × 200 px/.test(info) && /Source/.test(info), info.replace(/\s+/g, " "));
+  await page.keyboard.press("Escape");
+  await openOn(imgM);
+  const [dl6] = await Promise.all([page.waitForEvent("download"), item("Download selection").click()]);
+  check("M6 Download selection saves a PNG", dl6.suggestedFilename().endsWith(".png"), dl6.suggestedFilename());
+  const bg0 = (await doc()).pages[0].background;
+  await openOn(imgM);
+  await item("Apply colours to page").click();
+  await toast().filter({ hasText: "Colours applied" }).waitFor();
+  const bg1 = (await doc()).pages[0].background;
+  await pressUndo();
+  const bg2 = (await doc()).pages[0].background;
+  check("M6 Apply colours to page recolours the page in one undo step", bg1 !== bg0 && bg2 === bg0, `${bg0} → ${bg1} → ${bg2}`);
+  const imgId = await imgM.getAttribute("data-element-id");
+  await openOn(imgM);
+  await item("Set image as background").click();
+  const d6 = await doc();
+  const bgEl = d6.pages[0].elements[0];
+  check("M6 Set image as background: covers the page, at the back, locked", bgEl.id === imgId && bgEl.x === 0 && bgEl.y === 0 && bgEl.width === d6.size.width && bgEl.height === d6.size.height && bgEl.locked === true);
+  await pressUndo();
+  check("M6 … and is one undo step", (await doc()).pages[0].elements.at(-1).id === imgId);
+
+  // M7. Right-click away from elements keeps the browser's own menu.
+  const prevented = await page.evaluate(() => {
+    const stage = document.querySelector("main .overflow-auto");
+    const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: stage.getBoundingClientRect().left + 3, clientY: stage.getBoundingClientRect().top + 3 });
+    stage.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  check("M7 right-click on empty canvas: no element menu, native menu kept", !prevented && (await menu().count()) === 0);
 }
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));

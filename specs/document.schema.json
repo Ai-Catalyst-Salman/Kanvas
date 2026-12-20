@@ -228,6 +228,15 @@
                         }
                       }
                     },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
+                    },
                     "type": {
                       "type": "string",
                       "const": "text"
@@ -745,6 +754,15 @@
                         }
                       }
                     },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
+                    },
                     "type": {
                       "type": "string",
                       "const": "shape"
@@ -1053,6 +1071,15 @@
                           "type": "boolean"
                         }
                       }
+                    },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
                     },
                     "type": {
                       "type": "string",
@@ -1455,6 +1482,15 @@
                         }
                       }
                     },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
+                    },
                     "type": {
                       "type": "string",
                       "const": "svg"
@@ -1664,6 +1700,15 @@
                           "type": "boolean"
                         }
                       }
+                    },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
                     },
                     "type": {
                       "type": "string",
@@ -1890,6 +1935,15 @@
                           "type": "boolean"
                         }
                       }
+                    },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
                     },
                     "type": {
                       "type": "string",
@@ -2272,6 +2326,15 @@
                           "type": "boolean"
                         }
                       }
+                    },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
                     },
                     "type": {
                       "type": "string",
@@ -2822,6 +2885,15 @@
                         }
                       }
                     },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
+                    },
                     "type": {
                       "type": "string",
                       "const": "grid"
@@ -3250,6 +3322,15 @@
                           "type": "boolean"
                         }
                       }
+                    },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
                     },
                     "type": {
                       "type": "string",

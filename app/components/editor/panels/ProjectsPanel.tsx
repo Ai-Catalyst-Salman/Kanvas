@@ -26,6 +26,7 @@ function SignedOut() {
   const status = useDrive((s) => s.status);
   const hint = useDrive((s) => s.hint);
   const authError = useDrive((s) => s.authError);
+  const domain = useDrive((s) => s.domain);
   const off = status === "unconfigured";
   return (
     <div className="space-y-3 text-sm">
@@ -39,6 +40,11 @@ function SignedOut() {
               ? `Your Google session ended${hint ? ` (${hint.email})` : ""}. Your work is still saved in this browser; reconnect to sync it to Drive.`
               : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_NAME}” folder in your Drive. Easel can only see files it creates.`}
         </p>
+        {!off && domain && (
+          <p className="mt-1 text-xs leading-5 text-neutral-600" data-workspace-domain={domain}>
+            Use your <span className="font-medium">@{domain}</span> Google account.
+          </p>
+        )}
         {!off && (
           <button
             type="button"

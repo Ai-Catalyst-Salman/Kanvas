@@ -9,6 +9,7 @@ import { createImage, createText } from "@/lib/factory";
 import { escapeText } from "@/lib/sanitize";
 import { stageApi } from "@/components/editor/stageApi";
 import { openCommentComposer } from "@/components/editor/ProButtons";
+import { editorKeysBlocked } from "@/store/app";
 import { clearSlot, startCellEdit } from "@/components/editor/dataActions";
 import { colsOf, expandRange, rowsOf, stepCell, mergeCovering } from "@/lib/table";
 import { useDrive } from "@/store/drive";
@@ -98,6 +99,8 @@ export function useShortcuts() {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = useEditor.getState();
       if (s.presenting) return;
+      // Batch 5B: Home is shown (the editor is inert) or the context menu handles the keys.
+      if (editorKeysBlocked()) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       // Batch 4D: Ctrl+F focuses Find, Ctrl+H opens Replace (even while typing; replaces the browser's find).
@@ -242,16 +245,16 @@ export function useShortcuts() {
     };
 
     const onCopy = (e: ClipboardEvent) => {
-      if (isTypingTarget(e.target) || useEditor.getState().presenting) return;
+      if (isTypingTarget(e.target) || useEditor.getState().presenting || editorKeysBlocked()) return;
       writeClipboard(e);
     };
     const onCut = (e: ClipboardEvent) => {
-      if (isTypingTarget(e.target) || useEditor.getState().presenting) return;
+      if (isTypingTarget(e.target) || useEditor.getState().presenting || editorKeysBlocked()) return;
       if (writeClipboard(e)) useEditor.getState().deleteSelected();
     };
     const onPaste = async (e: ClipboardEvent) => {
       const s = useEditor.getState();
-      if (isTypingTarget(e.target) || s.presenting) return;
+      if (isTypingTarget(e.target) || s.presenting || editorKeysBlocked()) return;
       const data = e.clipboardData;
       if (!data) return;
       e.preventDefault();

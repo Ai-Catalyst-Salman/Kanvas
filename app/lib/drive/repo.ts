@@ -114,6 +114,11 @@ export class DriveRepo {
     };
   }
 
+  /** Most recently edited designs in any Easel folder (Home › Continue designing). */
+  async listRecentDesigns(max = 24): Promise<DriveFile[]> {
+    return this.client.listAll(`mimeType = ${qs(DESIGN_MIME)} and trashed = false and ${role("design")}`, { orderBy: "modifiedTime desc", max });
+  }
+
   /** Every Easel folder (for the Move dialog), any depth. */
   async listAllFolders(): Promise<DriveFile[]> {
     return (await this.client.listAll(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role("folder")}`)).sort((a, b) => a.name.localeCompare(b.name));
@@ -134,7 +139,15 @@ export class DriveRepo {
   async saveDesign(doc: EditorDocument, o: SaveOptions = {}): Promise<DriveFile> {
     const meta: Partial<DriveFile> & { contentHints?: unknown } = {
       name: designName(o.name ?? doc.title),
-      appProperties: { easel: "design", schemaVersion: String(SCHEMA_VERSION), docId: doc.id.slice(0, 64) },
+      // w / h / pages: Drive metadata only (the Home cards show the design type without downloading it).
+      appProperties: {
+        easel: "design",
+        schemaVersion: String(SCHEMA_VERSION),
+        docId: doc.id.slice(0, 64),
+        w: String(Math.round(doc.size.width)),
+        h: String(Math.round(doc.size.height)),
+        pages: String(doc.pages.length),
+      },
     };
     if (o.thumbnail?.length) meta.contentHints = { thumbnail: { image: base64Url(o.thumbnail), mimeType: "image/png" } };
     const body = serializeDocument(doc);

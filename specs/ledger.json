@@ -1,6 +1,6 @@
 {
   "schema": "editor-reconstruction-checklist/v1",
-  "generated": "2026-12-19",
+  "generated": "2026-12-20",
   "note": "Structured checklist used in place of build_reconstruction_obligation_ledger. That tool needs an authenticated evidence bundle plus reconstruction owners, fixtures and verifiers, and none exist before any code is written. Rebuild clean-room: no code, CSS, WASM, templates, fonts or media from the observed product.",
   "evidence": {
     "ev_targets": "ev_45cb517c4ff2c80293f6fae95e5eb7d54840f3603c5fdd4875babc379a569257",
@@ -777,12 +777,15 @@
       "evidence": "app/lib/drive/auth.ts; app/components/editor/drive/driveRuntime.ts",
       "acceptance": [
         "token only in sessionStorage, expiry margin 60 s, scope checked (unit)",
-        "sign in / reconnect / use another account / sign out with revoke (smoke R2, R16, R18)"
+        "sign in / reconnect / use another account / sign out with revoke (smoke R2, R16, R18)",
+        "real OAuth client id from git-ignored app/.env.local (template app/.env.example); no client secret in the app or build output",
+        "optional Workspace domain: GIS hd hint, post-sign-in email check revokes other accounts with a clear message (unit); enforcement = consent screen Internal audience",
+        "Reconnect / silent refresh use GIS login_hint (unit)"
       ],
       "deps": [],
       "status": "done",
       "batch": "B5",
-      "notes": "No server sessions: GIS popup grants a short-lived access token; silent refresh on 401; expired state shows Reconnect."
+      "notes": "No server sessions: GIS popup grants a short-lived access token; silent refresh on 401 (login_hint); expired state shows Reconnect. Configured with NEXT_PUBLIC_GOOGLE_CLIENT_ID and optional NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN (hd hint + UX check; enforcement is the Internal consent-screen audience)."
     },
     {
       "id": "backend.db",
@@ -2339,6 +2342,82 @@
       "deps": [],
       "status": "done",
       "batch": "B5"
+    },
+    {
+      "id": "ui.no_dev_badge",
+      "family": "shell",
+      "title": "No Next.js dev-tools N badge over the top-right controls",
+      "priority": "P1",
+      "evidence": "specs/parity/batch5b-home-account-contextmenu.md §1",
+      "acceptance": [
+        "next.config.ts devIndicators: false (documented option; the badge only exists under next dev)",
+        "smoke S0: no Next portal; header controls don't overlap, overflow or get covered at 1280 / 1440 / 1600 px"
+      ],
+      "deps": [],
+      "status": "done",
+      "batch": "B5B"
+    },
+    {
+      "id": "home.dashboard",
+      "family": "shell",
+      "title": "Home dashboard: left rail, pastel hero with live search, quick create, Continue designing, Templates for you",
+      "priority": "P1",
+      "evidence": "specs/parity/batch5b-home-account-contextmenu.md §2 (read-only inspection of the Canva Home tab, Easel's own wording/icons)",
+      "acceptance": [
+        "rail: Create (presets + custom W×H), Home, Projects, Templates, Brand, account avatar",
+        "Home / Templates pills; one search box filters designs and templates as you type",
+        "quick create: Presentation 1920×1080, Instagram Post 1080×1080, Instagram Story 1080×1920, Reel/Mobile Video 1080×1920, Document A4 794×1123, Logo 500×500, YouTube Thumbnail 1280×720, Custom size, Upload; exact sizes, editor opens with a fresh history",
+        "Continue designing from Google Drive (Easel Designs/, newest first, type from w/h appProperties) with Open / Rename / Make a copy / Move to trash; this browser's design with a reason when signed out, expired, unconfigured or offline",
+        "Templates for you with category chips and Use template (new design at the template's size)",
+        "editor Home button flushes the Drive save and shows Home; the editor stays mounted (inert); a restored session lands on Home; ?view=home|templates|editor; /view routes untouched",
+        "Home / navigation / Drive actions add 0 undo steps"
+      ],
+      "deps": [
+        "drive.crud",
+        "drive.projects_panel"
+      ],
+      "status": "done",
+      "batch": "B5B"
+    },
+    {
+      "id": "home.account_popover",
+      "family": "backend",
+      "title": "Account popover (Home avatar and editor badge): who, Drive sync state, Copy email, Copy view-only link, Reconnect, Sign out",
+      "priority": "P1",
+      "evidence": "specs/parity/batch5b-home-account-contextmenu.md §2.3",
+      "acceptance": [
+        "initials avatar, name, email (or the @domain hint when signed out)",
+        "status: Easel Designs/ ready, offline, not saved, connecting, session expired, signed out, not set up",
+        "Copy email and Copy view-only link (/view/<fileId>, saving the design first when needed) confirm with a polite toast; a blocked clipboard is reported",
+        "Reconnect / Sign in with Google; Sign out revokes the token and clears the sessionStorage session; editor badge keeps the Google account dialog with Open Projects / Use another account / Sign out"
+      ],
+      "deps": [
+        "backend.auth",
+        "drive.share_view"
+      ],
+      "status": "done",
+      "batch": "B5B"
+    },
+    {
+      "id": "ui.element_context_menu",
+      "family": "canvas",
+      "title": "Canvas element right-click menu",
+      "priority": "P1",
+      "evidence": "specs/parity/batch5b-home-account-contextmenu.md §3 (no Canva editor tab was open: built from the spec)",
+      "acceptance": [
+        "right-click on any element selects it (if needed) and opens a menu at the pointer; flips near the right/bottom edges and is clamped to the viewport; empty canvas and text editing keep the native menu",
+        "groups: Clipboard and edit (Copy, Copy style, Paste, Duplicate, Delete), Layer (forward, backward, front, back), Element (Lock/Unlock, Link, Comment, Alternative text, Show element timing), Image (Set image as background, Apply colours to page, Download selection, Info)",
+        "shortcut hints only for shortcuts the editor handles (aria-keyshortcuts); arrow keys move focus",
+        "closes on outside press, Escape, wheel/scroll, zoom, resize, page switch or after an action",
+        "every canvas change is one zundo step; UI-only actions add none",
+        "schema: optional alt and link (http(s)/mailto/tel only) on every element, additive, schemaVersion 1; links open from Present and /view; alt feeds screen readers and PPTX alt text"
+      ],
+      "deps": [
+        "ui.copy_style",
+        "ui.comments"
+      ],
+      "status": "done",
+      "batch": "B5B"
     }
   ],
   "unknowns": [
@@ -2688,7 +2767,8 @@
         "specs/document.schema.json unchanged (schemaVersion 1, no schema change)",
         "npm run build (TEMP/TMP on D:\\rea-tmp)",
         "node scripts/drawer-jitter.mjs http://localhost:3101 (12/12 STABLE, CLS 0)",
-        "node scripts/smoke.mjs http://localhost:3101 twice in a row (411/411 both: 368 earlier with D1 re-anchored to the Share button, + R0-R18 Google Drive, 43 checks, against the in-memory Drive/GIS fake)"
+        "node scripts/smoke.mjs http://localhost:3101 twice in a row (411/411 both: 368 earlier with D1 re-anchored to the Share button, + R0-R18 Google Drive, 43 checks, against the in-memory Drive/GIS fake)",
+        "2026-12-20 OAuth client wiring: npm test 328/328; build with app/.env.local (client id inlined, no client secret in output); smoke 413/413 on 3101 (+R1 Workspace domain stated, +R2 hd hint)"
       ],
       "obligations": [
         "persist.autosave",
@@ -2711,6 +2791,32 @@
         "Uploaded font library not synced (only recently used fonts)",
         "No shared drives, no folder-level sharing UI",
         "Not exercised against real Google endpoints here (no OAuth client provisioned); verified with the in-memory Drive v3 / GIS fake"
+      ]
+    },
+    "B5B": {
+      "title": "Batch 5B: no dev badge, Canva-style Home dashboard + account popover, canvas element context menu",
+      "completed": "2026-12-20",
+      "spec": "specs/parity/batch5b-home-account-contextmenu.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (350/350: 328 earlier + 22 in tests/batch5b.test.ts)",
+        "npm run schema (specs/document.schema.json: optional alt + link added; schemaVersion stays 1; old documents still parse)",
+        "npm run build (TEMP/TMP on D:\\rea-tmp; no client secret in .next)",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (all transitions STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 twice in a row (449/449 both: 413 earlier + S0-S12 header / Home / account + M1-M7 context menu, against the in-memory Drive/GIS fake)"
+      ],
+      "obligations": [
+        "ui.no_dev_badge",
+        "home.dashboard",
+        "home.account_popover",
+        "ui.element_context_menu"
+      ],
+      "not_done": [
+        "Brand rail item opens the editor's Brand drawer (no separate Brand page); no Cora / Print / Dream Lab equivalents",
+        "Home shows the 24 most recent Drive designs; 'See all' opens Projects",
+        "Context menu: no Align / Position / Flip submenus and no multi-select specific items",
+        "Apply colours to page recolours text and shapes only (images, graphics and locked elements keep their colours)"
       ]
     }
   }

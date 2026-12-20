@@ -69,7 +69,12 @@ My Drive/
 - Binding: `localStorage["easel:drive:binding:v1"] = {docId, fileId, folderId, email}` restores "this tab's design is that Drive file" after a reload. It is dropped when the account differs or the doc id changes.
 - Refresh: a 401 triggers one silent `requestAccessToken({prompt: ""})`. If that fails, the state becomes `expired` and the media store falls back to local.
 - Sign-out flushes the pending save (up to 4 s), revokes the token through GIS, clears the session, binding and hint, and switches the media store back to local. The open design stays in this browser.
-- Configuration: `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is a Web OAuth client with this site as an authorised JavaScript origin. `NEXT_PUBLIC_GOOGLE_API_KEY` is optional, restricted to the Drive API and the site's referrer, and is used only to read files shared as "Anyone with the link".
+- Configuration (`app/.env.local`, git-ignored; template in `app/.env.example`):
+  - `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is a Web OAuth client. Every origin used (e.g. `http://localhost:3000`, `http://localhost:3101`) must be listed as an authorised JavaScript origin. The client **secret** is never used: the GIS token model is browser-only.
+  - `NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN` (optional, e.g. `kahanievents.in`) is sent as the GIS `hd` hint, so the chooser offers that domain's accounts. After sign-in, `about.user.emailAddress` is checked: another account gets "Easel is for @<domain> accounts…". Its token is revoked, and nothing is read or written in its Drive. Sign in, the Projects card and the tooltip name the domain. **This is UX only.** The real enforcement is the OAuth consent screen's *Internal* user type in Google Cloud, which lets only that Workspace organisation's accounts sign in.
+  - `NEXT_PUBLIC_GOOGLE_API_KEY` is optional, restricted to the Drive API and the site's referrer, and is used only to read files shared as "Anyone with the link".
+  - Runtime `window.__EASEL_GOOGLE__ = {clientId, apiKey, domain}` replaces the build-time values as a whole (`{}` = not configured). The smoke test uses this to stay hermetic when a real client id is built in.
+- GIS options are the documented ones: `login_hint` preselects the remembered account on Reconnect and silent refresh, and `hd` limits the chooser to the domain.
 
 ## 4. Interaction contracts
 

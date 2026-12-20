@@ -16,7 +16,7 @@ import { SearchBox, cx } from "../ui";
  */
 
 const previewCache = new Map<string, Page[]>();
-function previewPages(t: Template): Page[] {
+export function previewPages(t: Template): Page[] {
   let p = previewCache.get(t.id);
   if (!p) {
     p = t.build();
@@ -49,7 +49,7 @@ export async function applyTemplate(t: Template, which: ApplyWhich): Promise<voi
   }
 }
 
-function useTemplateFonts(templates: Template[]) {
+export function useTemplateFonts(templates: Template[]) {
   useEffect(() => {
     void loadDocumentFonts(templates.flatMap((t) => previewPages(t)));
   }, [templates]);

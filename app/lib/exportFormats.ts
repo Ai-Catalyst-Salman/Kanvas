@@ -502,7 +502,7 @@ export async function buildPptx(
           w: IN(el.width + pad * 2),
           h: IN(el.height + pad * 2),
           rotate: el.rotation,
-          altText: el.type === "chart" ? chartSummary(el).slice(0, 1000) : (el.name ?? el.type),
+          altText: el.alt ?? (el.type === "chart" ? chartSummary(el).slice(0, 1000) : (el.name ?? el.type)),
         });
       }
     }

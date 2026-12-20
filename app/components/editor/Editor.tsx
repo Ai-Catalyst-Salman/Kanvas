@@ -23,6 +23,10 @@ import { FONT_RECENTS_KEY, mergeFontRecents, parseFontRecents, serializeFontRece
 import { useDrive } from "@/store/drive";
 import { initDrive, watchDocument, watchUserData } from "./drive/driveRuntime";
 import { DriveDialogHost } from "./drive/DriveUI";
+import { useApp } from "@/store/app";
+import { Toaster } from "./Toaster";
+import { ElementContextMenu } from "./ContextMenu";
+import { HomeDashboard } from "../home/HomeDashboard";
 
 const VIEW_KEY = "easel:view:v1";
 
@@ -77,7 +81,13 @@ function useRecentsPersistence() {
  */
 function useDriveSync() {
   useEffect(() => {
-    void initDrive();
+    const landing = landingFromUrl();
+    if (landing === "home" || landing === "templates") useApp.getState().set({ view: "home", homeMode: landing });
+    void initDrive().then((r) => {
+      // Batch 5B: a reconnected session lands on Home, unless the user already started working or asked for the editor.
+      const untouched = !useEditor.getState().selectedIds.length && useApp.getState().view === "editor" && !useEditor.temporal.getState().pastStates.length;
+      if (r === "restored" && landing === null && untouched) useApp.getState().set({ view: "home", homeMode: "home" });
+    });
     const unDoc = watchDocument();
     const unUser = watchUserData();
     const onUnload = (e: BeforeUnloadEvent) => {
@@ -104,22 +114,32 @@ function useLocalAutosave() {
     // Fetch the web fonts the document uses (text re-measures once document.fonts is ready).
     void loadDocumentFonts(useEditor.getState().doc.pages);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const write = () => {
+      timer = undefined;
+      try {
+        localStorage.setItem(STORAGE_KEY, serializeDocument(useEditor.getState().doc));
+        useEditor.getState().setSaveState("saved");
+      } catch {
+        useEditor.getState().setSaveState("error");
+      }
+    };
     const unsub = useEditor.subscribe((s, prev) => {
       if (s.doc === prev.doc) return;
       useEditor.getState().setSaveState("saving");
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        try {
-          localStorage.setItem(STORAGE_KEY, serializeDocument(useEditor.getState().doc));
-          useEditor.getState().setSaveState("saved");
-        } catch {
-          useEditor.getState().setSaveState("error");
-        }
-      }, 600);
+      timer = setTimeout(write, 600);
     });
+    // Batch 5B: a reload / tab close right after opening or editing a design must not lose it (flush the pending write).
+    const flush = () => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      write();
+    };
+    window.addEventListener("pagehide", flush);
     return () => {
       unsub();
       clearTimeout(timer);
+      window.removeEventListener("pagehide", flush);
     };
   }, []);
 }
@@ -146,10 +166,21 @@ function useConsistency() {
   );
 }
 
+/**
+ * Batch 5B landing: `?view=home` opens Home; otherwise Home is the landing
+ * view once a stored Google session reconnects on load (signed-out visitors
+ * and direct editor links keep landing in the editor).
+ */
+function landingFromUrl(): "home" | "templates" | "editor" | null {
+  const q = new URLSearchParams(location.search).get("view");
+  return q === "home" || q === "templates" || q === "editor" ? q : null;
+}
+
 export default function Editor() {
   const showStrip = useEditor((s) => s.showStrip);
   const presenting = useEditor((s) => s.presenting);
   const gridView = useEditor((s) => s.gridView);
+  const view = useApp((s) => s.view);
   useShortcuts();
   useViewPrefs();
   useRecentsPersistence();
@@ -158,7 +189,8 @@ export default function Editor() {
   useConsistency();
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-neutral-100 text-neutral-900">
+    <>
+    <div inert={view === "home"} aria-hidden={view === "home" || undefined} className="flex h-dvh flex-col overflow-hidden bg-neutral-100 text-neutral-900">
       <a href="#canvas" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
         Skip to canvas
       </a>
@@ -183,7 +215,11 @@ export default function Editor() {
       </div>
       <BottomBar />
       {presenting && <PresentMode />}
-      <DriveDialogHost />
+      <ElementContextMenu />
     </div>
+    {view === "home" && <HomeDashboard />}
+    <DriveDialogHost />
+    <Toaster />
+    </>
   );
 }

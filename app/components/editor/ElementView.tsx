@@ -27,10 +27,34 @@ interface Props {
 }
 
 export const ElementView = memo(function ElementView({ el, interactive, editing = false, animTarget = false }: Props) {
+  // Batch 5B: alt text names the element for screen readers; links open from Present and /view (never from the editor or thumbnails).
+  const link = !interactive && animTarget && el.link && /^(https?:|mailto:|tel:)/i.test(el.link) ? el.link : undefined;
   return (
     <div
       data-element-id={interactive ? el.id : undefined}
       data-anim-id={animTarget ? el.id : undefined}
+      data-link={link}
+      role={link ? "link" : el.alt && el.type !== "text" ? "img" : undefined}
+      aria-label={link ? (el.alt ?? el.name ?? link) : el.type !== "text" ? el.alt : undefined}
+      tabIndex={link ? 0 : undefined}
+      onClick={
+        link
+          ? (e) => {
+              e.stopPropagation();
+              window.open(link, "_blank", "noopener,noreferrer");
+            }
+          : undefined
+      }
+      onKeyDown={
+        link
+          ? (e) => {
+              if (e.key === "Enter") {
+                e.stopPropagation();
+                window.open(link, "_blank", "noopener,noreferrer");
+              }
+            }
+          : undefined
+      }
       className="absolute"
       style={{
         left: el.x,
@@ -40,7 +64,7 @@ export const ElementView = memo(function ElementView({ el, interactive, editing 
         transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
         transformOrigin: el.type === "text" ? `50% ${el.height / 2}px` : "50% 50%",
         opacity: el.opacity,
-        cursor: interactive ? (el.locked ? "default" : editing ? "text" : "move") : undefined,
+        cursor: interactive ? (el.locked ? "default" : editing ? "text" : "move") : link ? "pointer" : undefined,
       }}
     >
       <ShadowWrap el={el}>

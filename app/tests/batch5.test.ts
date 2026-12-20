@@ -10,7 +10,7 @@ import { useBrand } from "@/store/brand";
 import { useDrive } from "@/store/drive";
 import { getMediaStore } from "@/lib/media";
 import { createKit, defaultBrandData, type BrandData } from "@/lib/brand";
-import { DESIGN_MIME, FOLDER_MIME, ROOT_FOLDER_NAME, googleConfig, isDriveId, viewUrl } from "@/lib/drive/config";
+import { DESIGN_MIME, FOLDER_MIME, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isDriveId, viewUrl } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, qs } from "@/lib/drive/client";
 import { DriveRepo, base64Url, designName } from "@/lib/drive/repo";
 import { AuthError, EXPIRY_MARGIN_MS, SESSION_KEY, readAccountHint, readSession, saveAccountHint, saveSession, sessionFromResponse } from "@/lib/drive/auth";
@@ -64,9 +64,17 @@ describe("config and auth", () => {
 
   it("reads runtime config and rejects malformed ids", () => {
     window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, apiKey: FAKE_API_KEY };
-    expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: FAKE_API_KEY });
-    window.__EASEL_GOOGLE__ = { clientId: "javascript:alert(1)", apiKey: "<x>" };
-    expect(googleConfig()).toEqual({ clientId: null, apiKey: null });
+    expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: FAKE_API_KEY, domain: null });
+    window.__EASEL_GOOGLE__ = { clientId: "javascript:alert(1)", apiKey: "<x>", domain: "evil.com/x" };
+    expect(googleConfig()).toEqual({ clientId: null, apiKey: null, domain: null });
+    window.__EASEL_GOOGLE__ = { clientId: ` ${FAKE_CLIENT_ID} `, domain: "@Example.ORG" };
+    expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: null, domain: "example.org" });
+    window.__EASEL_GOOGLE__ = {}; // runtime config replaces build-time values as a whole
+    expect(googleConfig().clientId).toBeNull();
+    expect(inAllowedDomain("a.b@Example.org", "example.org")).toBe(true);
+    expect(inAllowedDomain("a@notexample.org", "example.org")).toBe(false);
+    expect(inAllowedDomain("a@example.org.evil.com", "example.org")).toBe(false);
+    expect(inAllowedDomain("anyone@gmail.com", null)).toBe(true);
     expect(viewUrl("abc_DEF-123", "https://easel.test")).toBe("https://easel.test/view/abc_DEF-123");
     expect(isDriveId("abc_DEF-123")).toBe(true);
     expect(isDriveId("../etc")).toBe(false);
@@ -325,6 +333,36 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     expect(JSON.stringify({ ...localStorage })).not.toContain(FAKE_TOKEN);
   });
 
+  it("Workspace domain: hd + login_hint go to Google; other accounts are refused before any Drive write", async () => {
+    type Gis = { lastHd?: string; lastLoginHint?: string; revoked: string[] };
+    const gis = () => (window as unknown as { __FAKE_GIS__: Gis }).__FAKE_GIS__;
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.org" };
+    await rt.initDrive();
+    expect(useDrive.getState().domain).toBe("example.org");
+    useEditor.getState().addElement(createShape("rect", 1, 1));
+    await rt.signIn(); // the fake account is test.user@example.com
+    expect(gis().lastHd).toBe("example.org");
+    expect(useDrive.getState()).toMatchObject({ status: "signedOut", user: null, hint: null });
+    expect(useDrive.getState().authError).toMatch(/Easel is for @example\.org accounts/);
+    expect(fake.files.size).toBe(0); // no root folder, no design
+    expect(gis().revoked).toContain(FAKE_TOKEN);
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(getMediaStore().kind).toBe("local");
+
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
+    await rt.initDrive();
+    await rt.signIn();
+    expect(useDrive.getState().status).toBe("signedIn");
+    expect(gis().lastHd).toBe("example.com");
+    // Reconnect / silent refresh preselect the remembered account through login_hint.
+    fake.revokeToken(FAKE_TOKEN);
+    fake.addToken("renewed-token");
+    (window as unknown as { __FAKE_GIS__: { token: string } }).__FAKE_GIS__.token = "renewed-token";
+    useEditor.getState().addElement(createShape("ellipse", 2, 2));
+    expect(await rt.saveNow()).toBe(true);
+    expect(gis().lastLoginHint).toBe("test.user@example.com");
+  });
+
   it("autosave writes one file; later saves update it; changes during a save trigger exactly one more", async () => {
     await rt.signIn();
     useEditor.getState().addElement(createShape("rect", 10, 10));
@@ -340,6 +378,15 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     const patches = fake.calls.filter((c) => c.method === "PATCH" && c.path.includes(designs[0].id)).length;
     await rt.saveNow(); // unchanged: no request
     expect(fake.calls.filter((c) => c.method === "PATCH" && c.path.includes(designs[0].id)).length).toBe(patches);
+    // A title change renames the Drive file and refreshes open Projects lists; a content-only save doesn't.
+    const v0 = useDrive.getState().listVersion;
+    useEditor.getState().addElement(createShape("rect", 30, 30));
+    await rt.saveNow();
+    expect(useDrive.getState().listVersion).toBe(v0);
+    useEditor.getState().setTitle("Renamed by title");
+    await rt.saveNow();
+    expect(fake.files.get(designs[0].id)!.name).toBe("Renamed by title");
+    expect(useDrive.getState().listVersion).toBe(v0 + 1);
   });
 
   it("open loads the Drive copy with a fresh history; rename of the open design is one undo step", async () => {

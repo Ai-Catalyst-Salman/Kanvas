@@ -1,27 +1,25 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Cloud, CloudOff, FileImage, Folder, FolderPlus, HardDrive, Loader2, LogOut, RefreshCw, TriangleAlert, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Cloud, CloudOff, FileImage, Folder, FolderPlus, Loader2, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
+import { useApp } from "@/store/app";
 import type { DriveFile } from "@/lib/drive/client";
 import { describeDriveError } from "@/lib/drive/client";
 import { ROOT_FOLDER_NAME } from "@/lib/drive/config";
+// Initials for the account avatar (no remote photo: no third-party request from the top bar).
+import { initials } from "@/lib/home";
 import type { MenuItem } from "../ui";
 import { cx } from "../ui";
-import { createFolder, getRepo, moveFile, renameFile, saveAs, saveNow, signIn, signOut, switchAccount, trashFile } from "./driveRuntime";
+import { createFolder, getRepo, moveFile, renameFile, saveAs, saveNow, signIn, trashFile } from "./driveRuntime";
+import { AccountPopover, useDismiss } from "./AccountPopover";
 
 /** Open the Projects drawer (never toggles it closed, unlike clicking the rail tab). */
-export const showProjects = () => useEditor.setState({ railTab: "projects", drawerOpen: true, sidePanel: null, crop: null, drawing: false });
-
-/** Initials for the account avatar (no remote photo: no third-party request from the top bar). */
-const initials = (name: string) =>
-  name
-    .split(/[\s@._-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join("") || "?";
+export const showProjects = () => {
+  useApp.getState().set({ view: "editor", ctxMenu: null });
+  useEditor.setState({ railTab: "projects", drawerOpen: true, sidePanel: null, crop: null, drawing: false });
+};
 
 // ---------------------------------------------------------------- top bar: account badge
 
@@ -31,19 +29,11 @@ export function AccountBadge() {
   const user = useDrive((s) => s.user);
   const hint = useDrive((s) => s.hint);
   const authError = useDrive((s) => s.authError);
+  const domain = useDrive((s) => s.domain);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, ref, close);
 
   const btn = "inline-flex h-9 items-center justify-center gap-1.5 rounded-md text-sm font-medium";
   let body: React.ReactNode;
@@ -89,7 +79,11 @@ export function AccountBadge() {
         type="button"
         aria-label="Sign in with Google"
         disabled={off}
-        title={off ? "Google sign-in isn't set up for this site (missing OAuth client id). Designs stay in this browser." : (authError ?? "Sign in to save designs, uploads and brand kits to your Google Drive")}
+        title={
+          off
+            ? "Google sign-in isn't set up for this site (missing OAuth client id). Designs stay in this browser."
+            : (authError ?? `Sign in${domain ? ` with your @${domain} Google account` : ""} to save designs, uploads and brand kits to your Google Drive`)
+        }
         onClick={() => void signIn()}
         className={cx(btn, "w-full bg-white/15 px-3 hover:bg-white/25 disabled:opacity-50")}
       >
@@ -101,46 +95,7 @@ export function AccountBadge() {
   return (
     <div ref={ref} className="relative flex w-[112px] shrink-0 justify-end" data-drive-status={status}>
       {body}
-      {open && user && (
-        <div role="dialog" aria-label="Google account" className="absolute right-0 top-full z-[60] mt-2 w-72 rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900 shadow-2xl">
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-300 text-sm font-semibold">{initials(user.displayName || user.emailAddress)}</span>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{user.displayName}</p>
-              <p className="truncate text-xs text-neutral-500">{user.emailAddress}</p>
-            </div>
-          </div>
-          <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-neutral-50 px-2.5 py-2 text-xs text-neutral-600">
-            <HardDrive size={14} /> Saving to Google Drive › {ROOT_FOLDER_NAME}
-          </p>
-          <div className="mt-3 grid gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                showProjects();
-              }}
-              className="rounded-lg px-2.5 py-2 text-left text-sm hover:bg-neutral-100"
-            >
-              Open Projects
-            </button>
-            <button type="button" onClick={() => void switchAccount()} className="rounded-lg px-2.5 py-2 text-left text-sm hover:bg-neutral-100">
-              Use another account
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                void signOut();
-              }}
-              className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-700 hover:bg-red-50"
-            >
-              <LogOut size={15} /> Sign out
-            </button>
-          </div>
-          <p className="mt-2 text-[11px] leading-4 text-neutral-500">Signing out keeps a copy of the open design in this browser.</p>
-        </div>
-      )}
+      {open && user && <AccountPopover className="right-0 top-full mt-2" onClose={() => setOpen(false)} onNavigate={{ label: "Open Projects", run: showProjects, icon: "projects" }} />}
     </div>
   );
 }
@@ -235,6 +190,7 @@ function NameDialog({ label, field, initial, action, onClose }: { label: string;
     setError(null);
     try {
       if (d.kind === "rename") await renameFile(d.fileId, value);
+      else if (d.kind === "renameLocal") useEditor.getState().setTitle(value.trim().slice(0, 200));
       else if (d.kind === "saveAs") await saveAs(value);
       else if (d.kind === "newFolder") await createFolder(value, d.parentId);
       onClose();
@@ -403,7 +359,7 @@ export function DriveDialogHost() {
   const close = () => useDrive.getState().set({ dialog: null });
   if (!d) return null;
   if (d.kind === "move") return <MoveDialog fileId={d.fileId} name={d.name} isFolder={d.isFolder} fromFolderId={d.fromFolderId} onClose={close} />;
-  if (d.kind === "rename") return <NameDialog label={d.isFolder ? "Rename folder" : "Rename design"} field="Name" initial={d.name} action="Rename" onClose={close} />;
+  if (d.kind === "rename" || d.kind === "renameLocal") return <NameDialog label={d.kind === "rename" && d.isFolder ? "Rename folder" : "Rename design"} field="Name" initial={d.name} action="Rename" onClose={close} />;
   if (d.kind === "saveAs") return <NameDialog label="Make a copy" field="Name of the copy" initial={d.name} action="Save copy" onClose={close} />;
   return <NameDialog label="New folder" field="Folder name" initial="" action="Create folder" onClose={close} />;
 }

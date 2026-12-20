@@ -30,7 +30,7 @@ export interface AccountHint {
   name: string;
 }
 
-export type AuthErrorKind = "unconfigured" | "unavailable" | "popup_closed" | "popup_blocked" | "denied" | "scope";
+export type AuthErrorKind = "unconfigured" | "unavailable" | "popup_closed" | "popup_blocked" | "denied" | "scope" | "domain";
 
 export class AuthError extends Error {
   constructor(
@@ -57,6 +57,8 @@ export function describeAuthError(e: unknown): string {
       return "Google sign-in was denied.";
     case "scope":
       return "Easel needs permission to see and save the files it creates in your Google Drive. Tick the Drive box when signing in.";
+    case "domain":
+      return e.message;
   }
 }
 
@@ -71,7 +73,7 @@ interface TokenResponse {
 }
 
 interface TokenClient {
-  requestAccessToken(o?: { prompt?: string; hint?: string }): void;
+  requestAccessToken(o?: { prompt?: string; login_hint?: string }): void;
 }
 
 export interface GoogleOAuth2 {
@@ -80,7 +82,10 @@ export interface GoogleOAuth2 {
     scope: string;
     callback: (r: TokenResponse) => void;
     error_callback?: (e: { type?: string; message?: string }) => void;
-    hint?: string;
+    /** Preselects this account (skips the chooser when it is signed in). */
+    login_hint?: string;
+    /** Workspace domain hint: the chooser offers only that domain's accounts. */
+    hd?: string;
   }): TokenClient;
   hasGrantedAllScopes?(r: TokenResponse, ...scopes: string[]): boolean;
   revoke?(token: string, done?: () => void): void;
@@ -138,14 +143,15 @@ export function sessionFromResponse(r: TokenResponse, now = Date.now(), gis?: Go
  * Ask GIS for an access token. `prompt: ""` reuses an existing grant (the
  * popup closes by itself); "consent" / "select_account" force the chooser.
  */
-export async function requestToken(clientId: string | null, o: { prompt?: "" | "consent" | "select_account"; hint?: string } = {}): Promise<DriveSession> {
+export async function requestToken(clientId: string | null, o: { prompt?: "" | "consent" | "select_account"; hint?: string; domain?: string | null } = {}): Promise<DriveSession> {
   if (!clientId) throw new AuthError("unconfigured", "Missing client id");
   const gis = await loadGis();
   return new Promise<DriveSession>((resolve, reject) => {
     const client = gis.initTokenClient({
       client_id: clientId,
       scope: DRIVE_SCOPE,
-      hint: o.hint,
+      login_hint: o.hint,
+      hd: o.domain ?? undefined,
       callback: (r) => {
         try {
           resolve(sessionFromResponse(r, Date.now(), gis));
@@ -155,7 +161,7 @@ export async function requestToken(clientId: string | null, o: { prompt?: "" | "
       },
       error_callback: (e) => reject(new AuthError(e?.type === "popup_failed_to_open" ? "popup_blocked" : e?.type === "popup_closed" ? "popup_closed" : "unavailable", e?.message || "Sign-in failed")),
     });
-    client.requestAccessToken({ prompt: o.prompt ?? "", hint: o.hint });
+    client.requestAccessToken({ prompt: o.prompt ?? "", login_hint: o.hint });
   });
 }
 

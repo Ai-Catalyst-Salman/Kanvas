@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useActivePage, useEditor, getActivePage } from "@/store/editor";
+import { openElementMenu } from "./ContextMenu";
 import { PageView } from "./PageView";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { stageApi } from "./stageApi";
@@ -525,6 +526,7 @@ export function Stage() {
         style={showRulers ? { marginLeft: RULER, marginTop: RULER } : undefined}
         onDragOver={onDragOver}
         onDrop={onDrop}
+        onContextMenu={openElementMenu}
         onPointerDown={(e) => {
           // Clicking the grey area outside the page clears the selection.
           if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.stageBackdrop) {
