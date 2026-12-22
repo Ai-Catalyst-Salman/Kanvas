@@ -24,6 +24,7 @@ import { useDrive } from "@/store/drive";
 import { initDrive, watchDocument, watchUserData } from "./drive/driveRuntime";
 import { DriveDialogHost } from "./drive/DriveUI";
 import { useApp } from "@/store/app";
+import { persistElementsPrefs } from "@/store/elements";
 import { Toaster } from "./Toaster";
 import { ElementContextMenu } from "./ContextMenu";
 import { HomeDashboard } from "../home/HomeDashboard";
@@ -63,7 +64,9 @@ function useRecentsPersistence() {
     } catch {
       /* storage unavailable */
     }
-    return useEditor.subscribe((s, prev) => {
+    // Batch 6A: starred Elements + recent element searches (signed-out fallback; Drive merges on sign-in).
+    const unElements = persistElementsPrefs();
+    const unRecents = useEditor.subscribe((s, prev) => {
       try {
         if (s.recents !== prev.recents) localStorage.setItem(RECENTS_STORAGE_KEY, serializeRecents(s.recents));
         if (s.recentFonts !== prev.recentFonts) localStorage.setItem(FONT_RECENTS_KEY, serializeFontRecents(s.recentFonts));
@@ -71,6 +74,10 @@ function useRecentsPersistence() {
         /* quota / private mode: recents stay in memory */
       }
     });
+    return () => {
+      unElements();
+      unRecents();
+    };
   }, []);
 }
 

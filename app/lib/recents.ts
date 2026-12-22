@@ -46,6 +46,8 @@ const PayloadSchema = z.discriminatedUnion("kind", [
 ]);
 
 const ItemSchema = z.object({ key: str(200), label: str(200), payload: PayloadSchema });
+/** Batch 6A: starred elements reuse the same validated item shape. */
+export const RecentItemSchema = ItemSchema;
 
 const EnvelopeSchema = z.object({
   version: z.literal(1),

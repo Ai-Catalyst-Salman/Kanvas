@@ -1,7 +1,8 @@
 "use client";
 
 import { getSelectedElements, useEditor } from "@/store/editor";
-import type { EditorElement, TextEffectKind, TextElement } from "@/lib/schema";
+import type { EditorElement, ShapeElement, TextEffectKind, TextElement } from "@/lib/schema";
+import { defaultShapeText } from "@/lib/shapeStyle";
 import { makeEffect } from "@/lib/schema";
 import { ensureFontKnown, fontStack, hasBold, hasItalic, loadFont, nearestWeight, primaryFamily, stepFontSize } from "@/lib/fonts";
 import { applyTextCase, type TextCase } from "@/lib/textCase";
@@ -13,6 +14,9 @@ import { setListType, type ListType } from "@/lib/lists";
  */
 
 export const selectedText = (): TextElement[] => getSelectedElements().filter((e): e is TextElement => e.type === "text");
+
+/** Batch 6S: shapes / lines whose typed text the font drawer restyles. */
+export const selectedShapeText = (): ShapeElement[] => getSelectedElements().filter((e): e is ShapeElement => e.type === "shape" && (!!e.text || useEditor.getState().editingId === e.id));
 
 /** Slider drags: one history step from pointer-down to pointer-up (wherever it ends). */
 export function sliderGesture(phase: "begin" | "end") {
@@ -57,22 +61,31 @@ export function applyColor(color: string, opts?: { coalesce?: string }) {
 /** Load a Google font, then apply it (optionally a specific weight) to the selected text in one step. */
 export async function applyFont(family: string, weight?: number) {
   const targets = selectedText();
-  if (!targets.length) return;
+  const shapes = selectedShapeText();
+  if (!targets.length && !shapes.length) return;
   await ensureFontKnown(family); // Batch 4E-3: extended-catalogue families need the manifest for their fallback/weights
   const stack = fontStack(family);
-  await Promise.all(targets.map((t) => loadFont(stack, nearestWeight(stack, weight ?? t.fontWeight), t.italic && hasItalic(stack))));
-  const ids = targets.map((t) => t.id);
+  await Promise.all([
+    ...targets.map((t) => loadFont(stack, nearestWeight(stack, weight ?? t.fontWeight), t.italic && hasItalic(stack))),
+    ...shapes.map((sh) => loadFont(stack, nearestWeight(stack, weight ?? sh.text?.fontWeight ?? 400), !!sh.text?.italic && hasItalic(stack))),
+  ]);
+  const ids = [...targets, ...shapes].map((t) => t.id);
   const s = useEditor.getState();
   s.setFontPreview(null);
-  s.updateElements(ids, (e) =>
-    e.type === "text"
-      ? {
-          fontFamily: stack,
-          fontWeight: weight ?? (hasBold(stack) || e.fontWeight < 600 ? nearestWeight(stack, e.fontWeight) : nearestWeight(stack, 400)),
-          italic: e.italic && hasItalic(stack),
-        }
-      : {},
-  );
+  s.updateElements(ids, (e) => {
+    if (e.type === "text")
+      return {
+        fontFamily: stack,
+        fontWeight: weight ?? (hasBold(stack) || e.fontWeight < 600 ? nearestWeight(stack, e.fontWeight) : nearestWeight(stack, 400)),
+        italic: e.italic && hasItalic(stack),
+      };
+    // Batch 6S: text inside a shape / line label (one step together with any text elements).
+    if (e.type === "shape") {
+      const t = e.text ?? defaultShapeText(e);
+      return { text: { ...t, fontFamily: stack, fontWeight: weight ?? nearestWeight(stack, t.fontWeight), italic: t.italic && hasItalic(stack) } };
+    }
+    return {};
+  });
   s.pushRecentFont({ family: primaryFamily(stack), ...(weight ? { weight } : {}) });
 }
 
@@ -107,11 +120,25 @@ export async function applyPairing(heading: string, body: string, headingWeight:
 /** Batch 4E-2: change the weight (and optionally italic) of the selected text's current font. */
 export async function applyFontStyle(weight: number, italic?: boolean) {
   const targets = selectedText();
-  if (!targets.length) return;
-  await Promise.all(targets.map((t) => loadFont(t.fontFamily, nearestWeight(t.fontFamily, weight), (italic ?? t.italic) && hasItalic(t.fontFamily))));
+  const shapes = selectedShapeText();
+  if (!targets.length && !shapes.length) return;
+  await Promise.all([
+    ...targets.map((t) => loadFont(t.fontFamily, nearestWeight(t.fontFamily, weight), (italic ?? t.italic) && hasItalic(t.fontFamily))),
+    ...shapes.map((sh) => {
+      const t = sh.text ?? defaultShapeText(sh);
+      return loadFont(t.fontFamily, nearestWeight(t.fontFamily, weight), (italic ?? t.italic) && hasItalic(t.fontFamily));
+    }),
+  ]);
   useEditor.getState().updateElements(
-    targets.map((t) => t.id),
-    (e) => (e.type === "text" ? { fontWeight: nearestWeight(e.fontFamily, weight), italic: (italic ?? e.italic) && hasItalic(e.fontFamily) } : {}),
+    [...targets, ...shapes].map((t) => t.id),
+    (e) => {
+      if (e.type === "text") return { fontWeight: nearestWeight(e.fontFamily, weight), italic: (italic ?? e.italic) && hasItalic(e.fontFamily) };
+      if (e.type === "shape") {
+        const t = e.text ?? defaultShapeText(e);
+        return { text: { ...t, fontWeight: nearestWeight(t.fontFamily, weight), italic: (italic ?? t.italic) && hasItalic(t.fontFamily) } };
+      }
+      return {};
+    },
   );
 }
 

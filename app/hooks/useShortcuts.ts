@@ -225,7 +225,8 @@ export function useShortcuts() {
           break;
         case "Enter": {
           const sel = getSelectedElements();
-          if (sel.length === 1 && sel[0].type === "text" && !sel[0].locked) {
+          // Batch 6S: Enter also types inside a selected shape / labels a line.
+          if (sel.length === 1 && !sel[0].locked && (sel[0].type === "text" || (sel[0].type === "shape" && sel[0].shape !== "divider"))) {
             e.preventDefault();
             s.setEditing(sel[0].id);
           }

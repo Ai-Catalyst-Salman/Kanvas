@@ -1,19 +1,20 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
-import { ArrowLeft, Table2 } from "lucide-react";
+import { Table2 } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { CHART_CATEGORIES, type ChartCategory } from "@/lib/chart";
-import { CHART_PRESETS, drawerItems, searchPresets, type ChartPreset } from "@/lib/chartCatalog";
+import { drawerItems, searchPresets, type ChartPreset } from "@/lib/chartCatalog";
 import { createChartFromPreset } from "@/lib/factory";
 import { ChartView } from "../DataViews";
-import { SearchBox, SectionTitle, cx } from "../ui";
+import { SectionTitle, cx } from "../ui";
 import { dragProps, insertAtCenter } from "./insert";
+import { InfoTile } from "./elements/InfoTile";
 
 /**
- * Elements › Charts (batch 4B-2): a compact row on the Elements root and a
- * categorised "← Charts" library with search, Start with data, and per
- * category See all (which adds themed design variants).
+ * Elements › Charts (batch 4B-2, drill-down since 6A/6R): the categorised
+ * chart library with search, Start with data, and per category See all
+ * (which adds themed design variants).
  */
 
 /** Mini SVG preview: the real renderer with labels off at thumbnail size. */
@@ -45,10 +46,11 @@ export const ChartThumb = memo(function ChartThumb({ preset, theme = "classic", 
   );
 });
 
-function ChartTile({ preset, theme, label }: { preset: ChartPreset; theme: string; label: string }) {
+export function ChartTile({ preset, theme, label, fill }: { preset: ChartPreset; theme: string; label: string; fill?: boolean }) {
   const payload = { kind: "chart" as const, chartType: preset.chartType, preset: preset.id, theme };
   const recent = { key: `chart:${preset.id}:${theme}`, label: `${preset.label} chart` };
   return (
+    <InfoTile itemKey={recent.key} className={fill ? "h-full" : "shrink-0"}>
     <button
       type="button"
       aria-label={`Add ${label} chart`}
@@ -57,38 +59,14 @@ function ChartTile({ preset, theme, label }: { preset: ChartPreset; theme: strin
       data-chart-theme={theme}
       onClick={() => void insertAtCenter(payload, recent)}
       {...dragProps(payload, recent)}
-      className="flex w-[84px] shrink-0 flex-col items-center gap-1 rounded-lg p-1.5 text-[11px] leading-tight text-neutral-600 hover:bg-neutral-100"
+      className={cx("flex shrink-0 flex-col items-center gap-1 rounded-lg p-1.5 text-[11px] leading-tight text-neutral-600 hover:bg-neutral-100", fill ? "h-full w-full" : "w-[84px]")}
     >
       <span className="flex h-[54px] w-[76px] items-center justify-center rounded-md bg-neutral-50">
         <ChartThumb preset={preset} theme={theme} />
       </span>
       <span className="line-clamp-2 text-center">{preset.label}</span>
     </button>
-  );
-}
-
-/** Root of the Elements drawer: one tile per category, scrolling sideways, plus See all. */
-export function ChartsSection({ onSeeAll }: { onSeeAll: () => void }) {
-  const firsts = CHART_CATEGORIES.map((c) => CHART_PRESETS.find((p) => p.category === c.id)!).filter(Boolean);
-  return (
-    <section aria-label="Charts">
-      <SectionTitle
-        action={
-          <button type="button" className="text-xs font-medium text-neutral-600 hover:text-neutral-900" onClick={onSeeAll}>
-            See all
-          </button>
-        }
-      >
-        Charts
-      </SectionTitle>
-      <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="list" aria-label="Chart types">
-        {firsts.map((p) => (
-          <div role="listitem" key={p.id}>
-            <ChartTile preset={p} theme="classic" label={p.label} />
-          </div>
-        ))}
-      </div>
-    </section>
+    </InfoTile>
   );
 }
 
@@ -122,8 +100,8 @@ function CategorySection({ id, label }: { id: ChartCategory; label: string }) {
 }
 
 /** Chart presets matching a query (Elements search results). */
-export function ChartResults({ query, limit }: { query: string; limit?: number }) {
-  const hits = useMemo(() => searchPresets(query), [query]);
+export function ChartResults({ query, limit, keep }: { query: string; limit?: number; keep?: (key: string) => boolean }) {
+  const hits = useMemo(() => searchPresets(query).filter((p) => !keep || keep(`chart:${p.id}:classic`)), [query, keep]);
   if (!hits.length) return null;
   return (
     <div className="grid grid-cols-3 gap-1">
@@ -134,24 +112,7 @@ export function ChartResults({ query, limit }: { query: string; limit?: number }
   );
 }
 
-export const chartHitCount = (query: string) => searchPresets(query).length;
-
-/** The "← Charts" library view. */
-export function ChartLibrary({ onBack }: { onBack: () => void }) {
-  const [query, setQuery] = useState("");
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <button type="button" aria-label="Go back" onClick={onBack} className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-neutral-100">
-          <ArrowLeft size={18} />
-        </button>
-        <h3 className="text-sm font-semibold">Charts</h3>
-      </div>
-      <SearchBox label="Search charts" value={query} onChange={setQuery} />
-      <ChartLibraryBody query={query} />
-    </div>
-  );
-}
+export const chartHitCount = (query: string, keep?: (key: string) => boolean) => searchPresets(query).filter((p) => !keep || keep(`chart:${p.id}:classic`)).length;
 
 /** Start with data + categories (or results for `query`): the Charts library body. */
 export function ChartLibraryBody({ query }: { query: string }) {

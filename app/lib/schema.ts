@@ -162,6 +162,8 @@ export const ShapeKind = z.enum([
   "star",
   "speechBubble",
   "divider",
+  // Batch 6S: a procedural library shape (geometry from lib/shapeLibrary by `preset`).
+  "custom",
 ]);
 
 export const GradientSchema = z.object({
@@ -174,7 +176,32 @@ export const GradientSchema = z.object({
     .max(8),
 });
 
-export const LineCap = z.enum(["none", "arrow", "circle", "square", "diamond"]);
+/**
+ * Line ends. arrow / circle / square / diamond are the filled originals;
+ * Batch 6S adds open-arrow, bar and the hollow circle / square.
+ */
+export const LineCap = z.enum(["none", "arrow", "circle", "square", "diamond", "open-arrow", "bar", "circle-hollow", "square-hollow"]);
+
+/** Batch 6S: text typed inside a shape (or a line's label badge). */
+export const ShapeTextSchema = z.object({
+  html: z.string().max(20000),
+  fontFamily: z.string().default("Inter, system-ui, sans-serif"),
+  fontSize: z.number().min(1).max(1000).default(32),
+  fontWeight: z.number().min(100).max(900).default(400),
+  italic: z.boolean().default(false),
+  underline: z.boolean().default(false),
+  color: color.default("#111827"),
+  align: z.enum(["left", "center", "right"]).default("center"),
+  valign: z.enum(["top", "middle", "bottom"]).default("middle"),
+});
+
+/** Batch 6S: line endpoints as fractions of the element box (absent = left-middle to right-middle). */
+export const LineEndpointsSchema = z.object({
+  x1: z.number().min(0).max(1),
+  y1: z.number().min(0).max(1),
+  x2: z.number().min(0).max(1),
+  y2: z.number().min(0).max(1),
+});
 
 export const ShapeElementSchema = BaseElement.extend({
   type: z.literal("shape"),
@@ -184,7 +211,8 @@ export const ShapeElementSchema = BaseElement.extend({
   gradient: GradientSchema.optional(),
   stroke: color.default("transparent"),
   strokeWidth: z.number().min(0).default(0),
-  strokeDash: z.enum(["solid", "dashed", "dotted"]).default("solid"),
+  /** "dashed" is the original dash; Batch 6S adds the border popover's long / short dash. */
+  strokeDash: z.enum(["solid", "dashed", "dotted", "long-dash", "short-dash"]).default("solid"),
   cornerRadius: z.number().min(0).default(0),
   /** polygon */
   sides: z.number().int().min(3).max(12).default(6),
@@ -194,6 +222,16 @@ export const ShapeElementSchema = BaseElement.extend({
   /** line */
   startCap: LineCap.default("none"),
   endCap: LineCap.default("none"),
+  // Batch 6S (all optional, additive)
+  /** Library geometry id for `shape: "custom"`. */
+  preset: z.string().max(64).optional(),
+  /** Corner rounding 0–100 % for polygons, stars and library shapes (rects keep cornerRadius px). */
+  rounding: z.number().min(0).max(100).optional(),
+  flipX: z.boolean().optional(),
+  flipY: z.boolean().optional(),
+  text: ShapeTextSchema.optional(),
+  lineType: z.enum(["straight", "elbow", "curved"]).optional(),
+  endpoints: LineEndpointsSchema.optional(),
 });
 
 // ---------------------------------------------------------------- images
@@ -619,6 +657,8 @@ export type TextEffectKind = TextEffect["kind"];
 export type Gradient = z.infer<typeof GradientSchema>;
 export type TextElement = z.infer<typeof TextElementSchema>;
 export type ShapeElement = z.infer<typeof ShapeElementSchema>;
+export type ShapeText = z.infer<typeof ShapeTextSchema>;
+export type LineEndpoints = z.infer<typeof LineEndpointsSchema>;
 export type ImageElement = z.infer<typeof ImageElementSchema>;
 export type SvgElement = z.infer<typeof SvgElementSchema>;
 export type PathElement = z.infer<typeof PathElementSchema>;

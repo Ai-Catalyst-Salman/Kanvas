@@ -1,4 +1,5 @@
 import type { EditorElement, ImageElement, Page } from "./schema";
+import { isLineLike } from "./shapes";
 
 /**
  * Batch 5B: canvas right-click menu. Pure model + placement + the page
@@ -38,7 +39,7 @@ export interface CtxItem {
 }
 
 export interface CtxGroup {
-  id: "edit" | "layer" | "element" | "image";
+  id: "edit" | "layer" | "element" | "image" | "shape";
   label: string;
   items: CtxItem[];
 }
@@ -94,6 +95,10 @@ export function contextMenuModel(selection: EditorElement[], o: { canPaste: bool
         { id: "info", label: "Info" },
       ],
     });
+  }
+  // Batch 6S: a single shape or line downloads exactly as drawn (fill, border, rounding, text, ends, line type).
+  if (single?.type === "shape") {
+    groups.push({ id: "shape", label: isLineLike(single.shape) ? "Line" : "Shape", items: [{ id: "download", label: "Download selection" }] });
   }
   return groups;
 }

@@ -259,11 +259,27 @@ export function findFont(stackOrFamily: string): FontDef | undefined {
  */
 export async function ensureFontsKnown(pages: { elements: { type: string }[] }[]): Promise<void> {
   for (const p of pages)
-    for (const e of p.elements as { type: string; fontFamily?: string }[])
-      if (e.type === "text" && e.fontFamily && needsManifest(e.fontFamily)) {
+    for (const e of p.elements)
+      if (textFacesOf(e).some((f) => needsManifest(f.fontFamily))) {
         await loadFontManifest();
         return;
       }
+}
+
+export interface TextFace {
+  fontFamily: string;
+  fontWeight: number;
+  italic: boolean;
+  html: string;
+  uppercase: boolean;
+}
+
+/** Batch 6S: the text an element carries — text elements, and text typed inside shapes / line labels. */
+export function textFacesOf(e: { type: string }): TextFace[] {
+  const t = e as { type: string; fontFamily?: string; fontWeight?: number; italic?: boolean; html?: string; uppercase?: boolean; text?: { html: string; fontFamily: string; fontWeight: number; italic: boolean } };
+  if (t.type === "text" && t.fontFamily) return [{ fontFamily: t.fontFamily, fontWeight: t.fontWeight ?? 400, italic: !!t.italic, html: t.html ?? "", uppercase: !!t.uppercase }];
+  if (t.type === "shape" && t.text?.html && t.text.fontFamily) return [{ fontFamily: t.text.fontFamily, fontWeight: t.text.fontWeight ?? 400, italic: !!t.text.italic, html: t.text.html, uppercase: false }];
+  return [];
 }
 
 const needsManifest = (stack: string) => !findFont(stack) && !shadowed.has(primaryFamily(stack).toLowerCase());
@@ -421,10 +437,10 @@ export async function loadFont(stack: string, weight = 400, italic = false): Pro
 export async function loadDocumentFonts(pages: { elements: { type: string }[] }[]): Promise<void> {
   const wanted = new Map<string, { stack: string; weight: number; italic: boolean }>();
   for (const p of pages)
-    for (const e of p.elements as { type: string; fontFamily?: string; fontWeight?: number; italic?: boolean }[])
-      if (e.type === "text" && e.fontFamily) {
-        const key = `${e.fontFamily}|${e.fontWeight}|${e.italic}`;
-        wanted.set(key, { stack: e.fontFamily, weight: e.fontWeight ?? 400, italic: !!e.italic });
+    for (const e of p.elements)
+      for (const f of textFacesOf(e)) {
+        const key = `${f.fontFamily}|${f.fontWeight}|${f.italic}`;
+        wanted.set(key, { stack: f.fontFamily, weight: f.fontWeight, italic: f.italic });
       }
   await Promise.all([...wanted.values()].map((w) => loadFont(w.stack, w.weight, w.italic)));
 }

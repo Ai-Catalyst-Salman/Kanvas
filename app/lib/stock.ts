@@ -40,6 +40,12 @@ export interface StockIcon {
   set: string;
   url: string;
   credit: MediaCredit;
+  /**
+   * Batch 0: the icon's SVG markup (unsanitized: callers sanitize), fetched with
+   * the search in one batched request per icon set. Tiles render it and inserts
+   * use it directly, so a result page costs a few requests instead of one per icon.
+   */
+  svg?: string;
 }
 
 export interface StockResult<T> {
@@ -315,15 +321,31 @@ class StockError extends Error {
   }
 }
 
+/** Batch 0: the reason the panel passes when a newer query (or unmount) supersedes a request. */
+export function supersededReason(): DOMException {
+  return new DOMException("Superseded by a newer stock request", "AbortError");
+}
+
+/** True for a cancellation (caller abort): never shown to the user, never logged. */
+export function isAbortError(e: unknown): boolean {
+  return typeof e === "object" && e !== null && (e as { name?: unknown }).name === "AbortError";
+}
+
+const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+
+/**
+ * GET JSON with a timeout, the caller's cancellation and a shared 429 cooldown.
+ * A caller abort rejects with the caller's reason (an AbortError the hooks
+ * swallow); every other failure becomes a StockError status.
+ */
 async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
   if (Date.now() < rateLimitedUntil) throw new StockError("rate-limited");
-  if (typeof navigator !== "undefined" && navigator.onLine === false) throw new StockError("offline");
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  const onAbort = () => ctrl.abort();
-  signal?.addEventListener("abort", onAbort);
+  if (isOffline()) throw new StockError("offline");
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    const res = await fetch(url, { signal: ctrl.signal, credentials: "omit", referrerPolicy: "no-referrer" });
+    const res = await fetch(url, { signal: combined, credentials: "omit", referrerPolicy: "no-referrer" });
     if (res.status === 429) {
       rateLimitedUntil = Date.now() + COOLDOWN_MS;
       throw new StockError("rate-limited");
@@ -331,12 +353,11 @@ async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
     if (!res.ok) throw new StockError("error");
     return await res.json();
   } catch (e) {
-    if (signal?.aborted) throw e;
+    if (signal?.aborted) throw signal.reason ?? e;
     if (e instanceof StockError) throw e;
-    throw new StockError(ctrl.signal.aborted ? "error" : "offline");
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
+    // A timeout, or a network / CORS failure while online (a provider's 429 page carries no CORS
+    // headers, so the browser reports it as a TypeError): the service is unavailable, not the user offline.
+    throw new StockError(isOffline() ? "offline" : "error");
   }
 }
 
@@ -423,12 +444,70 @@ export async function searchPhotos(query: string, page = 1, signal?: AbortSignal
     cache.set(key, out);
     return out;
   } catch (e) {
-    if (signal?.aborted) throw e;
+    if (signal?.aborted) throw signal.reason ?? e;
     return { items: curated.length ? curated : curatedPhotos(), status: statusOf(e), hasMore: false };
   }
 }
 
-/** Icon search through Iconify (the panel falls back to the bundled icon set). */
+// Iconify icon-set JSON (GET /{prefix}.json?icons=a,b): bodies + view boxes for many icons in one response.
+const IconifyIconData = z.object({ body: z.string(), width: z.number().optional(), height: z.number().optional(), left: z.number().optional(), top: z.number().optional() });
+const IconifyIconSet = z.object({
+  prefix: z.string(),
+  icons: z.record(z.string(), IconifyIconData),
+  aliases: z.record(z.string(), z.object({ parent: z.string() }).passthrough()).optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  left: z.number().optional(),
+  top: z.number().optional(),
+});
+
+/** Batch 0: how many icon names go into one icon-set request (keeps URLs short). */
+export const ICON_BATCH = 48;
+
+/** Full `<svg>` markup per icon name from an Iconify icon-set response (aliases resolved to their parent). */
+export function parseIconSet(json: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const r = IconifyIconSet.safeParse(json);
+  if (!r.success) return out;
+  const set = r.data;
+  const render = (name: string, depth = 0): string | null => {
+    const icon = set.icons[name];
+    if (icon) {
+      const w = icon.width ?? set.width ?? 16;
+      const h = icon.height ?? set.height ?? 16;
+      const l = icon.left ?? set.left ?? 0;
+      const t = icon.top ?? set.top ?? 0;
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${l} ${t} ${w} ${h}">${icon.body}</svg>`;
+    }
+    const alias = set.aliases?.[name];
+    return alias && depth < 4 ? render(alias.parent, depth + 1) : null;
+  };
+  for (const name of [...Object.keys(set.icons), ...Object.keys(set.aliases ?? {})]) {
+    const svg = render(name);
+    if (svg && svg.length <= 200_000) out.set(name, svg);
+  }
+  return out;
+}
+
+/** The batched icon-set URLs for a result list: one per prefix (per ICON_BATCH names). */
+export function iconSetUrls(ids: string[]): string[] {
+  const byPrefix = new Map<string, string[]>();
+  for (const id of ids) {
+    const [prefix, name] = id.split(":");
+    byPrefix.set(prefix, [...(byPrefix.get(prefix) ?? []), name]);
+  }
+  const urls: string[] = [];
+  for (const [prefix, names] of byPrefix)
+    for (let i = 0; i < names.length; i += ICON_BATCH) urls.push(`${ICONIFY_API}/${prefix}.json?${new URLSearchParams({ icons: names.slice(i, i + ICON_BATCH).join(",") })}`);
+  return urls;
+}
+
+/**
+ * Icon search through Iconify (the panel falls back to the bundled icon set).
+ * Batch 0: the markup comes with the results (one request per icon set), instead
+ * of one SVG request per tile, which tripped Iconify's per-IP rate limit; its
+ * text/plain 429 pages were then blocked by the browser (ORB) and the tiles stayed empty.
+ */
 export async function searchIcons(query: string, signal?: AbortSignal): Promise<StockResult<StockIcon>> {
   const q = query.trim();
   if (!q) return { items: [], status: "ok", hasMore: false };
@@ -436,14 +515,27 @@ export async function searchIcons(query: string, signal?: AbortSignal): Promise<
   const hit = cache.get(key) as StockResult<StockIcon> | undefined;
   if (hit) return hit;
   try {
-    const items = parseIconify(await getJson(`${ICONIFY_API}/search?${new URLSearchParams({ query: q, limit: "64" })}`, signal));
+    const found = parseIconify(await getJson(`${ICONIFY_API}/search?${new URLSearchParams({ query: q, limit: "64" })}`, signal));
+    const urls = iconSetUrls(found.map((i) => i.id));
+    const sets = await Promise.all(urls.map((u) => getJson(u, signal).then(parseIconSet)));
+    const markup = new Map<string, string>();
+    sets.forEach((m, i) => {
+      const prefix = new URL(urls[i]).pathname.slice(1).replace(/\.json$/, "");
+      for (const [name, svg] of m) markup.set(`${prefix}:${name}`, svg);
+    });
+    const items = found.filter((i) => markup.has(i.id)).map((i) => ({ ...i, svg: markup.get(i.id) }));
     const out = { items, status: "ok" as const, hasMore: false };
     cache.set(key, out);
     return out;
   } catch (e) {
-    if (signal?.aborted) throw e;
+    if (signal?.aborted) throw signal.reason ?? e;
     return { items: [], status: statusOf(e), hasMore: false };
   }
+}
+
+/** A user-initiated retry: lift the shared 429 cooldown (one request, never a loop). */
+export function clearStockCooldown() {
+  rateLimitedUntil = 0;
 }
 
 /** Test hook: forget cached results and any rate-limit cooldown. */
@@ -509,6 +601,21 @@ export async function resolveStockPhoto(p: StockPhoto, signal?: AbortSignal): Pr
   throw new Error("This image could not be downloaded. Try another one.");
 }
 
+/**
+ * Batch 0: what a photo tile tries, in order: the thumbnail with CORS (so drag
+ * can snapshot it), the thumbnail without CORS, then the full image. When all
+ * fail the tile says so instead of showing a broken image.
+ */
+export function tileSources(photo: Pick<StockPhoto, "thumb" | "full">): { src: string; cors: boolean }[] {
+  if (photo.thumb.startsWith("data:")) return [{ src: photo.thumb, cors: false }];
+  const out = [
+    { src: photo.thumb, cors: true },
+    { src: photo.thumb, cors: false },
+  ];
+  if (photo.full !== photo.thumb && /^https:\/\//i.test(photo.full)) out.push({ src: photo.full, cors: false });
+  return out;
+}
+
 /** Synchronous snapshot of a loaded (CORS-clean) tile image, for drag & drop. Null if tainted. */
 export function snapshotImage(img: HTMLImageElement): { src: string; width: number; height: number } | null {
   if (!img.complete || !img.naturalWidth) return null;
@@ -526,8 +633,9 @@ export function snapshotImage(img: HTMLImageElement): { src: string; width: numb
   }
 }
 
-/** Fetch an Iconify SVG as text (sanitized by the caller with DOMPurify). */
+/** An Iconify SVG as text (sanitized by the caller with DOMPurify): the markup that came with the search, else one fetch. */
 export async function fetchIconSvg(icon: StockIcon, signal?: AbortSignal): Promise<string> {
+  if (icon.svg) return icon.svg;
   if (!icon.url.startsWith(`${ICONIFY_API}/`)) throw new Error("Unexpected icon source.");
   const res = await fetch(icon.url, { credentials: "omit", referrerPolicy: "no-referrer", signal });
   if (!res.ok) throw new Error("Icon could not be downloaded.");

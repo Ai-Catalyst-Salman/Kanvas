@@ -39,6 +39,8 @@ export const SETTINGS_FILES = {
   brand: "brand-kits.json",
   recents: "recents.json",
   fontRecents: "font-recents.json",
+  /** Batch 6A: starred Elements (written once there is something to store). */
+  starred: "starred-elements.json",
 } as const;
 export type SettingsKey = keyof typeof SETTINGS_FILES;
 

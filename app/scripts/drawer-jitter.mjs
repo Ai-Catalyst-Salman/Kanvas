@@ -11,7 +11,12 @@ await page.goto(BASE);
 await page.evaluate(() => localStorage.clear());
 await page.reload();
 await page.getByRole("banner").waitFor();
+// Batch 6R: the landing view is search + the 3 x 3 grid, so the Square comes from the Shapes drill-down.
+const elPanel = () => page.getByRole("tabpanel", { name: "Elements" });
+const elTile = (name) => elPanel().getByRole("region", { name: "Browse categories" }).getByRole("button", { name, exact: true });
+await elTile("Shapes").click();
 await page.getByRole("button", { name: "Add Square graphic to the canvas" }).first().click();
+await page.getByRole("button", { name: "Back to all elements" }).click();
 
 /** Click, then sample rects for `ms`; returns per-key metrics. */
 async function sample(action, label, ms = 700) {
@@ -81,6 +86,27 @@ const steps = [
   ["open Uploads", () => tab("Uploads").click()],
   ["collapse button", () => page.getByRole("button", { name: "Collapse" }).click()],
   ["open Elements again", () => tab("Elements").click()],
+  // Batch 6R: every parent drill-down, every nested "See all", the filter popover and each back transition.
+  ...["Shapes", "Graphics", "Photos", "Videos", "Audio", "Tables", "Charts", "Frames", "Grids"].flatMap((name) => [
+    [`open ${name}`, () => elTile(name).click()],
+    ...({ Graphics: ["3D", "Animations"], Tables: ["Sheets", "Forms"], Frames: ["Mockups"] }[name] ?? []).flatMap((kid) => [
+      [`${name} > See all ${kid}`, () => elPanel().getByRole("button", { name: `See all ${kid}`, exact: true }).click()],
+      [`back ${kid} -> ${name}`, () => elPanel().getByRole("button", { name: `Back to ${name}` }).click()],
+    ]),
+    [`back ${name}`, () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  ]),
+  // Batch 6S: Shapes carousels (paging), every sub-category's See all grid, its style chips and Back to Shapes.
+  ["open Shapes (6S)", () => elTile("Shapes").click()],
+  ["Shapes next page", () => elPanel().getByRole("button", { name: "Next page of Basic Geometric", exact: true }).click()],
+  ["Shapes previous page", () => elPanel().getByRole("button", { name: "Previous page of Basic Geometric", exact: true }).click()],
+  ...["Lines & Connectors", "Basic Geometric", "Polygons", "Stars & Bursts", "Arrows & Pointers", "Flowchart", "Speech Bubbles & Callouts", "Banners, Ribbons & Badges", "Organic, Clouds, Hearts & Symbols"].flatMap((name) => [
+    [`See all ${name}`, () => elPanel().getByRole("button", { name: `See all ${name}`, exact: true }).click()],
+    ...["Filled", "Outline", "Lines", "All"].map((v) => [`${name} chip ${v}`, () => elPanel().getByRole("tablist", { name: `${name} styles` }).getByRole("tab", { name: v, exact: true }).click()]),
+    [`back ${name} -> Shapes`, () => elPanel().getByRole("button", { name: "Back to Shapes", exact: true }).click()],
+  ]),
+  ["back Shapes (6S)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  ["filters open", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
+  ["filters close", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
   // Setup (not measured): rulers on, so the ruler rect is tracked too.
   [null, async () => {
     await page.locator("#canvas").click({ position: { x: 5, y: 300 } });

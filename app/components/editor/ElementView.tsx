@@ -9,7 +9,9 @@ import { frameLayout } from "@/lib/frames";
 import { htmlToPlainText, sanitizeHtml, sanitizeSvg } from "@/lib/sanitize";
 import { applySvgPalette } from "@/lib/svgPalette";
 import { useEditor } from "@/store/editor";
-import { dashArray, linearVector, shapeGeometry } from "@/lib/shapes";
+import { isLineLike, linePath, textBoxOf } from "@/lib/shapes";
+import { defaultShapeText } from "@/lib/shapeStyle";
+import { ShapeSvg } from "./ShapeGraphic";
 import { curveLayout, effectCss, measureTextWidth } from "@/lib/textEffects";
 import { fontStack, hasItalic, loadFont, nearestWeight } from "@/lib/fonts";
 import { smoothPath } from "@/lib/draw";
@@ -69,7 +71,7 @@ export const ElementView = memo(function ElementView({ el, interactive, editing 
     >
       <ShadowWrap el={el}>
         {el.type === "text" && <TextView el={el} interactive={interactive} editing={editing} />}
-        {el.type === "shape" && <ShapeView el={el} />}
+        {el.type === "shape" && <ShapeView el={el} interactive={interactive} editing={editing} />}
         {el.type === "image" && <ImageView el={el} />}
         {el.type === "svg" && <SvgView el={el} />}
         {el.type === "path" && <PathView el={el} />}
@@ -297,84 +299,118 @@ function CurvedText({ el, textCss }: { el: TextElement; textCss: React.CSSProper
 
 // ---------------------------------------------------------------- shapes
 
-function Cap({ kind, x, y, dir, size, color }: { kind: ShapeElement["startCap"]; x: number; y: number; dir: 1 | -1; size: number; color: string }) {
-  switch (kind) {
-    case "arrow":
-      return <polygon points={`${x - dir * size},${y - size * 0.6} ${x},${y} ${x - dir * size},${y + size * 0.6}`} fill={color} />;
-    case "circle":
-      return <circle cx={x - (dir * size) / 2} cy={y} r={size / 2} fill={color} />;
-    case "square":
-      return <rect x={x - (dir > 0 ? size : 0)} y={y - size / 2} width={size} height={size} fill={color} />;
-    case "diamond":
-      return <polygon points={`${x},${y} ${x - (dir * size) / 2},${y - size / 2} ${x - dir * size},${y} ${x - (dir * size) / 2},${y + size / 2}`} fill={color} />;
-    default:
-      return null;
-  }
+function ShapeView({ el, interactive, editing }: { el: ShapeElement; interactive: boolean; editing: boolean }) {
+  const gid = useId();
+  const hasText = !!el.text?.html;
+  if (!hasText && !editing) return <ShapeSvg el={el} gid={gid} />;
+  return (
+    <div className="relative h-full w-full">
+      <ShapeSvg el={el} gid={gid} />
+      <ShapeTextLayer el={el} interactive={interactive} editing={editing} />
+    </div>
+  );
 }
 
-function ShapeView({ el }: { el: ShapeElement }) {
-  const gid = useId();
-  const { width: w, height: h, strokeWidth: sw } = el;
-  const stroke = sw > 0 ? el.stroke : "none";
-  const dash = dashArray(el.strokeDash, sw);
-  const linecap = el.strokeDash === "dotted" ? ("round" as const) : undefined;
-  const fill = el.gradient ? `url(#${gid})` : el.fill;
+/**
+ * Batch 6S: text typed inside a shape (in the shape's inner text box, with
+ * horizontal and vertical alignment), or a line's centred label badge.
+ * Double-click / Enter edits it; the edit commits once on blur (one step).
+ */
+function ShapeTextLayer({ el, interactive, editing }: { el: ShapeElement; interactive: boolean; editing: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const preview = useEditor((s) => (interactive && !editing && s.fontPreview && s.selectedIds.includes(el.id) ? s.fontPreview : null));
+  const base = el.text ?? defaultShapeText(el);
+  const t = preview ? { ...base, fontFamily: fontStack(preview), fontWeight: nearestWeight(fontStack(preview), base.fontWeight) } : base;
+  const line = isLineLike(el.shape);
 
-  let body: React.ReactNode;
-  if (el.shape === "line" || el.shape === "arrow") {
-    const lineW = sw || 1;
-    const capSize = Math.min(w * 0.4, Math.max(lineW * 3.5, 16));
-    const startCap = el.shape === "arrow" ? "none" : el.startCap;
-    const endCap = el.shape === "arrow" ? "arrow" : el.endCap;
-    const x1 = startCap === "none" ? 0 : startCap === "arrow" ? capSize * 0.8 : capSize * 0.5;
-    const x2 = endCap === "none" ? w : endCap === "arrow" ? w - capSize * 0.8 : w - capSize * 0.5;
-    body = (
-      <>
-        <line x1={x1} y1={h / 2} x2={x2} y2={h / 2} stroke={el.stroke} strokeWidth={lineW} strokeLinecap={linecap ?? "round"} strokeDasharray={dash} />
-        <Cap kind={startCap} x={0} y={h / 2} dir={-1} size={capSize} color={el.stroke} />
-        <Cap kind={endCap} x={w} y={h / 2} dir={1} size={capSize} color={el.stroke} />
-      </>
+  useEffect(() => {
+    if (t.html || editing) void loadFont(t.fontFamily, t.fontWeight, t.italic);
+  }, [t.fontFamily, t.fontWeight, t.italic, t.html, editing]);
+
+  useEffect(() => {
+    if (!editing || !ref.current) return;
+    const node = ref.current;
+    node.innerHTML = el.text?.html ?? "";
+    node.focus();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    if (!el.text?.html) range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+
+  const style: React.CSSProperties = {
+    fontFamily: t.fontFamily,
+    fontSize: t.fontSize,
+    fontWeight: t.fontWeight,
+    fontStyle: t.italic ? "italic" : "normal",
+    textDecoration: t.underline ? "underline" : "none",
+    color: t.color,
+    textAlign: t.align,
+    lineHeight: 1.25,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word",
+    outline: "none",
+    minHeight: editing ? Math.round(t.fontSize * 1.25) : undefined,
+    minWidth: editing && line ? Math.round(t.fontSize) : undefined,
+  };
+  const content = editing ? (
+    <div
+      ref={ref}
+      contentEditable
+      suppressContentEditableWarning
+      data-text-editor={el.id}
+      data-shape-text-editor=""
+      aria-label={line ? "Line label" : "Text in shape"}
+      className="easel-text"
+      style={style}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") (e.currentTarget as HTMLDivElement).blur();
+      }}
+      onBlur={(e) => {
+        const html = sanitizeHtml(e.currentTarget.innerHTML);
+        const plain = e.currentTarget.textContent?.trim() ?? "";
+        const s = useEditor.getState();
+        const cur = s.doc.pages.flatMap((p) => p.elements).find((x) => x.id === el.id);
+        if (cur?.type === "shape") {
+          const next = plain ? html : "";
+          // Empty text keeps the chosen style (cleared html); nothing typed and nothing stored = no step.
+          if (next !== (cur.text?.html ?? "")) s.updateElements([el.id], { text: { ...(cur.text ?? defaultShapeText(cur)), html: next } });
+        }
+        if (useEditor.getState().editingId === el.id) useEditor.getState().setEditing(null);
+      }}
+    />
+  ) : (
+    <div className="easel-text" style={style} dangerouslySetInnerHTML={{ __html: t.html }} />
+  );
+
+  if (line) {
+    const L = linePath(el);
+    return (
+      <div
+        data-shape-text="label"
+        className="pointer-events-none absolute"
+        style={{ left: `${(L.mid.x / el.width) * 100}%`, top: `${(L.mid.y / el.height) * 100}%`, transform: "translate(-50%, -50%)" }}
+      >
+        <div className={editing ? "pointer-events-auto" : undefined} style={{ background: "#ffffff", borderRadius: 6, padding: "2px 8px", whiteSpace: "nowrap" }}>
+          {content}
+        </div>
+      </div>
     );
-  } else if (el.shape === "divider") {
-    const lineW = sw || 1;
-    const d = Math.min(h * 0.8, Math.max(lineW * 4, 12));
-    const cx = w / 2;
-    body = (
-      <>
-        <line x1={0} y1={h / 2} x2={cx - d} y2={h / 2} stroke={el.stroke} strokeWidth={lineW} strokeLinecap="round" strokeDasharray={dash} />
-        <line x1={cx + d} y1={h / 2} x2={w} y2={h / 2} stroke={el.stroke} strokeWidth={lineW} strokeLinecap="round" strokeDasharray={dash} />
-        <polygon points={`${cx},${h / 2 - d / 2} ${cx + d / 2},${h / 2} ${cx},${h / 2 + d / 2} ${cx - d / 2},${h / 2}`} fill={el.stroke} />
-      </>
-    );
-  } else {
-    const g = shapeGeometry(el);
-    const common = { fill, stroke, strokeWidth: sw, strokeDasharray: dash, strokeLinecap: linecap, strokeLinejoin: "round" as const };
-    if (g?.kind === "rect") body = <rect x={g.x} y={g.y} width={g.width} height={g.height} rx={g.rx} {...common} />;
-    else if (g?.kind === "ellipse") body = <ellipse cx={g.cx} cy={g.cy} rx={g.rx} ry={g.ry} {...common} />;
-    else if (g?.kind === "path") body = <path d={g.d} {...common} />;
   }
-
+  const [u0, v0, u1, v1] = textBoxOf(el);
+  const justify = t.valign === "top" ? "flex-start" : t.valign === "bottom" ? "flex-end" : "center";
   return (
-    <svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" overflow="visible" style={{ display: "block" }}>
-      {el.gradient && (
-        <defs>
-          {el.gradient.type === "linear" ? (
-            <linearGradient id={gid} {...linearVector(el.gradient.angle)}>
-              {el.gradient.stops.map((s, i) => (
-                <stop key={i} offset={s.offset} stopColor={s.color} />
-              ))}
-            </linearGradient>
-          ) : (
-            <radialGradient id={gid} cx="0.5" cy="0.5" r="0.5">
-              {el.gradient.stops.map((s, i) => (
-                <stop key={i} offset={s.offset} stopColor={s.color} />
-              ))}
-            </radialGradient>
-          )}
-        </defs>
-      )}
-      {body}
-    </svg>
+    <div
+      data-shape-text={t.valign}
+      className={editing ? "absolute" : "pointer-events-none absolute"}
+      style={{ left: `${u0 * 100}%`, top: `${v0 * 100}%`, width: `${(u1 - u0) * 100}%`, height: `${(v1 - v0) * 100}%`, display: "flex", flexDirection: "column", justifyContent: justify }}
+    >
+      {content}
+    </div>
   );
 }
 

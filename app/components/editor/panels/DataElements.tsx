@@ -2,8 +2,9 @@
 
 import { TABLE_PRESETS, HEADER_FILL, STRIPE_FILL, type TablePreset } from "@/lib/table";
 import { GRID_LAYOUTS, gridLabel, type GridLayout } from "@/lib/grid";
-import { SectionTitle } from "../ui";
+import { SectionTitle, cx } from "../ui";
 import { dragProps, insertAtCenter } from "./insert";
+import { InfoTile } from "./elements/InfoTile";
 
 /** Elements › Tables, Grids and Charts sections (batch 4B parity §1–3). */
 
@@ -46,51 +47,65 @@ function GridThumb({ l }: { l: GridLayout }) {
   );
 }
 
-const tile = "flex flex-col items-center gap-1 rounded-lg p-1.5 text-[11px] text-neutral-600 hover:bg-neutral-100";
+const tile = "flex w-full flex-col items-center gap-1 rounded-lg p-1.5 text-[11px] text-neutral-600 hover:bg-neutral-100";
+
+const filled = "h-full justify-center bg-neutral-50";
 
 const hit = (query: string | undefined, text: string) => !query?.trim() || query.toLowerCase().split(/\s+/).filter(Boolean).every((t) => text.toLowerCase().includes(t));
 
 export const tableHits = (query?: string) => TABLE_PRESETS.filter((p) => hit(query, `${p.label} table data rows columns`));
 export const gridHits = (query?: string) => GRID_LAYOUTS.filter((l) => hit(query, `${l.label} ${gridLabel(l.cells.length)} photo grid collage layout`));
 
-export function TablesSection({ query }: { query?: string } = {}) {
-  const items = tableHits(query);
+export function TableTile({ p, fill }: { p: TablePreset; fill?: boolean }) {
+  const payload = { kind: "table" as const, preset: p.id };
+  const recent = { key: `table:${p.id}`, label: p.label };
+  return (
+    <InfoTile itemKey={recent.key} className={fill ? "h-full" : undefined}>
+      <button type="button" aria-label={`Add ${p.label} to the canvas`} title={p.label} data-table={p.id} onClick={() => void insertAtCenter(payload, recent)} {...dragProps(payload, recent)} className={cx(tile, fill && filled)}>
+        <TableThumb p={p} />
+      </button>
+    </InfoTile>
+  );
+}
+
+export function GridTile({ l, fill }: { l: GridLayout; fill?: boolean }) {
+  const payload = { kind: "grid" as const, layout: l.id };
+  const name = gridLabel(l.cells.length);
+  const recent = { key: `grid:${l.id}`, label: name };
+  return (
+    <InfoTile itemKey={recent.key} className={fill ? "h-full" : undefined}>
+      <button type="button" aria-label={name} title={l.label} data-layout={l.id} onClick={() => void insertAtCenter(payload, recent)} {...dragProps(payload, recent)} className={cx(tile, fill && filled)}>
+        <GridThumb l={l} />
+      </button>
+    </InfoTile>
+  );
+}
+
+export function TablesSection({ query, keep }: { query?: string; keep?: (key: string) => boolean } = {}) {
+  const items = tableHits(query).filter((p) => !keep || keep(`table:${p.id}`));
   if (!items.length) return null;
   return (
     <section aria-label="Tables">
       <SectionTitle>Tables</SectionTitle>
       <div className="grid grid-cols-3 gap-1">
-        {items.map((p) => {
-          const payload = { kind: "table" as const, preset: p.id };
-          const recent = { key: `table:${p.id}`, label: p.label };
-          return (
-            <button key={p.id} type="button" aria-label={`Add ${p.label} to the canvas`} title={p.label} onClick={() => void insertAtCenter(payload, recent)} {...dragProps(payload, recent)} className={tile}>
-              <TableThumb p={p} />
-            </button>
-          );
-        })}
+        {items.map((p) => (
+          <TableTile key={p.id} p={p} />
+        ))}
       </div>
     </section>
   );
 }
 
-export function GridsSection({ query }: { query?: string } = {}) {
-  const items = gridHits(query);
+export function GridsSection({ query, keep }: { query?: string; keep?: (key: string) => boolean } = {}) {
+  const items = gridHits(query).filter((l) => !keep || keep(`grid:${l.id}`));
   if (!items.length) return null;
   return (
     <section aria-label="Grids">
       <SectionTitle>Grids</SectionTitle>
       <div className="grid grid-cols-3 gap-1">
-        {items.map((l) => {
-          const payload = { kind: "grid" as const, layout: l.id };
-          const name = gridLabel(l.cells.length);
-          const recent = { key: `grid:${l.id}`, label: name };
-          return (
-            <button key={l.id} type="button" aria-label={name} title={l.label} data-layout={l.id} onClick={() => void insertAtCenter(payload, recent)} {...dragProps(payload, recent)} className={tile}>
-              <GridThumb l={l} />
-            </button>
-          );
-        })}
+        {items.map((l) => (
+          <GridTile key={l.id} l={l} />
+        ))}
       </div>
     </section>
   );

@@ -465,7 +465,11 @@ export function Stage() {
     if ((e.target as HTMLElement).closest("[data-cell-editor]")) return;
     const [px, py] = toPage(e.clientX, e.clientY);
     if (el.type === "text") useEditor.getState().setEditing(el.id);
-    else if (el.type === "image") void startCrop(el.id);
+    // Batch 6S: type inside a shape, or add / edit a line's label.
+    else if (el.type === "shape" && el.shape !== "divider") {
+      useEditor.getState().select([el.id]);
+      useEditor.getState().setEditing(el.id);
+    } else if (el.type === "image") void startCrop(el.id);
     else if (el.type === "frame" && el.image) enterPan(el.id);
     else if (el.type === "table") {
       const cell = tableCellAt(el, px, py);

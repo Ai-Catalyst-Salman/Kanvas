@@ -22,7 +22,8 @@ import {
   saveSession,
   type DriveSession,
 } from "@/lib/drive/auth";
-import { pullBrand, pullFontRecents, pullRecents, pushBrand, pushFontRecents, pushRecents } from "@/lib/drive/sync";
+import { pullBrand, pullFontRecents, pullRecents, pullStarred, pushBrand, pushFontRecents, pushRecents, pushStarred } from "@/lib/drive/sync";
+import { useElements } from "@/store/elements";
 
 /**
  * Batch 5 runtime: the one place that holds the Drive session and runs Drive
@@ -609,6 +610,9 @@ export async function pullAll() {
     const rec = await pullRecents(r, useEditor.getState().recents, RECENTS_MAX);
     const fonts = await pullFontRecents(r, useEditor.getState().recentFonts);
     useEditor.setState({ recents: rec.value, recentFonts: fonts.value });
+    // Batch 6A: starred Elements (same .easel/ merge hook pattern).
+    const stars = await pullStarred(r, useElements.getState().starred);
+    useElements.getState().setStarred(stars.value);
   } catch (e) {
     if (e instanceof DriveError && e.kind === "auth") expire();
   } finally {
@@ -633,6 +637,9 @@ export function watchUserData(): () => void {
     if (s.recents !== p.recents) later("recents", (r) => pushRecents(r, useEditor.getState().recents));
     if (s.recentFonts !== p.recentFonts) later("fonts", (r) => pushFontRecents(r, useEditor.getState().recentFonts));
   });
+  const unStars = useElements.subscribe((s, p) => {
+    if (s.starred !== p.starred) later("starred", (r) => pushStarred(r, useElements.getState().starred));
+  });
   const onFocus = () => {
     if (isSignedIn() && Date.now() - lastPull > 60_000) void pullAll();
   };
@@ -640,6 +647,7 @@ export function watchUserData(): () => void {
   return () => {
     unBrand();
     unRecents();
+    unStars();
     window.removeEventListener("focus", onFocus);
     Object.values(timers).forEach(clearTimeout);
   };

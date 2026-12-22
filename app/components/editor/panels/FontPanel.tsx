@@ -3,6 +3,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Check, ChevronRight, Trash2, Upload } from "lucide-react";
 import type { TextElement } from "@/lib/schema";
+import { defaultShapeText } from "@/lib/shapeStyle";
 import { CUSTOM_FONT_MAX_BYTES, CUSTOM_FONTS_MAX } from "@/lib/schema";
 import {
   FONT_PAIRINGS,
@@ -41,7 +42,17 @@ type Tab = (typeof FONT_TABS)[number]["id"];
 function useSelectedText(): TextElement[] {
   const page = useActivePage();
   const ids = useEditor((s) => s.selectedIds);
-  return page.elements.filter((e): e is TextElement => ids.includes(e.id) && e.type === "text");
+  const editingId = useEditor((s) => s.editingId);
+  // Batch 6S: text typed inside a shape (or a line label) is restyled here too; only its face fields are read.
+  return page.elements.flatMap((e): TextElement[] => {
+    if (!ids.includes(e.id)) return [];
+    if (e.type === "text") return [e];
+    if (e.type === "shape" && (e.text || editingId === e.id)) {
+      const t = e.text ?? defaultShapeText(e);
+      return [{ id: e.id, fontFamily: t.fontFamily, fontWeight: t.fontWeight, italic: t.italic, fontSize: t.fontSize, color: t.color } as TextElement];
+    }
+    return [];
+  });
 }
 
 /** Stable empty list: a fresh `[]` in a zustand selector re-renders forever (React #185). */

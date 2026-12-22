@@ -12,7 +12,8 @@ import {
   type Box,
   type HandleDir,
 } from "@/lib/geometry";
-import type { EditorElement } from "@/lib/schema";
+import type { EditorElement, ShapeElement } from "@/lib/schema";
+import { lineEnds, moveLineEndpoint } from "@/lib/shapes";
 
 interface Props {
   zoom: number;
@@ -22,9 +23,13 @@ interface Props {
 
 const HANDLE = 10; // screen px
 
+/** Batch 6S: lines and arrows are edited by their two endpoints (Canva-style), not box handles. */
+const isEndpointLine = (el: EditorElement) => el.type === "shape" && (el.shape === "line" || el.shape === "arrow");
+
 function visibleHandles(el: EditorElement) {
   if (el.type === "text") return HANDLES.filter((h) => h.hy === 0 || h.hx * h.hy !== 0);
-  if (el.type === "shape" && (el.shape === "line" || el.shape === "arrow" || el.shape === "divider")) return HANDLES.filter((h) => h.hy === 0);
+  if (isEndpointLine(el)) return [];
+  if (el.type === "shape" && el.shape === "divider") return HANDLES.filter((h) => h.hy === 0);
   return HANDLES;
 }
 
@@ -61,6 +66,39 @@ export function SelectionOverlay({ zoom, toPage }: Props) {
         if (isCorner) Object.assign(patch, { fontSize: Math.max(4, Math.round(startFont * r.scale * 10) / 10) });
       }
       useEditor.getState().updateElements([el.id], patch);
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      useEditor.getState().endGesture();
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  }
+
+  /** Drag one end of a line: the box refits around both ends (one undo step per drag). Shift snaps to 45°. */
+  function startEndpoint(e: React.PointerEvent, el: ShapeElement, which: "start" | "end") {
+    e.stopPropagation();
+    e.preventDefault();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    useEditor.getState().beginGesture();
+    const el0 = el;
+    const move = (ev: PointerEvent) => {
+      let [px, py] = toPage(ev.clientX, ev.clientY);
+      if (ev.shiftKey) {
+        const other = moveLineEndpoint(el0, which, px, py);
+        const ends = other.endpoints!;
+        const ox = other.x + (which === "start" ? ends.x2 : ends.x1) * other.width;
+        const oy = other.y + (which === "start" ? ends.y2 : ends.y1) * other.height;
+        const len = Math.hypot(px - ox, py - oy);
+        const a = Math.round(Math.atan2(py - oy, px - ox) / (Math.PI / 4)) * (Math.PI / 4);
+        px = ox + Math.cos(a) * len;
+        py = oy + Math.sin(a) * len;
+      }
+      useEditor.getState().updateElements([el.id], moveLineEndpoint(el0, which, px, py));
     };
     const up = () => {
       target.removeEventListener("pointermove", move);
@@ -133,7 +171,32 @@ export function SelectionOverlay({ zoom, toPage }: Props) {
                   }}
                 />
               ))}
-              <div
+              {single.type === "shape" && isEndpointLine(single) && (
+                <>
+                  {(["start", "end"] as const).map((which) => {
+                    const ends = lineEnds(single);
+                    const x = which === "start" ? ends.x1 : ends.x2;
+                    const y = which === "start" ? ends.y1 : ends.y2;
+                    return (
+                      <div
+                        key={which}
+                        data-handle={which}
+                        title={which === "start" ? "Drag the line start (Shift: 45° steps)" : "Drag the line end (Shift: 45° steps)"}
+                        onPointerDown={(e) => startEndpoint(e, single, which)}
+                        className="pointer-events-auto absolute rounded-full border-2 border-violet-500 bg-white shadow"
+                        style={{
+                          width: HANDLE * 1.4,
+                          height: HANDLE * 1.4,
+                          left: `calc(${(x / single.width) * 100}% - ${HANDLE * 0.7}px)`,
+                          top: `calc(${(y / single.height) * 100}% - ${HANDLE * 0.7}px)`,
+                          cursor: "crosshair",
+                        }}
+                      />
+                    );
+                  })}
+                </>
+              )}
+              {!isEndpointLine(single) && <div
                 data-handle="rotate"
                 title="Rotate (Shift: 15° steps)"
                 onPointerDown={(e) => startRotate(e, single)}
@@ -144,7 +207,7 @@ export function SelectionOverlay({ zoom, toPage }: Props) {
                   <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
                   <path d="M21 3v5h-5" />
                 </svg>
-              </div>
+              </div>}
             </>
           )}
         </div>

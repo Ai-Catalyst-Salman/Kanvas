@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Info, Loader2, WifiOff } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink, ImageOff, Info, Loader2, RotateCw, WifiOff } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { sanitizeSvg } from "@/lib/sanitize";
-import { creditLine, fetchIconSvg, resolveStockPhoto, searchIcons, searchPhotos, snapshotImage, type StockIcon, type StockPhoto, type StockStatus } from "@/lib/stock";
+import { clearStockCooldown, creditLine, fetchIconSvg, isAbortError, resolveStockPhoto, searchIcons, searchPhotos, snapshotImage, supersededReason, tileSources, type StockIcon, type StockPhoto, type StockStatus } from "@/lib/stock";
 import { DND_MIME, type InsertPayload } from "../Stage";
-import { SectionTitle, cx } from "../ui";
+import { SectionTitle } from "../ui";
 import { insertAtCenter, placeMedia } from "./insert";
 
 /**
@@ -33,44 +33,67 @@ export interface PhotoSearch {
   loading: boolean;
   hasMore: boolean;
   loadMore: () => void;
+  /** Batch 0: run the current query again (after an offline / busy / error status). */
+  retry: () => void;
+}
+
+/**
+ * Batch 0: run an abortable stock request for an effect. A newer query or an
+ * unmount aborts it with a named reason; the cancellation is swallowed here
+ * (it is not an error), and nothing after it touches state.
+ */
+function runStock<T>(start: (signal: AbortSignal) => Promise<T>, done: (r: T) => void): () => void {
+  const ctrl = new AbortController();
+  start(ctrl.signal).then(
+    (r) => {
+      if (!ctrl.signal.aborted) done(r);
+    },
+    (e: unknown) => {
+      if (!isAbortError(e) && !ctrl.signal.aborted) console.warn("Stock request failed", e);
+    },
+  );
+  return () => ctrl.abort(supersededReason());
 }
 
 /** Debounced, cancellable photo search; page 1 for an empty query is the curated set (instant). */
 export function usePhotoSearch(query: string | null): PhotoSearch {
   const q = useDebounced(query?.trim() ?? null, 350);
   const key = q ?? "";
-  const [state, setState] = useState<{ key: string; items: StockPhoto[]; status: StockStatus; hasMore: boolean; page: number }>({ key: "\u0000", items: [], status: "ok", hasMore: false, page: 0 });
+  const [state, setState] = useState<{ key: string; items: StockPhoto[]; status: StockStatus; hasMore: boolean; page: number; attempt: number }>({ key: "\u0000", items: [], status: "ok", hasMore: false, page: 0, attempt: 0 });
   const [paging, setPaging] = useState({ key: "", page: 1 });
+  const [attempt, setAttempt] = useState(0);
   const page = paging.key === key ? paging.page : 1;
   useEffect(() => {
     if (q === null) return;
-    const ctrl = new AbortController();
-    searchPhotos(q, page, ctrl.signal)
-      .then((r) => {
-        if (ctrl.signal.aborted) return;
+    return runStock(
+      (signal) => searchPhotos(q, page, signal),
+      (r) =>
         setState((prev) => ({
           key,
           page,
+          attempt,
           status: r.status,
           hasMore: r.hasMore,
           items: page > 1 && prev.key === key ? [...prev.items, ...r.items.filter((it) => !prev.items.some((p) => p.id === it.id))] : r.items,
-        }));
-      })
-      .catch(() => undefined);
-    return () => ctrl.abort();
-  }, [q, page, key]);
+        })),
+    );
+  }, [q, page, key, attempt]);
   const fresh = state.key === key;
-  const loading = q !== null && !(fresh && state.page === page);
+  const loading = q !== null && !(fresh && state.page === page && state.attempt === attempt);
   return {
     items: fresh ? state.items : [],
     status: fresh ? state.status : "ok",
     loading,
     hasMore: fresh && state.hasMore,
     loadMore: () => setPaging({ key, page: page + 1 }),
+    retry: () => {
+      clearStockCooldown();
+      setAttempt((n) => n + 1);
+    },
   };
 }
 
-export function StatusNote({ status, what }: { status: StockStatus; what: string }) {
+export function StatusNote({ status, what, onRetry, busy }: { status: StockStatus; what: string; onRetry?: () => void; busy?: boolean }) {
   if (status === "ok") return null;
   const msg =
     status === "offline"
@@ -79,15 +102,24 @@ export function StatusNote({ status, what }: { status: StockStatus; what: string
         ? `The free ${what} service is busy. Showing curated items; try again in a minute.`
         : `The ${what} service didn't respond. Showing curated items.`;
   return (
-    <p role="status" className="flex items-start gap-1.5 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
-      <WifiOff size={14} className="mt-0.5 shrink-0" /> {msg}
-    </p>
+    <div role="status" className="flex items-start gap-1.5 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+      <WifiOff size={14} className="mt-0.5 shrink-0" />
+      <span className="min-w-0 flex-1">{msg}</span>
+      {onRetry && (
+        <button type="button" onClick={onRetry} disabled={busy} aria-label={`Retry ${what} search`} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-white px-1.5 py-0.5 font-medium hover:bg-amber-100 disabled:opacity-50">
+          <RotateCw size={11} className={busy ? "animate-spin" : undefined} /> Retry
+        </button>
+      )}
+    </div>
   );
 }
 
 function PhotoTile({ photo, onError }: { photo: StockPhoto; onError: (msg: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const [cors, setCors] = useState(true);
+  const sources = tileSources(photo);
+  const [attempt, setAttempt] = useState(0);
+  const source = sources[attempt];
+  const failed = !source;
   const imgRef = useRef<HTMLImageElement>(null);
   const credit = creditLine(photo.credit);
   const label = photo.title || "Untitled photo";
@@ -125,20 +157,27 @@ function PhotoTile({ photo, onError }: { photo: StockPhoto; onError: (msg: strin
         className="relative block w-full overflow-hidden rounded-md bg-neutral-100 hover:ring-2 hover:ring-violet-500"
         style={{ aspectRatio: `${Math.max(0.5, Math.min(2, photo.width / photo.height))}` }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          ref={imgRef}
-          key={cors ? "cors" : "plain"}
-          src={photo.thumb}
-          alt={label}
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          crossOrigin={cors && !photo.thumb.startsWith("data:") ? "anonymous" : undefined}
-          referrerPolicy="no-referrer"
-          onError={() => cors && setCors(false)}
-          className="h-full w-full object-cover"
-        />
+        {failed ? (
+          <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-1 text-center text-[10px] leading-tight text-neutral-500" data-tile-failed="">
+            <ImageOff size={16} aria-hidden />
+            Preview unavailable
+          </span>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            ref={imgRef}
+            key={attempt}
+            src={source.src}
+            alt={label}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            crossOrigin={source.cors ? "anonymous" : undefined}
+            referrerPolicy="no-referrer"
+            onError={() => setAttempt((n) => n + 1)}
+            className="h-full w-full object-cover"
+          />
+        )}
         {busy && (
           <span className="absolute inset-0 flex items-center justify-center bg-white/60">
             <Loader2 size={20} className="animate-spin text-violet-700" />
@@ -169,7 +208,7 @@ export function PhotoGrid({ search, limit }: { search: PhotoSearch; limit?: numb
   const list = limit ? search.items.slice(0, limit) : search.items;
   return (
     <div className="space-y-2">
-      <StatusNote status={search.status} what="photo" />
+      <StatusNote status={search.status} what="photo" onRetry={search.retry} busy={search.loading} />
       {error && (
         <p role="alert" className="text-xs text-red-600">
           {error}
@@ -210,75 +249,99 @@ export function PhotoGrid({ search, limit }: { search: PhotoSearch; limit?: numb
   );
 }
 
-export function TopicChips({ onPick, active }: { onPick: (t: string) => void; active?: string }) {
-  return (
-    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Photo topics">
-      {PHOTO_TOPICS.map((t) => (
-        <button
-          key={t}
-          type="button"
-          aria-pressed={active?.toLowerCase() === t.toLowerCase()}
-          onClick={() => onPick(t)}
-          className={cx("rounded-full border px-2.5 py-1 text-xs", active?.toLowerCase() === t.toLowerCase() ? "border-violet-600 bg-violet-50 text-violet-800" : "border-neutral-300 hover:bg-neutral-50")}
-        >
-          {t}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- icons
 
+/** Sanitized markup per Iconify id (bounded: the oldest entries go first). */
 const svgCache = new Map<string, string>();
+const SVG_CACHE_MAX = 600;
 
-async function iconMarkup(icon: StockIcon): Promise<string | null> {
+/** Sanitized markup without a network call (the search delivered it); null if not available yet. */
+function cachedMarkup(icon: StockIcon): string | null {
   const hit = svgCache.get(icon.id);
   if (hit) return hit;
+  if (!icon.svg) return null;
+  const clean = sanitizeSvg(icon.svg);
+  if (!clean) return null;
+  if (svgCache.size >= SVG_CACHE_MAX) svgCache.delete(svgCache.keys().next().value!);
+  svgCache.set(icon.id, clean);
+  return clean;
+}
+
+async function iconMarkup(icon: StockIcon): Promise<string | null> {
+  const ready = cachedMarkup(icon);
+  if (ready) return ready;
   const clean = sanitizeSvg(await fetchIconSvg(icon));
   if (clean) svgCache.set(icon.id, clean);
   return clean;
 }
+
+const svgDataUrl = (markup: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
 
 const iconPayload = (icon: StockIcon, markup: string): InsertPayload => ({ kind: "svg", markup, name: icon.label, recolor: true });
 
 /** Iconify results for a query (shown after the bundled icon set). */
 export function StockIconResults({ query, limit }: { query: string; limit?: number }) {
   const q = useDebounced(query.trim(), 350);
-  const [res, setRes] = useState<{ q: string; items: StockIcon[]; status: StockStatus } | null>(null);
+  const [res, setRes] = useState<{ q: string; attempt: number; items: StockIcon[]; status: StockStatus } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!q) return;
-    const ctrl = new AbortController();
-    searchIcons(q, ctrl.signal)
-      .then((r) => !ctrl.signal.aborted && setRes({ q, items: r.items, status: r.status }))
-      .catch(() => undefined);
-    return () => ctrl.abort();
-  }, [q]);
+    return runStock(
+      (signal) => searchIcons(q, signal),
+      (r) => setRes({ q, attempt, items: r.items, status: r.status }),
+    );
+  }, [q, attempt]);
+  // Sanitize once per result list (tiles render the sanitized markup as data-URL images: no per-icon requests).
+  const tiles = useMemo(() => {
+    const items = res?.items ?? [];
+    return (limit ? items.slice(0, limit) : items).flatMap((icon) => {
+      const m = cachedMarkup(icon);
+      return m ? [{ icon, src: svgDataUrl(m) }] : [];
+    });
+  }, [res, limit]);
   if (!q) return null;
   const fresh = res?.q === q ? res : null;
-  const list = fresh ? (limit ? fresh.items.slice(0, limit) : fresh.items) : [];
+  const list = fresh ? tiles : [];
+  const retrying = fresh !== null && fresh.attempt !== attempt;
   return (
     <section aria-label="More icons">
       <SectionTitle>More icons (Iconify)</SectionTitle>
       {!fresh ? (
         <p className="py-2 text-xs text-neutral-500">Searching open icon sets…</p>
       ) : fresh.status !== "ok" ? (
-        <p role="status" className="text-xs text-neutral-500">
-          {fresh.status === "offline" ? "Offline: only the built-in icons are available." : "Online icon search is unavailable right now; the built-in icons above still work."}
-        </p>
+        <div role="status" className="flex items-start gap-2 text-xs text-neutral-500">
+          <span className="min-w-0 flex-1">
+            {fresh.status === "offline"
+              ? "Offline: only the built-in icons are available."
+              : fresh.status === "rate-limited"
+                ? "The free icon service is busy; the built-in icons above still work. Try again in a minute."
+                : "Online icon search is unavailable right now; the built-in icons above still work."}
+          </span>
+          <button
+            type="button"
+            aria-label="Retry icon search"
+            disabled={retrying}
+            onClick={() => {
+              clearStockCooldown();
+              setAttempt((n) => n + 1);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-300 px-1.5 py-0.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+          >
+            <RotateCw size={11} className={retrying ? "animate-spin" : undefined} /> Retry
+          </button>
+        </div>
       ) : !list.length ? (
         <p className="text-xs text-neutral-500">No more icons for “{q}”.</p>
       ) : (
         <div className="grid grid-cols-6 gap-1">
-          {list.map((icon) => (
+          {list.map(({ icon, src }) => (
             <button
               key={icon.id}
               type="button"
               title={`${icon.label} (${icon.set}${icon.credit.license ? `, ${icon.credit.license}` : ""})`}
               aria-label={`Add ${icon.label} icon from ${icon.set}`}
               draggable
-              onPointerEnter={() => void iconMarkup(icon).catch(() => null)}
               onDragStart={(e) => {
                 const m = svgCache.get(icon.id);
                 if (!m) return e.preventDefault();
@@ -298,7 +361,7 @@ export function StockIconResults({ query, limit }: { query: string; limit?: numb
               className="flex aspect-square items-center justify-center rounded-md hover:bg-neutral-100"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={icon.url} alt="" width={22} height={22} loading="lazy" referrerPolicy="no-referrer" draggable={false} />
+              <img src={src} alt="" width={22} height={22} decoding="async" draggable={false} />
             </button>
           ))}
         </div>

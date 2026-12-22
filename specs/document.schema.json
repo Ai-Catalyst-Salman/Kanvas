@@ -779,7 +779,8 @@
                         "polygon",
                         "star",
                         "speechBubble",
-                        "divider"
+                        "divider",
+                        "custom"
                       ]
                     },
                     "fill": {
@@ -846,7 +847,9 @@
                       "enum": [
                         "solid",
                         "dashed",
-                        "dotted"
+                        "dotted",
+                        "long-dash",
+                        "short-dash"
                       ]
                     },
                     "cornerRadius": {
@@ -880,7 +883,11 @@
                         "arrow",
                         "circle",
                         "square",
-                        "diamond"
+                        "diamond",
+                        "open-arrow",
+                        "bar",
+                        "circle-hollow",
+                        "square-hollow"
                       ]
                     },
                     "endCap": {
@@ -891,7 +898,124 @@
                         "arrow",
                         "circle",
                         "square",
-                        "diamond"
+                        "diamond",
+                        "open-arrow",
+                        "bar",
+                        "circle-hollow",
+                        "square-hollow"
+                      ]
+                    },
+                    "preset": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "rounding": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "flipX": {
+                      "type": "boolean"
+                    },
+                    "flipY": {
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "type": "object",
+                      "properties": {
+                        "html": {
+                          "type": "string",
+                          "maxLength": 20000
+                        },
+                        "fontFamily": {
+                          "default": "Inter, system-ui, sans-serif",
+                          "type": "string"
+                        },
+                        "fontSize": {
+                          "default": 32,
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 1000
+                        },
+                        "fontWeight": {
+                          "default": 400,
+                          "type": "number",
+                          "minimum": 100,
+                          "maximum": 900
+                        },
+                        "italic": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "underline": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "color": {
+                          "default": "#111827",
+                          "type": "string",
+                          "maxLength": 64
+                        },
+                        "align": {
+                          "default": "center",
+                          "type": "string",
+                          "enum": [
+                            "left",
+                            "center",
+                            "right"
+                          ]
+                        },
+                        "valign": {
+                          "default": "middle",
+                          "type": "string",
+                          "enum": [
+                            "top",
+                            "middle",
+                            "bottom"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "html"
+                      ]
+                    },
+                    "lineType": {
+                      "type": "string",
+                      "enum": [
+                        "straight",
+                        "elbow",
+                        "curved"
+                      ]
+                    },
+                    "endpoints": {
+                      "type": "object",
+                      "properties": {
+                        "x1": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y1": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "x2": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y2": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "x1",
+                        "y1",
+                        "x2",
+                        "y2"
                       ]
                     }
                   },

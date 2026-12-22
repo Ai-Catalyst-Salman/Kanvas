@@ -1,4 +1,6 @@
-import type { ChartElement, EditorElement, ElementType, FrameElement, GridElement, ImageElement, PathElement, ShapeElement, SvgElement, TableElement, TextElement } from "./schema";
+import type { ChartElement, EditorElement, ElementType, FrameElement, GridElement, ImageElement, PathElement, ShapeElement, ShapeText, SvgElement, TableElement, TextElement } from "./schema";
+import { isLineLike, lineCaps, roundingPatch, roundingPct } from "./shapes";
+import { defaultShapeText } from "./shapeStyle";
 
 /**
  * Copy style / format painter (batch 4A parity §7). A style is a snapshot of
@@ -12,7 +14,18 @@ export interface CopiedStyle {
   /** Text colour / shape fill / graphic tint / drawing stroke. */
   primaryColor?: string;
   text?: Pick<TextElement, "fontFamily" | "fontSize" | "fontWeight" | "italic" | "underline" | "strike" | "uppercase" | "color" | "align" | "lineHeight" | "letterSpacing" | "effect">;
-  shape?: Pick<ShapeElement, "fill" | "gradient" | "stroke" | "strokeWidth" | "strokeDash" | "cornerRadius">;
+  /**
+   * Batch 6S: closed shapes also carry rounding (as %) and their text style;
+   * lines carry weight, dash, caps and type.
+   */
+  shape?: Pick<ShapeElement, "fill" | "gradient" | "stroke" | "strokeWidth" | "strokeDash" | "cornerRadius"> & {
+    line?: boolean;
+    roundingPct?: number;
+    textStyle?: Omit<ShapeText, "html">;
+    startCap?: ShapeElement["startCap"];
+    endCap?: ShapeElement["endCap"];
+    lineType?: ShapeElement["lineType"];
+  };
   image?: Pick<ImageElement, "adjust" | "filter"> & Partial<Pick<ImageElement, "filterIntensity" | "duotone" | "borderWidth" | "borderColor" | "borderStyle" | "cornerRadius">>;
   svg?: Pick<SvgElement, "color" | "strokeWidth">;
   path?: Pick<PathElement, "stroke" | "strokeWidth" | "strokeOpacity">;
@@ -63,9 +76,20 @@ export function extractStyle(el: EditorElement): CopiedStyle {
         effect: clone(el.effect),
       };
       break;
-    case "shape":
-      style.shape = { fill: el.fill, gradient: clone(el.gradient), stroke: el.stroke, strokeWidth: el.strokeWidth, strokeDash: el.strokeDash, cornerRadius: el.cornerRadius };
+    case "shape": {
+      const line = isLineLike(el.shape);
+      style.shape = { fill: el.fill, gradient: clone(el.gradient), stroke: el.stroke, strokeWidth: el.strokeWidth, strokeDash: el.strokeDash, cornerRadius: el.cornerRadius, line };
+      if (line) {
+        const caps = lineCaps(el);
+        Object.assign(style.shape, { startCap: caps.start, endCap: caps.end, lineType: el.lineType });
+      } else style.shape.roundingPct = roundingPct(el);
+      if (el.text) {
+        const { html: _html, ...textStyle } = el.text;
+        void _html;
+        style.shape.textStyle = textStyle;
+      }
       break;
+    }
     case "image":
       style.image = { adjust: clone(el.adjust), filter: el.filter, filterIntensity: el.filterIntensity, duotone: clone(el.duotone), borderWidth: el.borderWidth, borderColor: el.borderColor, borderStyle: el.borderStyle, cornerRadius: el.cornerRadius };
       break;
@@ -119,12 +143,33 @@ export function stylePatch(style: CopiedStyle, target: EditorElement): Partial<E
   switch (target.type) {
     case "text":
       if (style.text) Object.assign(patch, clone(style.text));
-      else if (c) patch.color = c;
+      else if (style.shape?.textStyle) {
+        const t = style.shape.textStyle;
+        Object.assign(patch, { fontFamily: t.fontFamily, fontSize: t.fontSize, fontWeight: t.fontWeight, italic: t.italic, underline: t.underline, color: t.color });
+      } else if (c) patch.color = c;
       break;
-    case "shape":
-      if (style.shape) Object.assign(patch, clone(style.shape));
-      else if (c) Object.assign(patch, target.shape === "line" || target.shape === "arrow" || target.shape === "divider" ? { stroke: c } : { fill: c, gradient: undefined });
+    case "shape": {
+      const line = isLineLike(target.shape);
+      const s = style.shape;
+      if (s && line && s.line) {
+        // Line → line: colour, weight, dash, ends and type.
+        Object.assign(patch, { stroke: s.stroke, strokeWidth: s.strokeWidth, strokeDash: s.strokeDash });
+        if (target.shape !== "divider") Object.assign(patch, { shape: "line", startCap: s.startCap ?? "none", endCap: s.endCap ?? "none", lineType: s.lineType });
+      } else if (s && line) {
+        // Shape → line: its border (or fill) colour and weight.
+        Object.assign(patch, { stroke: s.strokeWidth > 0 ? s.stroke : s.fill !== "transparent" ? s.fill : s.stroke, strokeWidth: Math.max(1, s.strokeWidth || target.strokeWidth), strokeDash: s.strokeDash });
+      } else if (s && s.line) {
+        // Line → shape: the line becomes the border.
+        Object.assign(patch, { stroke: s.stroke, strokeWidth: s.strokeWidth, strokeDash: s.strokeDash });
+      } else if (s) {
+        Object.assign(patch, { fill: s.fill, gradient: clone(s.gradient), stroke: s.stroke, strokeWidth: s.strokeWidth, strokeDash: s.strokeDash });
+        Object.assign(patch, { cornerRadius: s.cornerRadius }, s.roundingPct !== undefined ? roundingPatch(target, s.roundingPct) : {});
+      } else if (c) Object.assign(patch, line ? { stroke: c } : { fill: c, gradient: undefined });
+      // Text style (shape text or a text element's font) onto the target's text, keeping what it says.
+      const ts = s?.textStyle ?? (style.text ? { fontFamily: style.text.fontFamily, fontSize: style.text.fontSize, fontWeight: style.text.fontWeight, italic: style.text.italic, underline: style.text.underline, color: style.text.color } : undefined);
+      if (ts && (target.text || s?.textStyle)) patch.text = { ...(target.text ?? defaultShapeText(target)), ...clone(ts), html: target.text?.html ?? "" };
       break;
+    }
     case "image":
       if (style.image) {
         patch.adjust = clone(style.image.adjust);

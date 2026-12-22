@@ -1,0 +1,1036 @@
+{
+  "$comment": "Batch 6R live REA capture of the Canva Elements panel (structure only: navigation labels, section titles and visible counts; no asset names, no user data, no screenshots). Captured read-only over CDP 127.0.0.1:9222 by clicking sidebar navigation and reading the accessibility tree; the Canva panel was restored to its landing view afterwards.",
+  "capturedAt": "2026-12-22",
+  "source": {
+    "method": "Playwright connectOverCDP + ariaSnapshot (accessibility tree)",
+    "port": 9222,
+    "interactions": "sidebar navigation clicks only (category tiles, See all, Go back)",
+    "excluded": [
+      "cookies",
+      "storage",
+      "auth headers",
+      "JS bundles",
+      "asset names",
+      "user recents content",
+      "screenshots"
+    ]
+  },
+  "liveLanding": {
+    "search": {
+      "role": "searchbox",
+      "name": "Search elements",
+      "filters": true
+    },
+    "strips": [
+      {
+        "title": "Recently used",
+        "seeAll": true,
+        "carousel": true
+      }
+    ],
+    "browseCategories": {
+      "title": "Browse categories",
+      "columns": 3,
+      "order": [
+        "Shapes",
+        "Graphics",
+        "Photos",
+        "Videos",
+        "3D",
+        "Forms",
+        "Animations",
+        "Audio",
+        "Sheets",
+        "Tables",
+        "Charts",
+        "Frames",
+        "Grids",
+        "Mockups"
+      ],
+      "count": 14
+    },
+    "observation": "Live Canva shows 14 flat category tiles (5 rows of 3, last row 2) under a Recently used strip; it has no 9-slot grouping. The 3 x 3 hierarchy below is Easel's (Batch 6R contract)."
+  },
+  "easelHierarchy": {
+    "landing": {
+      "rows": [
+        [
+          "Shapes",
+          "Graphics",
+          "Photos"
+        ],
+        [
+          "Videos",
+          "Audio",
+          "Tables"
+        ],
+        [
+          "Charts",
+          "Frames",
+          "Grids"
+        ]
+      ],
+      "hidden": [
+        "preview carousels (Graphics, Photos, Basic shapes, Lines, Stickers, Tables, Charts, Frames, Grids)",
+        "Recently used strip",
+        "Starred strip"
+      ]
+    },
+    "nested": {
+      "Graphics": [
+        "3D",
+        "Animations"
+      ],
+      "Tables": [
+        "Sheets",
+        "Forms"
+      ],
+      "Frames": [
+        "Mockups"
+      ]
+    },
+    "recentsAndStars": [
+      "search focus dropdown (empty query): Recently used, Starred, Recent searches, Try",
+      "parent drill-down browse view: scoped Recently used + Starred (parent + its nested categories)"
+    ],
+    "back": {
+      "nested": "Back to <parent>",
+      "parent": "Back to all elements"
+    },
+    "search": "cross-category results + jump chips for all 14 categories (nested chips show 'Parent ›')"
+  },
+  "drillDownPattern": {
+    "head": [
+      "button 'Go back'",
+      "heading <category> (level 5)",
+      "searchbox (absent for Forms, Sheets, Tables, Grids)",
+      "filters (Graphics, Photos, Videos, Audio, Frames)"
+    ],
+    "section": [
+      "header button <title>",
+      "button 'See all'",
+      "horizontal carousel with 'Next page of list'"
+    ],
+    "tile": [
+      "insert button",
+      "'Show details popup' (…) button"
+    ],
+    "seeAllView": {
+      "example": "Lines",
+      "head": [
+        "button 'Go back'",
+        "heading <section> (level 5)"
+      ],
+      "tabs": 0,
+      "itemButtonsVisible": 17,
+      "layout": "windowed grid, no tabs"
+    }
+  },
+  "categories": {
+    "Shapes": {
+      "easelParent": "Shapes",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": true,
+      "sections": [
+        {
+          "title": "Recently used",
+          "scope": "user-specific (count not recorded)",
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Lines",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Basic shapes",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Polygons",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Stars",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Arrows",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Flowchart shapes",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Speech bubbles",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Clouds",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Hearts",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Banners",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Teardrops",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Cogs",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Square stars",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Organic shapes",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Abstract shapes",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Graphics": {
+      "easelParent": "Graphics",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": true,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": true,
+      "sections": [
+        {
+          "title": "Recently used",
+          "scope": "user-specific (count not recorded)",
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Recommended for you",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Featured",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Gradient",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Social media",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Icons",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        }
+      ],
+      "themedPacks": {
+        "count": 11,
+        "note": "Rotating curated collections (names not recorded); each a section with See all + carousel."
+      }
+    },
+    "Photos": {
+      "easelParent": "Photos",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": true,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": true,
+      "sections": [
+        {
+          "title": "Recently used",
+          "scope": "user-specific (count not recorded)",
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Recommended for you",
+          "visibleItems": 13,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Videos": {
+      "easelParent": "Videos",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": true,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": true,
+      "sections": [
+        {
+          "title": "Recently used",
+          "scope": "user-specific (count not recorded)",
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Recommended for you",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Trending",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "People",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Backgrounds",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Transitions & effects",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Tech",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Business",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Cities",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Timelapse",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Fashion",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Sports",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Food",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Aerial shots",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Sky",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Nature",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Plants",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Beach",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "3D": {
+      "easelParent": "Graphics",
+      "nested": true,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Icons & stickers",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Work & lifestyle",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Shapes & decorative",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Characters & emojis",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Animals & nature",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Education",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Seasonal & events",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Letters & numbers",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Food & drink",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Forms": {
+      "easelParent": "Tables",
+      "nested": true,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": false,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Business",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Education",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Events",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Feedback",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Other",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Animations": {
+      "easelParent": "Graphics",
+      "nested": true,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Recommended for you",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Arrow animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Word animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Food animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Shape animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Emoji animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Festive animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Confetti animations",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Social media animations",
+          "visibleItems": 8,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Audio": {
+      "easelParent": "Audio",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": true,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Recommended for you",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Upbeat",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Calm",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Chill",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Romantic",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Cinematic",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Celebrations",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Corporate",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Advertising",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Background music",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Kids & family",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Workout & energy",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Sound effects",
+          "visibleItems": 2,
+          "seeAll": true,
+          "carousel": true
+        }
+      ],
+      "tileControls": [
+        "Toggle play audio track preview"
+      ]
+    },
+    "Sheets": {
+      "easelParent": "Tables",
+      "nested": true,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": false,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Start",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Track",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Calculate",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Plan",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Schedule",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Education",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Tables": {
+      "easelParent": "Tables",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": false,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Start",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Present",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Schedule",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Track",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Charts": {
+      "easelParent": "Charts",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": false,
+        "startWithData": true
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Bar charts",
+          "visibleItems": 9,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Area charts",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Scatter and dot charts",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Hierarchy charts",
+          "visibleItems": 6,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Infographic charts",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Other charts",
+          "visibleItems": 3,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Frames": {
+      "easelParent": "Frames",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": true,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [
+        {
+          "title": "Basic shapes",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Film and photo",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Devices",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Paper",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Flowers",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Blobs",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Retro",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Letters",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Numbers",
+          "visibleItems": 8,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    },
+    "Grids": {
+      "easelParent": "Grids",
+      "nested": false,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": false,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": false,
+      "sections": [],
+      "flatList": true,
+      "layoutsByCellCount": {
+        "1 cell": 1,
+        "2 cells": 6,
+        "3 cells": 17
+      },
+      "note": "No sections, no search: a flat list of 'Grid, N cells' buttons (first 24 measured)."
+    },
+    "Mockups": {
+      "easelParent": "Frames",
+      "nested": true,
+      "head": {
+        "back": "Go back",
+        "headingLevel": 5,
+        "search": true,
+        "filters": false,
+        "startWithData": false
+      },
+      "scopedRecentlyUsed": true,
+      "sections": [
+        {
+          "title": "Recently used",
+          "scope": "user-specific (count not recorded)",
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Video mockups",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Frames",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Smartphones",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Print",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Apparel",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Computers",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Home & living",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Packaging",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Outdoor",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Graphics",
+          "visibleItems": 4,
+          "seeAll": true,
+          "carousel": true
+        },
+        {
+          "title": "Tablets & TV",
+          "visibleItems": 5,
+          "seeAll": true,
+          "carousel": true
+        }
+      ]
+    }
+  }
+}

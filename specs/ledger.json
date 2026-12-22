@@ -2418,6 +2418,119 @@
       ],
       "status": "done",
       "batch": "B5B"
+    },
+    {
+      "id": "elements.shell",
+      "family": "panels",
+      "title": "Elements landing: rounded search with filter trigger, Recently used + Starred strips, exact 14-tile Browse categories grid (landing layout superseded by elements.hierarchy, B6R; all 14 categories kept)",
+      "priority": "P1",
+      "evidence": "specs/parity/batch6a-elements-shell.md §1 (read-only inspection of the Canva Elements tab on port 9222; Easel's own icons and wording)",
+      "acceptance": [
+        "Browse categories, 3 columns, exact order: Shapes | Graphics | Photos, Videos | 3D | Forms, Animations | Audio | Sheets, Tables | Charts | Frames, Grids | Mockups",
+        "each tile: Easel's own layered squircle SVG icon (tilted back plate + gradient front plate + white glyph), label below, fixed 104 px height",
+        "Recently used and Starred: single-row sideways strips, fixed 56 px tiles, hidden while empty",
+        "the earlier quick sections (Graphics, Photos, Basic shapes, Lines, Frames, Stickers, Tables, Grids, Charts) follow the grid; insertion unchanged"
+      ],
+      "deps": [
+        "panel.elements",
+        "elements.panel_parity",
+        "elements.recents_persist"
+      ],
+      "status": "done",
+      "batch": "B6A"
+    },
+    {
+      "id": "elements.search_filters",
+      "family": "panels",
+      "title": "Elements search + shared typed filter state (colour, orientation, style, motion) + recent searches",
+      "priority": "P1",
+      "evidence": "specs/parity/batch6a-elements-shell.md §2",
+      "acceptance": [
+        "cross-category search over titles, tags, collections and category names (catalogue results instant; stock photo / icon network searches debounced); matching categories offered as jump chips; Result type tabs",
+        "filter popover: 10 swatches + custom hex, Orientation All/Square/Vertical/Horizontal, Style All/Flat/Outline/Duotone/Hand-drawn/Gradient/Minimal/Isometric, Motion All/Static/Animated, active-count badge, Clear all",
+        "one typed ElementFilters state (store/elements) used by the landing results and every drill-down; filters with no match show an honest empty state",
+        "recent searches remembered after a 1.2 s pause or Enter, shown as clearable chips with keyword suggestions when the empty field is focused; per browser (easel:element-searches:v1)",
+        "browsing, searching and filtering are never undo steps"
+      ],
+      "deps": [
+        "elements.shell"
+      ],
+      "status": "done",
+      "batch": "B6A"
+    },
+    {
+      "id": "elements.drilldown",
+      "family": "panels",
+      "title": "Reusable category drill-down shell, … info popover (Star / See more like this) and starred sync",
+      "priority": "P1",
+      "evidence": "specs/parity/batch6a-elements-shell.md §3–4",
+      "acceptance": [
+        "sticky header: ← <Category> (Back to all elements), scoped search with filter trigger, All + category chips",
+        "fixed-cell 3-column grid with incremental rendering (placeholder cells reserve the height: layout shift 0)",
+        "Shapes, Graphics (incl. Stickers + Icons), Photos, Tables, Charts, Frames and Grids browse and insert from their drill-downs (each insert one zundo step)",
+        "Videos, 3D, Forms, Animations, Audio, Sheets, Mockups: 'Coming in Batch 6x' placeholders with planned contents, working related links, and what exists today (animated stickers, device frames)",
+        "hover/focus … on every catalogue tile opens a viewport-clamped popover: title, category · collection, tag chips (search that tag), Star / Unstar, See more like this",
+        "stars: local storage when signed out; merged through Easel Designs/.easel/starred-elements.json when signed in (per-key latest event, unstar tombstones; no empty file written)"
+      ],
+      "deps": [
+        "elements.shell",
+        "backend.storage"
+      ],
+      "status": "done",
+      "batch": "B6A"
+    },
+    {
+      "id": "stock.stability",
+      "family": "panels",
+      "title": "Stock media stability: clean cancellation, batched Iconify markup, honest error states with Retry, photo tile fallbacks",
+      "priority": "P0",
+      "evidence": "specs/parity/batch0-preflight-stabilization.md §1–3",
+      "acceptance": [
+        "a superseded or unmounted stock search aborts with a named AbortError reason that the panel swallows; nothing reaches window 'unhandledrejection' (smoke J6d abort storm + end-of-run check)",
+        "Iconify search returns icon markup batched per icon set (GET /{prefix}.json?icons=…, ≤ 48 names per request): one search plus one request per set instead of one SVG request per tile; tiles render sanitized data-URL images and inserts need no further request",
+        "'offline' only when navigator.onLine is false; a failed request while online (incl. a 429 page without CORS headers) is 'error', a readable 429 is 'rate-limited' with a shared 60 s cooldown",
+        "photo and icon status notes carry a Retry button (one user-initiated request; lifts the cooldown); failed results are never cached",
+        "photo tiles try thumbnail (CORS) → thumbnail (no CORS) → full image, then show 'Preview unavailable' instead of a broken image",
+        "browsing / searching / retrying add 0 undo steps; inserts unchanged (1 step)"
+      ],
+      "deps": ["elements.search_filters"],
+      "status": "done",
+      "batch": "B0"
+    },
+    {
+      "id": "elements.hierarchy",
+      "family": "panels",
+      "title": "Elements landing = search + 3 × 3 grid of 9 parent icons; all 14 categories remapped under them; recents / stars moved to the search dropdown and parent drill-downs",
+      "priority": "P1",
+      "evidence": "specs/parity/batch6R-elements-9icon-hierarchy.md; live capture specs/parity/elements-9icon-live-capture.json (structure only)",
+      "acceptance": [
+        "landing shows only the rounded 'Search elements' bar (with Filters) and 'Browse categories': Shapes | Graphics | Photos, Videos | Audio | Tables, Charts | Frames | Grids; no preview carousels, no Recently used / Starred strips",
+        "3D and Animations nest in Graphics, Sheets and Forms in Tables, Mockups in Frames: each a section with 'See all <name>' in the parent's browse view; Back from a nested category returns to its parent ('Back to <parent>'), from a parent to the landing",
+        "focusing the empty search shows Recently used, Starred, Recent searches and Try; each parent's browse view shows its own Recently used / Starred (the parent's and its nested categories' items)",
+        "search keeps cross-category results and jump chips for all 14 categories (nested chips read 'Parent ›')",
+        "recents (easel:recents:v1), stars (easel:element-stars:v1 + .easel/starred-elements.json) and item keys unchanged; browsing / navigation 0 undo steps; CLS 0 for every parent, nested See all, filter toggle and back"
+      ],
+      "deps": ["elements.shell", "elements.search_filters", "elements.drilldown"],
+      "status": "done",
+      "batch": "B6R"
+    },
+    {
+      "id": "elements.shapes_deep",
+      "family": "panels",
+      "title": "Elements › Shapes at Canva-Pro depth: 9 sub-categories of procedural shapes and lines, carousels + See all, Shape and Line toolbars, Copy style / Download selection, exact exports",
+      "priority": "P1",
+      "evidence": "specs/parity/batch6S-shapes-deep.md; live capture specs/parity/elements-capture-6S-shapes.json (structure only)",
+      "acceptance": [
+        "Shapes drill-down: 9 carousels (Lines & Connectors, Basic Geometric, Polygons, Stars & Bursts, Arrows & Pointers, Flowchart, Speech Bubbles & Callouts, Banners, Ribbons & Badges, Organic, Clouds, Hearts & Symbols) with Previous / Next page and See all",
+        "See all: sticky 'Back to Shapes' header, scoped search, All / Filled / Outline / Lines chips, 24-at-a-time pre-sized grid, '…' menu (Star / See more like this)",
+        "111 distinct procedural shapes and lines (+93 outline twins = 204 presets); all earlier preset ids and names still resolve",
+        "Shape toolbar: switcher keeps text and style (1 undo step); fill solid / gradient / none with document, Brand Kit, default and custom colours; border none / solid / long dash / short dash / dotted, weight 0–24, colour, rounding 0–100 %; text inside with font, size, colour, B / I / U, horizontal and vertical alignment; flip",
+        "Line toolbar: colour, style + weight 1–24, 9 start / end caps, straight / elbow / curved, draggable endpoints, centred label",
+        "right-click Copy style for shapes and lines (1 step) and Download selection for a shape or line; SVG / PNG / PPTX keep shapes and lines exact; schemaVersion 1 (additive fields only)"
+      ],
+      "deps": ["elements.hierarchy", "elements.drilldown", "elements.search_filters"],
+      "status": "done",
+      "batch": "B6S"
     }
   ],
   "unknowns": [
@@ -2817,6 +2930,96 @@
         "Home shows the 24 most recent Drive designs; 'See all' opens Projects",
         "Context menu: no Align / Position / Flip submenus and no multi-select specific items",
         "Apply colours to page recolours text and shapes only (images, graphics and locked elements keep their colours)"
+      ]
+    },
+    "B6A": {
+      "title": "Batch 6A: Elements panel shell, exact 14-tile Browse categories grid, search/filters, Recently used/Starred, reusable drill-down framework",
+      "completed": "2026-12-21",
+      "spec": "specs/parity/batch6a-elements-shell.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (373/373: 350 earlier + 23 in tests/batch6a.test.ts)",
+        "no schema change (schemaVersion 1; specs/document.schema.json not regenerated)",
+        "npm run build (TEMP/TMP on D:\\rea-tmp; no client secret in .next)",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (all transitions STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 twice in a row (460/460 both: N1-N9 ported to drill-downs + T1-T9 Batch 6A, against the in-memory Drive/GIS fake)"
+      ],
+      "obligations": [
+        "elements.shell",
+        "elements.search_filters",
+        "elements.drilldown"
+      ],
+      "not_done": [
+        "deep catalogues: Graphics packs (6B); Shapes, 3D, Animations (6C); Photos, Frames, Grids, Mockups (6D); Tables, Charts, Sheets, Forms (6E); Videos, Audio (6F)",
+        "filters apply to Easel's own catalogue only; stock photos and Iconify icons are hidden while filters are on",
+        "no Hand-drawn or Isometric items exist yet (those style filters return an honest empty state)",
+        "the legacy See all sub-views (Photos, Icons, Charts library) keep their Go back headers"
+      ]
+    },
+    "B0": {
+      "title": "Batch 0: pre-flight stabilization (stock media cancellation, live icons restored, error/Retry/offline states, performance audit)",
+      "completed": "2026-12-22",
+      "spec": "specs/parity/batch0-preflight-stabilization.md",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (387/387 across 19 files: 373 earlier + 14 in tests/batch0.test.ts; one batch4d expectation updated to the precise offline rule)",
+        "no schema change (schemaVersion 1; specs/document.schema.json not regenerated)",
+        "npm run build (production output: 0 'GOCSPX-' and 0 'supabase' matches; .env.local untouched)",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (12/12 transitions STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 twice in a row (464/464 both: + J6b batched icon markup, J6c 429 busy + Retry, J6d abort storm, end-of-run unhandled-rejection check)",
+        "live check against the real Openverse / Iconify APIs on the production build: 0 ORB-blocked loads (was 384), 0 unhandled rejections, 0 page errors"
+      ],
+      "obligations": ["stock.stability"],
+      "not_done": [
+        "the reported 'AbortError: signal is aborted without reason' did not reproduce in a clean Chrome profile (dev + prod, mocked-slow and live, ~30 aborts); cancellation was hardened and is now guarded by unit tests and smoke J6d",
+        "the Elements landing mount still costs ~80 ms of React render in production (no long task over 206 ms); deferring below-the-fold sections is left for the 6B CatalogGrid work so CLS stays 0"
+      ]
+    },
+    "B6R": {
+      "title": "Batch 6R: Elements landing 3 × 3 (9 parent icons only) + hierarchy remap of all 14 categories + live REA capture blueprint",
+      "completed": "2026-12-22",
+      "spec": "specs/parity/batch6R-elements-9icon-hierarchy.md",
+      "capture": "specs/parity/elements-9icon-live-capture.json",
+      "verification": [
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (399/399 across 20 files: 387 earlier + 12 in tests/batch6R.test.ts; one batch6a tile-order test moved to the 9-parent grid)",
+        "no schema change (schemaVersion 1; specs/document.schema.json not regenerated)",
+        "npm run build (production output: 0 'GOCSPX-' and 0 'supabase' matches; .env.local untouched)",
+        "node scripts/drawer-jitter.mjs http://localhost:3102 (42/42 transitions STABLE, CLS 0: + 9 parents, 5 nested See all, filters, backs)",
+        "node scripts/smoke.mjs http://localhost:3102 twice in a row (466/466 both: N1/T1 clean 3 × 3 landing, N8 scoped recents, T6b dropdown stars, T10 all 14 categories via parent and search)",
+        "Elements open (production, 7 runs, median): click-to-frame 42.2 → 6.7 ms, largest task 26.9 → 16.8 ms, panel DOM nodes 1254 → 218, long tasks 0"
+      ],
+      "obligations": ["elements.hierarchy"],
+      "not_done": [
+        "port 3101 was held by a 'next start -p 3101' server this session did not start (left running); smoke, jitter and the after-measurement ran on 3102",
+        "nested categories still open the 6A 'Coming in Batch 6x' states (3D, Animations: 6C; Mockups: 6D; Sheets, Forms: 6E); their parent sections preview them with a card rather than item carousels",
+        "Canva's per-section horizontal carousels inside drill-downs (e.g. 16 Shapes sections) are 6B–6F catalogue work"
+      ]
+    },
+    "B6S": {
+      "title": "Batch 6S: Elements › Shapes at Canva-Pro depth (9 sub-categories, 111 procedural shapes and lines, Shape / Line toolbars, Copy style, Download selection, exports)",
+      "completed": "2026-12-22",
+      "spec": "specs/parity/batch6S-shapes-deep.md",
+      "capture": "specs/parity/elements-capture-6S-shapes.json",
+      "verification": [
+        "port 3101 was held by a 'next start -p 3101' server started outside this session (PID 10564); stopped by PID with the user's permission",
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (420/420 across 21 files: + 21 in tests/batch6S-shapes.test.ts; batch2 / batch6a / batch5b taxonomy and menu expectations moved to the 6S sub-categories with the same strictness)",
+        "schema additive only (schemaVersion 1); specs/document.schema.json regenerated",
+        "npm run build (production output: 0 'GOCSPX-' and 0 'supabase' matches; .env.local untouched)",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (100/100 transitions STABLE, CLS 0: + Shapes paging, 9 See all views × 4 chips, backs)",
+        "node scripts/smoke.mjs http://localhost:3101 twice in a row (474/474 both, 0 console errors, 0 unhandled rejections: S1–S7 Shapes → See all → insert → text → fill + dash + rounding → switcher undo / redo → line ends + elbow → Download selection → SVG + PNG)",
+        "Elements open (production, 7 runs): median 8.6 ms (one 19 ms outlier; budget < 15 ms); Shapes drill-down median 12.1 ms"
+      ],
+      "obligations": ["elements.shapes_deep"],
+      "not_done": [
+        "Canva's shape / line toolbars were not captured live (selecting a shape would touch the user's design); toolbar behaviour follows the batch brief",
+        "JPG, PDF and GIF share the PNG renderer and were not pixel-checked separately in 6S",
+        "PPTX exports library shapes, rounded triangles / diamonds and non-flat or labelled lines as exact pictures (not editable PowerPoint shapes)"
       ]
     }
   }

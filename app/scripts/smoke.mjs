@@ -25,6 +25,9 @@ const browser = await chromium.launch({ channel: "chrome", headless: true });
     const ctx = await newContext(opts);
     await ctx.addInitScript(() => {
       window.__EASEL_GOOGLE__ ??= {};
+      // Batch 0: every unhandled promise rejection is recorded (and must stay at zero).
+      window.__unhandled = [];
+      window.addEventListener("unhandledrejection", (e) => window.__unhandled.push(String(e.reason?.stack ?? e.reason)));
     });
     return ctx;
   };
@@ -52,7 +55,9 @@ function makePng(w, h, [r, g, b]) {
 }
 const FOX_PNG = makePng(320, 200, [249, 115, 22]);
 const CORS = { "access-control-allow-origin": "*" };
-const stockHits = { openverse: 0, iconify: 0 };
+const stockHits = { openverse: 0, iconify: 0, iconSets: 0, iconSvgs: 0 };
+// Batch 0: switches for the stock fixtures (a 429 from the icon search, a slow icon search for the abort storm).
+const stockFault = { iconify429: false, iconifyDelayMs: 0 };
 await context.route("https://api.openverse.org/**", (route) => {
   const url = new URL(route.request().url());
   if (url.pathname.endsWith("/thumb/")) return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/png" }, body: FOX_PNG });
@@ -65,12 +70,27 @@ await context.route("https://api.openverse.org/**", (route) => {
   return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ result_count: results.length, page_count: results.length ? 1 : 0, results }) });
 });
 await context.route("https://images.fixture.test/**", (route) => route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/png" }, body: FOX_PNG }));
-await context.route("https://api.iconify.design/**", (route) => {
+await context.route("https://api.iconify.design/**", async (route) => {
   const url = new URL(route.request().url());
   if (url.pathname === "/search") {
     stockHits.iconify++;
-    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ icons: ["mdi:home", "mdi:star"], total: 2, collections: { mdi: { name: "Material Design Icons", license: { title: "Apache 2.0" } } } }) });
+    // Like the real service: the 429 page is text/plain without CORS headers.
+    if (stockFault.iconify429) return route.fulfill({ status: 429, headers: { "content-type": "text/plain" }, body: "Too Many Requests" });
+    if (stockFault.iconifyDelayMs) {
+      await new Promise((r) => setTimeout(r, stockFault.iconifyDelayMs));
+      if (url.searchParams.get("query") !== "home") return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ icons: [], total: 0 }) }).catch(() => undefined);
+    }
+    // (.catch: in the abort storm the page may already have cancelled the request.)
+    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ icons: ["mdi:home", "mdi:star"], total: 2, collections: { mdi: { name: "Material Design Icons", license: { title: "Apache 2.0" } } } }) }).catch(() => undefined);
   }
+  // Batch 0: icon markup arrives batched per icon set (one request), with a hostile body the sanitizer must clean.
+  if (url.pathname === "/mdi.json") {
+    stockHits.iconSets++;
+    const body = '<path onload="alert(1)" fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/><script>alert(1)</script>';
+    const icons = Object.fromEntries((url.searchParams.get("icons") ?? "").split(",").filter(Boolean).map((n) => [n, { body }]));
+    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ prefix: "mdi", width: 24, height: 24, icons }) });
+  }
+  stockHits.iconSvgs++;
   return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/svg+xml" }, body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" onload="alert(1)"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' });
 });
 
@@ -92,7 +112,9 @@ const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 // Drive error statuses (401 / 403 / 404) are injected on purpose in the Batch 5 section; the browser logs those loads.
-page.on("console", (m) => m.type() === "error" && !(/Failed to load resource/.test(m.text()) && (m.location()?.url ?? "").startsWith("https://www.googleapis.com/")) && errors.push(m.text()));
+// Batch 0: J6c injects a real-world Iconify 429 (text/plain, no CORS headers); the browser logs that blocked load too.
+const injectedStockFailure = (m) => /Failed to load resource|blocked by CORS policy/.test(m.text()) && /^https:\/\/api\.iconify\.design\//.test(m.location()?.url || (m.text().match(/https:\/\/\S+/)?.[0] ?? ""));
+page.on("console", (m) => m.type() === "error" && !(/Failed to load resource/.test(m.text()) && (m.location()?.url ?? "").startsWith("https://www.googleapis.com/")) && !injectedStockFailure(m) && errors.push(`${m.text()}${m.location()?.url ? ` @ ${m.location().url.slice(0, 160)}` : ""}`));
 const failedRequests = [];
 page.on("requestfailed", (r) => failedRequests.push(`${r.failure()?.errorText} ${r.url().slice(0, 120)}`));
 
@@ -106,6 +128,32 @@ await page.evaluate(() => localStorage.clear());
 await page.reload();
 await page.getByRole("banner").waitFor();
 
+// Batch 6A / 6R: Elements categories are drill-downs opened from the 3 x 3 "Browse categories" grid of 9 parents;
+// the 5 nested ones (3D, Animations, Sheets, Forms, Mockups) through their parent's "See all <name>".
+const NESTED_IN = { "3D": "Graphics", Animations: "Graphics", Sheets: "Tables", Forms: "Tables", Mockups: "Frames" };
+async function elementsHome() {
+  for (let i = 0; i < 3; i++) {
+    const back = page.getByRole("button", { name: /^Back to (all elements|Graphics|Tables|Frames|Shapes)$/ }); // 6S: Shapes "See all"
+    if (!(await back.count())) return;
+    await back.click();
+  }
+}
+async function openElementCategory(name) {
+  await elementsHome();
+  const parent = NESTED_IN[name];
+  await page.getByRole("region", { name: "Browse categories" }).getByRole("button", { name: parent ?? name, exact: true }).click();
+  if (parent) await page.getByRole("button", { name: `See all ${name}`, exact: true }).click();
+  await page.locator(parent ? "[data-drilldown][data-parent]" : "[data-drilldown]").waitFor();
+}
+// Batch 6R: the landing view has no tiles; insert one from its category drill-down, then return to the landing.
+async function addFromElements(category, name) {
+  const tab = page.getByRole("tab", { name: "Elements" });
+  if ((await tab.getAttribute("aria-selected")) !== "true" || (await page.getByRole("tabpanel", { name: "Elements" }).count()) === 0) await tab.click();
+  await openElementCategory(category);
+  await page.getByRole("tabpanel", { name: "Elements" }).getByRole("button", { name, exact: true }).first().click();
+  await elementsHome();
+}
+
 // 1. Shell
 check("4 landmarks", (await page.getByRole("banner").count()) === 1 && (await page.getByRole("complementary").count()) === 1 && (await page.getByRole("main").count()) === 1 && (await page.getByRole("contentinfo").count()) === 1);
 check("9 rail tabs", (await page.getByRole("tablist", { name: "Side Panel" }).getByRole("tab").count()) === 9);
@@ -115,7 +163,7 @@ await page.getByRole("tab", { name: "Elements" }).click();
 check("drawer reopens", (await page.getByRole("tabpanel").count()) === 1);
 
 // 2. Shapes
-await page.getByRole("button", { name: "Add Square graphic to the canvas" }).first().click();
+await addFromElements("Shapes", "Add Square graphic to the canvas");
 check("square added", (await els().count()) === 1);
 const rect = els().first();
 const s0 = await style(rect);
@@ -283,6 +331,8 @@ const openTab = async (name) => {
 const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 await page.keyboard.press("Escape");
 
+// Batch 6A / 6R: Elements drill-down helpers (openElementCategory, elementsHome, addFromElements) are defined before "// 1. Shell".
+
 // B1. Elements search with result tabs + star preset
 await openTab("Elements");
 await page.getByRole("searchbox", { name: "Search elements" }).fill("star");
@@ -294,7 +344,7 @@ check("B1 star preset inserted as SVG path", (await count()) === c0 + 1 && (awai
 
 // B2. Lucide icon picker inserts sanitized inline SVG
 await page.getByRole("button", { name: "Clear" }).click();
-await page.getByRole("tab", { name: "Graphics", exact: true }).click(); // batch 4E-1: icons live under Graphics
+await openElementCategory("Graphics"); // batch 4E-1: icons live under Graphics (6A: the Graphics drill-down)
 await page.getByRole("button", { name: "See all icons" }).click();
 await page.getByRole("searchbox", { name: "Search icons" }).fill("heart");
 const heartBtn = page.getByRole("button", { name: "Add Heart icon to the canvas" });
@@ -305,7 +355,7 @@ const iconEl = els().last();
 check("B2 icon inserted as inline svg element", (await count()) === c0 + 1 && (await iconEl.locator(".easel-svg > svg").count()) === 1);
 check("B2 icon markup is sanitized (no script/handlers)", await iconEl.evaluate((n) => !/<script|on\w+=/i.test(n.innerHTML)));
 await page.getByRole("button", { name: "Go back" }).click();
-await page.getByRole("tab", { name: "All", exact: true }).click();
+await page.getByRole("button", { name: "Back to all elements" }).click();
 
 // B3. Text box + Effects panel (one undo step), curve
 await openTab("Text");
@@ -533,8 +583,7 @@ check("C5 flip undone", !(await flipped(imgEl)));
 await page.keyboard.press("Escape");
 
 // C6. Frames: insert, fill from uploads, undo, pan mode
-await openTab("Elements");
-await page.getByRole("button", { name: "Add Circle frame to the canvas" }).first().click();
+await addFromElements("Frames", "Add Circle frame to the canvas");
 const frameEl = els().last();
 check("C6 circle frame inserted with clipPath", (await count()) === 2 && (await frameEl.locator("clipPath").count()) === 1 && (await frameEl.locator('[data-frame="empty"]').count()) === 1);
 await openTab("Uploads");
@@ -885,7 +934,7 @@ const openElements = async () => {
   if ((await tab.getAttribute("aria-selected")) !== "true" || (await page.getByRole("tabpanel").count()) === 0) await tab.click();
 };
 await openElements();
-await page.getByRole("button", { name: "Add Square graphic to the canvas" }).first().click();
+await addFromElements("Shapes", "Add Square graphic to the canvas");
 const before3 = (await savedDoc()).pages[0].elements[0];
 await page.getByRole("menuitem", { name: "Resize" }).click();
 const rz = page.getByRole("region", { name: "Resize options" });
@@ -1068,18 +1117,22 @@ await page.getByRole("menuitem", { name: "File" }).click();
 await page.getByRole("menuitem", { name: /^New presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
-const openElements4b = async () => {
+// Batch 6R: Tables, Grids and Charts are drill-downs (the landing view is the 3 x 3 grid only).
+const openElements4b = async (cat = "Tables") => {
   await page.getByRole("tab", { name: "Elements" }).click();
-  if (!(await page.getByRole("region", { name: "Tables" }).count())) await page.getByRole("tab", { name: "Elements" }).click();
-  await page.getByRole("region", { name: "Tables" }).waitFor();
+  if (!(await page.getByRole("tabpanel", { name: "Elements" }).count())) await page.getByRole("tab", { name: "Elements" }).click();
+  await page.getByRole("region", { name: "Browse categories" }).waitFor();
+  await openElementCategory(cat);
 };
-await openElements4b();
+await openElements4b("Tables");
 
-// F1. Elements: Tables / Grids / Charts sections
-check("F1 Elements has 7 tables, 12 grids, 8 chart categories",
-  (await page.getByRole("region", { name: "Tables" }).getByRole("button").count()) === 7 &&
-  (await page.getByRole("region", { name: "Grids" }).getByRole("button", { name: /^Grid, \d+ cells?$/ }).count()) === 12 &&
-  (await page.getByRole("region", { name: "Charts" }).locator("[data-chart-preset]").count()) === 8);
+// F1. Elements: Tables / Charts / Grids drill-downs
+const f1t = await page.locator('[data-drilldown="tables"] [data-table]').count();
+await openElementCategory("Charts");
+const f1c = await page.locator('[data-drilldown="charts"]').getByRole("region", { name: / charts$/ }).count();
+await openElementCategory("Grids");
+const f1g = await page.locator('[data-drilldown="grids"]').getByRole("button", { name: /^Grid, \d+ cells?$/ }).count();
+check("F1 Elements drill-downs: 7 tables, 12 grids, 8 chart categories", f1t === 7 && f1g === 12 && f1c === 8, `${f1t},${f1g},${f1c}`);
 
 // F2. Grid: insert fills the page; click-to-assign and drop into slots; spacing; pan mode
 await page.locator('[data-layout="2-cols"]').click();
@@ -1164,8 +1217,8 @@ await page.keyboard.press("Escape");
 await page.keyboard.press("Escape");
 
 // F6. Chart: insert, edit data, switch type, paste CSV, settings
-await openElements4b();
-await page.getByRole("region", { name: "Charts" }).locator('[data-chart-preset="bar"]').click();
+await openElements4b("Charts");
+await page.locator('[data-drilldown="charts"] [data-chart-preset="bar"]').first().click();
 check("F6 bar chart inserted as SVG", (await page.locator('[data-element-id] [data-chart="bar"]').count()) === 1);
 await page.getByRole("button", { name: "Edit chart" }).click();
 const cpanel = page.getByRole("region", { name: "Chart" });
@@ -1257,15 +1310,13 @@ await page.getByRole("menuitem", { name: "File" }).click();
 await page.getByRole("menuitem", { name: /^New presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
-await openElements4b();
-const chartsRoot = page.getByRole("region", { name: "Charts" });
-await chartsRoot.getByRole("button", { name: "See all" }).click();
+await openElements4b("Charts");
 const lib = page.getByRole("tabpanel");
 await lib.getByRole("heading", { name: "Charts", exact: true }).waitFor();
 const catNames = ["Bar charts", "Line charts", "Pie and donut charts", "Area charts", "Scatter and dot charts", "Hierarchy charts", "Infographic charts", "Other charts"];
 const catCounts = [];
 for (const n of catNames) catCounts.push(await lib.getByRole("region", { name: n }).locator("[data-chart-preset]").count());
-check("G1 Charts library: back, search, Start with data, 8 categories", (await lib.getByRole("button", { name: "Go back" }).count()) === 1 && (await lib.getByRole("searchbox", { name: "Search charts" }).or(lib.getByLabel("Search charts")).count()) === 1 && (await lib.getByRole("button", { name: "Start with data" }).count()) === 1 && catCounts.join() === "5,4,3,2,2,2,3,3", catCounts.join());
+check("G1 Charts library: back, search, Start with data, 8 categories", (await lib.getByRole("button", { name: "Back to all elements" }).count()) === 1 && (await lib.getByRole("searchbox", { name: "Search charts" }).or(lib.getByLabel("Search charts")).count()) === 1 && (await lib.getByRole("button", { name: "Start with data" }).count()) === 1 && catCounts.join() === "5,4,3,2,2,2,3,3", catCounts.join());
 check("G1 thumbnails are SVG previews", (await lib.locator("[data-chart-preset] svg[data-chart]").count()) === 24);
 await lib.getByRole("region", { name: "Pie and donut charts" }).getByRole("button", { name: "See all" }).click();
 check("G2 See all adds themed design variants", (await lib.getByRole("region", { name: "Pie and donut charts" }).locator("[data-chart-preset]").count()) === 12);
@@ -1314,8 +1365,7 @@ check("G6 undo reverts only the last setting", (await chartsDoc())[0].smooth ===
 await page.keyboard.press("Escape");
 
 // G7. Insert one chart from each category (pie long labels too)
-await openElements4b();
-await chartsRoot.getByRole("button", { name: "See all" }).click();
+await openElements4b("Charts");
 for (const id of ["pie", "progress-ring", "treemap", "bubble", "funnel"]) await lib.locator(`[data-chart-preset="${id}"][data-chart-theme="classic"]`).first().click();
 const charts7 = await chartsDoc();
 check("G7 inserts from the library (6 charts on the page)", charts7.length === 6 && ["pie", "progress-ring", "treemap", "bubble", "funnel"].every((t) => charts7.some((c) => c.chartType === t)));
@@ -1383,8 +1433,7 @@ await settle();
 await openTab("Text");
 await page.getByRole("button", { name: "Add a heading" }).click();
 await page.keyboard.press("Escape");
-await openTab("Elements");
-await page.getByRole("button", { name: "Add Square graphic to the canvas" }).first().click();
+await addFromElements("Shapes", "Add Square graphic to the canvas");
 await page.keyboard.press("Escape");
 const h_heading = els().nth(0);
 const h_selToolbar = () => page.getByRole("toolbar", { name: "Selection toolbar" });
@@ -1454,8 +1503,7 @@ check("H4 Remove animation clears it", h_a4 === undefined && (await h_anim.getBy
 
 // H5. Page Animations: preset animates every element; Apply to all pages
 await page.getByRole("button", { name: "Add page" }).click();
-await openTab("Elements");
-await page.getByRole("button", { name: "Add Square graphic to the canvas" }).first().click();
+await addFromElements("Shapes", "Add Square graphic to the canvas");
 await page.getByRole("button", { name: /^Page 1/ }).click();
 await settle();
 await page.keyboard.press("Escape");
@@ -1729,16 +1777,17 @@ await page.getByRole("menuitem", { name: /^Find and replace/ }).click();
 check("I8 File > Find and replace opens the bar", (await findBar().count()) === 1);
 await findInput().press("Escape");
 
-// J1. Elements: Photos section (instant curated) and Photos category
+// J1. Elements › Photos drill-down: curated photos instantly (no network); the 6R landing asks Openverse nothing
 await page.getByRole("button", { name: /^Page 1/ }).click();
-await openTab("Elements");
-const photosRegion = () => page.getByRole("tabpanel").getByRole("region", { name: "Photos" });
-await photosRegion().waitFor();
 const hits0 = stockHits.openverse;
-check("J1 Elements shows 4 curated photos instantly (no network)", (await photosRegion().getByRole("button", { name: /^Add photo / }).count()) === 4 && stockHits.openverse === hits0);
-await photosRegion().getByRole("button", { name: "See all" }).click();
+await openTab("Elements");
+await elementsHome();
+await page.getByRole("region", { name: "Browse categories" }).waitFor();
+await openElementCategory("Photos");
 await page.getByRole("searchbox", { name: "Search photos" }).waitFor();
-check("J1 Photos category: search, 8 topic chips, 16 curated items", (await page.getByRole("group", { name: "Photo topics" }).getByRole("button").count()) === 8 && (await page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Add photo / }) }).count()) === 16);
+const j1photos = await page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Add photo / }) }).count();
+const j1chips = await page.getByRole("tablist", { name: "Photos collections" }).getByRole("tab").count();
+check("J1 Photos drill-down: search, All + 8 topic chips, 16 curated items instantly (no network)", j1photos === 16 && j1chips === 9 && stockHits.openverse === hits0, `${j1photos},${j1chips},${stockHits.openverse - hits0}`);
 
 // J2. Search (Openverse fixture) with attribution
 await page.getByRole("searchbox", { name: "Search photos" }).fill("fox");
@@ -1756,10 +1805,10 @@ check("J3 photo inserted as embedded JPEG with credit and name", fox.type === "i
 
 // J4. Photo grid: click fills the selected grid's first empty slot; drag fills another slot
 await page.keyboard.press("Escape");
-await page.getByRole("button", { name: "Go back" }).click();
-await page.locator('[data-layout="2-cols"]').click();
+await openElementCategory("Grids");
+await page.locator('[data-drilldown="grids"] [data-layout="2-cols"]').click();
 const grid4 = page.locator("[data-element-id]").filter({ has: page.locator("[data-slot]") });
-await photosRegion().getByRole("button", { name: "See all" }).click();
+await openElementCategory("Photos");
 await page.getByRole("button", { name: "Add photo Ocean waves" }).click();
 await page.waitForTimeout(300);
 check("J4 click fills the selected grid's slot", (await grid4.locator('[data-slot="0"][data-slot-state="filled"]').count()) === 1);
@@ -1784,8 +1833,7 @@ check("J5 offline search explains and shows curated matches", (await page.getByR
 await context.setOffline(false);
 
 // J6. Iconify icons (sanitized) after the built-in set
-await page.getByRole("button", { name: "Go back" }).click();
-await page.getByRole("tab", { name: "Graphics", exact: true }).click();
+await openElementCategory("Graphics");
 await page.getByRole("button", { name: "See all icons" }).click();
 await page.getByRole("searchbox", { name: "Search icons" }).fill("home");
 const ifyBtn = page.getByRole("button", { name: "Add home icon from Material Design Icons" });
@@ -1796,9 +1844,45 @@ await page.waitForFunction((n) => JSON.parse(localStorage.getItem("easel:documen
 d4 = await savedDoc();
 const icon6 = d4.pages[0].elements.at(-1);
 check("J6 Iconify icon inserted as sanitized inline SVG", icon6.type === "svg" && icon6.markup.includes("<path") && !/onload|script/i.test(icon6.markup) && icon6.recolor === true);
+// Batch 0: tiles and the insert use the batched icon-set markup (no request per icon, so no rate-limit storm).
+check("J6b icon tiles come from one batched icon-set request (0 per-icon SVG requests)", stockHits.iconSets >= 1 && stockHits.iconSvgs === 0, `sets ${stockHits.iconSets}, svgs ${stockHits.iconSvgs}`);
 await page.keyboard.press("Delete");
-await page.getByRole("button", { name: "Go back" }).click();
-await page.getByRole("tab", { name: "All", exact: true }).click();
+// J6c. A 429 from the icon service (text/plain, no CORS) shows "busy" with Retry; Retry recovers once the service is back.
+{
+  const box = page.getByRole("searchbox", { name: "Search icons" });
+  stockFault.iconify429 = true;
+  await box.fill("rocket");
+  const retry = page.getByRole("button", { name: "Retry icon search" });
+  await retry.waitFor({ timeout: 10000 });
+  const busyText = await page.getByRole("region", { name: "More icons" }).innerText();
+  stockFault.iconify429 = false;
+  await box.fill("home");
+  await page.getByRole("button", { name: "Add home icon from Material Design Icons" }).waitFor({ timeout: 10000 });
+  stockFault.iconify429 = true;
+  await box.fill("planet");
+  await retry.waitFor({ timeout: 10000 });
+  stockFault.iconify429 = false;
+  const before = stockHits.iconify;
+  await retry.click();
+  await retry.waitFor({ state: "detached", timeout: 10000 });
+  await page.getByRole("button", { name: "Add star icon from Material Design Icons" }).waitFor({ timeout: 10000 });
+  check("J6c icon 429: busy message + Retry, Retry recovers (one request)", /busy|unavailable/i.test(busyText) && !/offline/i.test(busyText) && stockHits.iconify === before + 1, busyText.replace(/\s+/g, " ").slice(0, 120));
+  // J6d. Abort storm: rapid typing against a slow service, then leave mid-flight: no errors, no unhandled rejections.
+  stockFault.iconifyDelayMs = 700;
+  for (const q of ["ca", "cat", "car", "cart", "carrot", "ho", "home"]) {
+    await box.fill(q);
+    await page.waitForTimeout(380);
+  }
+  await page.getByRole("button", { name: "Add home icon from Material Design Icons" }).waitFor({ timeout: 10000 });
+  await box.fill("moon");
+  await page.waitForTimeout(450); // past the debounce: the "moon" request is in flight
+  await page.getByRole("button", { name: "Go back" }).click(); // unmount mid-flight
+  await page.waitForTimeout(900);
+  stockFault.iconifyDelayMs = 0;
+  const unhandled = await page.evaluate(() => window.__unhandled.slice());
+  check("J6d abort storm (7 superseded queries + leave mid-flight): 0 unhandled rejections, 0 errors", unhandled.length === 0 && errors.length === 0, unhandled.concat(errors).slice(0, 2).join(" | "));
+}
+await page.getByRole("button", { name: "Back to all elements" }).click();
 
 // K. Presenter view
 await page.getByRole("button", { name: /^Page 1/ }).click();
@@ -1930,16 +2014,18 @@ const nPanel = page.getByRole("tabpanel", { name: "Elements" });
 const nPill = (name) => nPanel.getByRole("tab", { name, exact: true });
 const nRegion = (name) => nPanel.getByRole("region", { name, exact: true });
 
-// N1. Pills + All view sections
-const pillNames = await nPanel.getByRole("tablist", { name: "Element categories" }).getByRole("tab").allInnerTexts();
-check("N1 category pills: All, Graphics, Photos, Shapes, Lines, Frames, Grids, Charts, Stickers", pillNames.join(",") === "All,Graphics,Photos,Shapes,Lines,Frames,Grids,Charts,Stickers", pillNames.join(","));
-const allSections = [];
-for (const n of ["Graphics", "Photos", "Basic shapes", "Lines", "Frames", "Stickers", "Tables", "Grids", "Charts"]) allSections.push(await nRegion(n).count());
-check("N1 All view: Graphics (8), Photos, Shapes, Lines, Frames, Stickers (4), Tables, Grids, Charts",
-  allSections.every((c) => c === 1) && (await nRegion("Graphics").locator("[data-graphic]").count()) === 8 && (await nRegion("Stickers").locator("[data-sticker]").count()) === 4, allSections.join(","));
+// N1. Batch 6R: the landing view is the search bar + the 3 x 3 "Browse categories" grid, nothing else
+const nOpen = (name) => openElementCategory(name);
+const nBack = () => nPanel.getByRole("button", { name: "Back to all elements" }).click();
+const nChip = (name) => nPanel.getByRole("tablist", { name: / collections$/ }).getByRole("tab", { name, exact: true });
+const catTiles = await nRegion("Browse categories").getByRole("button").evaluateAll((ns) => ns.map((n) => n.getAttribute("aria-label")));
+check("N1 Browse categories: the 9 parent tiles in the 3 x 3 order", catTiles.join(",") === "Shapes,Graphics,Photos,Videos,Audio,Tables,Charts,Frames,Grids", catTiles.join(","));
+const n1regions = await nPanel.locator("section[aria-label]").evaluateAll((ns) => ns.map((n) => n.getAttribute("aria-label")));
+const n1tiles = await nPanel.locator("[data-recent], [data-starred], [data-graphic], [data-sticker], [data-photo], [data-chart-preset], [data-table], [data-layout]").count();
+check("N1 landing: only Browse categories (no carousels, no Recently used / Starred strips)", n1regions.join(",") === "Browse categories" && n1tiles === 0, `${n1regions.join(",")} tiles=${n1tiles}`);
 
-// N2. Graphics pill: 6 categories with SVG previews, See all expands in place, Icons section
-await nPill("Graphics").click();
+// N2. Graphics drill-down: 6 categories with SVG previews, See all expands in place, Icons section
+await nOpen("Graphics");
 const gCats = ["Illustrations", "Badges", "Arrows", "Ribbons", "Dividers", "Decorative"];
 const gCounts = [];
 for (const n of gCats) gCounts.push(await nRegion(n).locator("[data-graphic] svg").count());
@@ -1971,32 +2057,32 @@ check("N3 insert undone in one step", (await savedDoc()).pages[0].elements.lengt
 await page.keyboard.press("Control+y");
 
 // N4. Drag a graphic onto a frame: fills it (no new element)
-await nPill("Frames").click();
+await nOpen("Frames");
 await nPanel.getByRole("button", { name: "Add Circle frame to the canvas" }).click();
 await page.keyboard.press("Escape");
 const nFrame = page.locator("[data-element-id]").filter({ has: page.locator('[data-frame="empty"]') });
 await nFrame.waitFor();
 c4e = (await savedDoc()).pages[0].elements.length;
-await nPill("Graphics").click();
+await nOpen("Graphics");
 await nPanel.getByRole("button", { name: "Add Flower graphic to the canvas" }).dragTo(nFrame);
 await page.waitForTimeout(300);
 d4e = await savedDoc();
 const filledFrame = d4e.pages[0].elements.find((e) => e.type === "frame");
 check("N4 graphic dropped on a frame fills it with an SVG picture", d4e.pages[0].elements.length === c4e && filledFrame?.image?.src.startsWith("data:image/svg+xml") === true);
 
-// N5. Stickers carry an animation
-await nPill("Stickers").click();
-check("N5 Stickers pill lists 8 animated stickers", (await nPanel.locator("[data-sticker]").count()) === 8);
+// N5. Stickers carry an animation (Graphics › Stickers chip)
+await nChip("Stickers").click();
+check("N5 Stickers chip lists 8 animated stickers", (await nPanel.locator("[data-sticker]").count()) === 8);
 await nPanel.getByRole("button", { name: "Add Pop heart sticker to the canvas" }).click();
 d4e = await savedDoc();
 check("N5 sticker inserted with its Pop animation", d4e.pages[0].elements.at(-1).type === "svg" && d4e.pages[0].elements.at(-1).animation?.kind === "pop");
 await page.keyboard.press("Escape");
 
-// N6. Instant search filtered by pill
+// N6. Instant search: result tabs (cross-category)
 const nSearch = nPanel.getByRole("searchbox", { name: "Search elements" });
-await nPill("All").click();
+await nBack();
 await nSearch.fill("arrow");
-check("N6 searching turns the pills into result tabs; arrow graphics found instantly",
+check("N6 searching shows result tabs; arrow graphics found instantly",
   (await nPanel.getByRole("tablist", { name: "Result type" }).count()) === 1 && (await nRegion("Graphics").locator("[data-graphic]").count()) === 6);
 await nPill("Graphics").click();
 check("N6 Graphics tab: only matching graphics", (await nPanel.locator("[data-graphic]").count()) === 6 && (await nRegion("Arrows").count()) === 1 && (await nRegion("Badges").count()) === 0);
@@ -2006,16 +2092,33 @@ const pieHits = await nPanel.locator("[data-chart-preset]").count();
 check("N6 Charts tab filters the chart library", pieHits > 0 && pieHits < 24, String(pieHits));
 await nPill("Grids").click();
 check("N6 no-match message", (await nPanel.getByText(/No grids or tables match/).count()) === 1);
+await nPill("All").click();
 await nSearch.fill("");
 
-// N7. Charts pill: the whole library inline (24 types) + Start with data
-await nPill("Charts").click();
-check("N7 Charts pill: 24 chart types and Start with data", (await nPanel.locator("[data-chart-preset] svg[data-chart]").count()) === 24 && (await nPanel.getByRole("button", { name: "Start with data" }).count()) === 1);
+// N7. Charts drill-down: the whole library inline (24 types) + Start with data
+await nOpen("Charts");
+check("N7 Charts drill-down: 24 chart types and Start with data", (await nPanel.locator("[data-chart-preset] svg[data-chart]").count()) === 24 && (await nPanel.getByRole("button", { name: "Start with data" }).count()) === 1);
 
-// N8. Recently used persists across reload
-await nPill("All").click();
-const recentKeys = () => nRegion("Recently used").locator("[data-recent]").evaluateAll((ns) => ns.map((n) => n.dataset.recent));
+// N8. Recently used persists across reload (Batch 6R: shown in the search field's focus dropdown + per parent)
+await nBack();
+const recentKeys = async () => {
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await nPanel.getByRole("searchbox", { name: "Search elements" }).click();
+  const dd = page.getByRole("dialog", { name: "Search suggestions" });
+  await dd.waitFor();
+  const keys = await dd.getByRole("region", { name: "Recently used" }).locator("[data-recent]").evaluateAll((ns) => ns.map((n) => n.dataset.recent));
+  await page.keyboard.press("Escape");
+  return keys;
+};
 const r8 = await recentKeys();
+await nOpen("Graphics");
+const r8graphics = await nRegion("Recently used").locator("[data-recent]").evaluateAll((ns) => ns.map((n) => n.dataset.recent));
+await nOpen("Shapes");
+const r8shapes = await nRegion("Recently used").locator("[data-recent]").evaluateAll((ns) => ns.map((n) => n.dataset.recent));
+await nBack();
+check("N8 parent drill-downs show only their own recents (Graphics: stickers + graphics; Shapes: none of those)",
+  r8graphics[0] === "sticker:pop-heart" && r8graphics.includes("graphic:star-badge") && r8graphics.every((k) => /^(graphic|sticker|icon|iconify):/.test(k)) && !r8shapes.some((k) => /^(graphic|sticker):/.test(k)),
+  `graphics=${r8graphics.join(",")} shapes=${r8shapes.join(",")}`);
 await page.waitForTimeout(800);
 await page.reload();
 await page.getByRole("banner").waitFor();
@@ -2026,11 +2129,12 @@ const stored8 = await page.evaluate(() => JSON.parse(localStorage.getItem("easel
 check("N8 Recently used: newest first, persisted across reload (versioned envelope)",
   r8[0] === "sticker:pop-heart" && r8.includes("graphic:star-badge") && r8b.join() === r8.join() && stored8?.version === 1, `before=${r8.join(",")} after=${r8b.join(",")} v=${stored8?.version}`);
 
-// N9. Switching pills never moves the stage, bars, search box or pill row
-async function pillSteps(act) {
-  await page.evaluate(() => {
+// N9. Opening / leaving drill-downs and switching chips never moves the stage, bars or drawer; CLS 0
+async function pillSteps(act, only) {
+  await page.evaluate((only) => {
     const q = (s) => document.querySelector(s);
-    const pick = { stage: "main .overflow-auto", page: 'main [role="group"]', top: '[role="banner"]', bottom: '[role="contentinfo"]', search: '#rail-panel input[type="search"]', pills: '#rail-panel [role="tablist"]', drawer: "#rail-panel" };
+    const all = { stage: "main .overflow-auto", page: 'main [role="group"]', top: '[role="banner"]', bottom: '[role="contentinfo"]', search: '#rail-panel input[type="search"]', pills: '#rail-panel [role="tablist"]', drawer: "#rail-panel" };
+    const pick = only ? Object.fromEntries(Object.entries(all).filter(([k]) => only.includes(k))) : all;
     const rows = [];
     const t0 = performance.now();
     let cls = 0;
@@ -2043,7 +2147,7 @@ async function pillSteps(act) {
       };
       requestAnimationFrame(tick);
     });
-  });
+  }, only ?? null);
   await act();
   const { rows, cls } = await page.evaluate(() => window.__pillProbe);
   const moved = Object.keys(rows[0]).filter((k) => rows.some((r) => r[k] !== rows[0][k]));
@@ -2052,9 +2156,30 @@ async function pillSteps(act) {
 // The drawer has just reopened after the reload: let its 160 ms content slide-in finish first.
 await page.waitForFunction(() => !document.querySelector("[data-drawer-content]")?.getAnimations().length, null, { timeout: 5000 });
 const n9 = [];
-for (const name of ["Graphics", "Photos", "Shapes", "Lines", "Frames", "Grids", "Charts", "Stickers", "All"]) n9.push([name, await pillSteps(() => nPill(name).click())]);
+const frameKeys = ["stage", "page", "top", "bottom", "drawer"];
+const N9_NESTED = { Graphics: ["3D", "Animations"], Tables: ["Sheets", "Forms"], Frames: ["Mockups"] };
+for (const name of ["Shapes", "Graphics", "Photos", "Videos", "Audio", "Tables", "Charts", "Frames", "Grids"]) {
+  n9.push([`open ${name}`, await pillSteps(() => nRegion("Browse categories").getByRole("button", { name, exact: true }).click(), frameKeys)]);
+  for (const kid of N9_NESTED[name] ?? []) {
+    n9.push([`${name} > See all ${kid}`, await pillSteps(() => nPanel.getByRole("button", { name: `See all ${kid}`, exact: true }).click(), frameKeys)]);
+    n9.push([`back ${kid} -> ${name}`, await pillSteps(() => nPanel.getByRole("button", { name: `Back to ${name}` }).click(), frameKeys)]);
+  }
+  n9.push([`back ${name}`, await pillSteps(() => nBack(), frameKeys)]);
+}
+await nOpen("Shapes");
+// Batch 6S: carousel paging, each sub-category's See all (sticky header + style chips) and Back to Shapes.
+const N9_SHAPES = ["Lines & Connectors", "Basic Geometric", "Polygons", "Stars & Bursts", "Arrows & Pointers", "Flowchart", "Speech Bubbles & Callouts", "Banners, Ribbons & Badges", "Organic, Clouds, Hearts & Symbols"];
+const n9btn = (name) => nPanel.getByRole("button", { name, exact: true });
+n9.push(["Next page Basic Geometric", await pillSteps(() => n9btn("Next page of Basic Geometric").click())]);
+n9.push(["Previous page Basic Geometric", await pillSteps(() => n9btn("Previous page of Basic Geometric").click())]);
+for (const name of N9_SHAPES) {
+  n9.push([`See all ${name}`, await pillSteps(() => n9btn(`See all ${name}`).click(), frameKeys)]);
+  for (const v of ["Filled", "Outline", "Lines", "All"]) n9.push([`${name} chip ${v}`, await pillSteps(() => nPanel.getByRole("tablist", { name: `${name} styles` }).getByRole("tab", { name: v, exact: true }).click())]);
+  n9.push([`back ${name} -> Shapes`, await pillSteps(() => n9btn("Back to Shapes").click(), frameKeys)]);
+}
+await nBack();
 const n9bad = n9.filter(([, r]) => r.moved.length || r.cls > 0.001);
-check("N9 switching Elements pills: stage, page, bars, drawer, search box and pills never move; CLS 0", n9bad.length === 0, n9bad.map(([n, r]) => `${n}:${r.moved.join("+")}/${r.cls}`).join(" ") || `${n9.length} switches`);
+check("N9 drill-downs + chips: stage, page, bars, drawer (and in-drill-down search + chips) never move; CLS 0", n9bad.length === 0, n9bad.map(([n, r]) => `${n}:${r.moved.join("+")}/${r.cls}`).join(" ") || `${n9.length} transitions`);
 await page.screenshot({ path: join(OUT, "batch4e1-elements.png") });
 
 // ================= Batch 4E-2: Font drawer, preview, recents, pairings, typography, uploads =================
@@ -2940,7 +3065,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await page.mouse.up();
   };
   const addSquare = () => page.getByRole("button", { name: "Add Square graphic to the canvas" });
-  await showTab("Elements", addSquare);
+  await showTab("Elements", () => page.getByRole("region", { name: "Browse categories" }).or(page.locator("[data-drilldown]")));
+  await openElementCategory("Shapes"); // Batch 6R: tiles live in the drill-downs
   const n0 = await count();
   await addSquare().first().click();
   await waitFor(async () => (await count()) === n0 + 1);
@@ -2969,8 +3095,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const groups = await menu().getByRole("group").evaluateAll((g) => g.map((n) => n.getAttribute("aria-label")));
   const mb = await menu().boundingBox();
   check(
-    "M1 right-click selects the element and opens Clipboard / Layer / Element groups at the pointer",
-    groups.join("|") === "Clipboard and edit|Layer|Element" &&
+    "M1 right-click selects the element and opens Clipboard / Layer / Element (+ 6S Shape) groups at the pointer",
+    groups.join("|") === "Clipboard and edit|Layer|Element|Shape" &&
       (await page.locator('[data-handle="se"]').count()) === 1 &&
       Math.abs(mb.x - (ba.x + 10)) <= 1 &&
       Math.abs(mb.y - (ba.y + 10)) <= 1 &&
@@ -3119,10 +3245,448 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     return ev.defaultPrevented;
   });
   check("M7 right-click on empty canvas: no element menu, native menu kept", !prevented && (await menu().count()) === 0);
+
+  // ================= Batch 6A: Elements shell, Browse categories, search / filters, starred, drill-downs =================
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  const tPanel = page.getByRole("tabpanel", { name: "Elements" });
+  const tRegion = (name) => tPanel.getByRole("region", { name, exact: true });
+  const tSearch = () => tPanel.getByRole("searchbox", { name: "Search elements" });
+  const tBack = () => tPanel.getByRole("button", { name: "Back to all elements" });
+  const tChip = (name) => tPanel.getByRole("tablist", { name: / collections$/ }).getByRole("tab", { name, exact: true });
+  const filtersBtn = () => tPanel.getByRole("button", { name: /^Filters/ });
+  const tDocJson = async () => JSON.stringify((await savedDoc()).pages);
+  await showTab("Elements", tSearch);
+  if (await tBack().count()) await tBack().click();
+
+  // T1. Landing (Batch 6R): rounded search + filter trigger, the exact 3 x 3 grid of 9 layered squircle icons, nothing else.
+  const t1 = await tRegion("Browse categories").getByRole("button").evaluateAll((ns) => ns.map((n) => [n.getAttribute("aria-label"), !!n.querySelector("svg[data-category-icon] linearGradient"), Math.round(n.getBoundingClientRect().height)]));
+  const t1cols = await tRegion("Browse categories").locator("[data-category]").evaluateAll((ns) => new Set(ns.map((n) => Math.round(n.getBoundingClientRect().left))).size);
+  const t1rows = await tRegion("Browse categories").locator("[data-category]").evaluateAll((ns) => new Set(ns.map((n) => Math.round(n.getBoundingClientRect().top))).size);
+  const t1regions = await tPanel.locator("section[aria-label]").evaluateAll((ns) => ns.map((n) => n.getAttribute("aria-label")).join(","));
+  const t1radius = await tSearch().evaluate((n) => parseFloat(getComputedStyle(n).borderTopLeftRadius));
+  check("T1 Browse categories: 9 tiles in the exact 3 x 3 order, custom gradient squircle icons, fixed height; no other landing section",
+    t1.map((x) => x[0]).join(",") === "Shapes,Graphics,Photos,Videos,Audio,Tables,Charts,Frames,Grids" && t1cols === 3 && t1rows === 3 && t1.every((x) => x[1] && x[2] === t1[0][2]) && t1radius >= 10 && (await filtersBtn().count()) === 1 && t1regions === "Browse categories",
+    `${t1.map((x) => x[0]).join(",")} cols=${t1cols} rows=${t1rows} r=${t1radius} regions=${t1regions}`);
+
+  // T2. Filter popover: colour + orientation, count badge, filtered results, Clear all (document untouched).
+  const tDoc0 = await tDocJson();
+  await filtersBtn().click();
+  const fPop = page.getByRole("dialog", { name: "Element filters" });
+  await fPop.waitFor();
+  const t2groups = await fPop.getByRole("radiogroup").evaluateAll((g) => g.map((n) => `${n.getAttribute("aria-label")}:${n.querySelectorAll('[role="radio"]').length}`));
+  await fPop.getByRole("button", { name: "Red", exact: true }).click();
+  await fPop.getByRole("radiogroup", { name: "Orientation" }).getByRole("radio", { name: "Square" }).click();
+  const badge2 = await tPanel.locator("[data-filter-count]").getAttribute("data-filter-count");
+  await page.keyboard.press("Escape");
+  await fPop.waitFor({ state: "detached" });
+  const t2tabs = await tPanel.getByRole("tablist", { name: "Result type" }).count();
+  const t2hits = await tPanel.locator("[data-graphic], [data-sticker], [data-shape-preset]").count();
+  const t2photos = await tPanel.getByRole("button", { name: /^Add photo / }).count();
+  const t2note = await tPanel.locator("[data-filter-note]").count();
+  await filtersBtn().click();
+  await fPop.getByRole("textbox", { name: "Custom colour (hex)" }).fill("#22c55e");
+  const t2hex = await fPop.locator("[data-active-color]").getAttribute("data-active-color");
+  await fPop.getByRole("button", { name: "Clear all" }).click();
+  const t2cleared = (await tPanel.locator("[data-filter-count]").count()) === 0 && (await fPop.getByRole("button", { name: "Clear all" }).isDisabled());
+  await page.keyboard.press("Escape");
+  check("T2 filters: Orientation/Style/Motion groups, badge counts 2, results filtered (stock photos hidden + note), custom hex, Clear all",
+    t2groups.join(",") === "Orientation:4,Style:8,Motion:3" && badge2 === "2" && t2tabs === 1 && t2hits > 0 && t2photos === 0 && t2note === 1 && t2hex === "#22c55e" && t2cleared && (await tRegion("Browse categories").count()) === 1,
+    JSON.stringify({ t2groups, badge2, t2tabs, t2hits, t2photos, t2note, t2hex, t2cleared }));
+
+  // T3. Recent searches: remembered after a pause, shown as chips when the empty field is focused, clearable.
+  await tSearch().fill("rocket");
+  await page.waitForTimeout(1500);
+  await tSearch().fill("");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await tSearch().click();
+  const sugg = page.getByRole("dialog", { name: "Search suggestions" });
+  await sugg.waitFor();
+  const t3chip = await sugg.getByRole("group", { name: "Recent searches" }).getByRole("button", { name: "rocket", exact: true }).count();
+  const t3try = await sugg.getByRole("group", { name: "Suggested searches" }).getByRole("button").count();
+  const t3recents = await sugg.getByRole("region", { name: "Recently used" }).locator("[data-recent]").count();
+  await sugg.getByRole("button", { name: "rocket", exact: true }).click();
+  const t3applied = (await tSearch().inputValue()) === "rocket" && (await tPanel.getByRole("button", { name: "Add Rocket graphic to the canvas" }).count()) === 1;
+  const t3stored = await page.evaluate(() => JSON.parse(localStorage.getItem("easel:element-searches:v1") ?? "null")?.items ?? []);
+  await tSearch().fill("");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await tSearch().click();
+  await sugg.getByRole("button", { name: "Clear recent searches" }).click();
+  const t3clearedChips = (await sugg.getByRole("group", { name: "Recent searches" }).count()) === 0;
+  await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  check("T3 focus dropdown: Recently used row (6R), recent searches stored per browser, suggestions, apply, clear", t3recents > 0 && t3chip === 1 && t3try >= 5 && t3applied && t3stored[0] === "rocket" && t3clearedChips, JSON.stringify({ t3recents, t3chip, t3try, t3applied, t3stored, t3clearedChips }));
+  check("T2/T3 browsing, searching and filtering left the document untouched", (await tDocJson()) === tDoc0);
+
+  // T4. Drill-down shell (Batch 6S): 9 Shapes sub-category chips; a chip opens that sub-category's See all view with a sticky
+  // "Back to Shapes" header, scoped search and style chips; insert from it (one undo step).
+  await openElementCategory("Shapes");
+  const t4chips = await tPanel.getByRole("tablist", { name: "Shapes collections" }).getByRole("tab").allInnerTexts();
+  const t4sections = await tPanel.locator("[data-shape-section]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-shape-section")).join(","));
+  await tChip("Stars & Bursts").click();
+  const t4stars = await tPanel.locator("[data-catalog-item]").count();
+  await tPanel.getByRole("searchbox", { name: "Search stars & bursts" }).fill("burst");
+  const t4burst = await tPanel.locator("[data-catalog-item]").count();
+  const t4c0 = await count();
+  await tPanel.getByRole("button", { name: "Add Starburst graphic to the canvas" }).click();
+  const t4add = (await count()) === t4c0 + 1;
+  await pressUndo();
+  const t4undo = (await count()) === t4c0;
+  const t4sticky = await tPanel.locator("[data-see-all] > div").first().evaluate((n) => getComputedStyle(n).position);
+  const t4head = (await tPanel.getByRole("heading", { name: "Stars & Bursts", exact: true }).count()) === 1 && (await tPanel.getByRole("button", { name: "Back to Shapes", exact: true }).count()) === 1;
+  check("T4 Shapes drill-down: 9 sub-category chips + carousels; Stars & Bursts See all (sticky ← Shapes header, 23 items), scoped search, insert = 1 undo step",
+    t4chips.join("|") === "All|Lines & Connectors|Basic Geometric|Polygons|Stars & Bursts|Arrows & Pointers|Flowchart|Speech Bubbles & Callouts|Banners, Ribbons & Badges|Organic, Clouds, Hearts & Symbols" &&
+      t4sections === "lines,basic-shapes,polygons,stars,arrows,flowchart,speech-bubbles,banners,organic" && t4stars === 23 && t4burst === 4 && t4add && t4undo && t4sticky === "sticky" && t4head,
+    JSON.stringify({ t4chips, t4sections, t4stars, t4burst, t4add, t4undo, t4sticky, t4head }));
+  await tPanel.getByRole("button", { name: "Back to Shapes", exact: true }).click();
+
+  // T5. Canvas insertion still works from every built drill-down.
+  const t5 = {};
+  const t5base = await count();
+  const insertFrom = async (cat, click, chip) => {
+    await openElementCategory(cat);
+    if (chip) await tChip(chip).click();
+    const c = await count();
+    await click();
+    t5[cat] = await waitFor(async () => (await count()) === c + 1, 8000);
+    await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  };
+  await insertFrom("Photos", () => tPanel.getByRole("button", { name: /^Add photo / }).first().click());
+  await insertFrom("Graphics", () => tPanel.locator("[data-graphic]").first().click(), "Arrows");
+  await insertFrom("Tables", () => tPanel.getByRole("button", { name: "Add 3 × 3 table to the canvas" }).click());
+  await insertFrom("Charts", () => tPanel.locator('[data-chart-preset="bar"]').first().click());
+  await insertFrom("Frames", () => tPanel.getByRole("button", { name: "Add Hexagon frame to the canvas" }).click());
+  await insertFrom("Grids", () => tPanel.locator('[data-layout="2-cols"]').first().click());
+  await insertFrom("Shapes", () => tPanel.getByRole("button", { name: "Add Dashed Line graphic to the canvas" }).click(), "Lines & Connectors");
+  for (let i = 0; i < 7; i++) await pressUndo();
+  check("T5 insert from Photos, Graphics, Tables, Charts, Frames, Grids, Shapes drill-downs; 7 inserts = 7 undo steps", Object.values(t5).length === 7 && Object.values(t5).every(Boolean) && (await count()) === t5base, JSON.stringify(t5));
+
+  // T6. "…" info menu: hover reveals it; viewport-clamped popover; Star syncs to Drive (.easel/); See more like this.
+  await openElementCategory("Graphics");
+  const rocketTile = tRegion("Illustrations").locator('[data-tile="graphic:rocket"]');
+  const moreBtn = rocketTile.locator('[data-more="graphic:rocket"]');
+  const t6hidden = !(await moreBtn.isVisible());
+  await rocketTile.hover();
+  await moreBtn.click();
+  const infoPop = page.getByRole("dialog", { name: "Rocket details" });
+  await infoPop.waitFor();
+  const vp = page.viewportSize();
+  const ib = await infoPop.boundingBox();
+  const t6inView = ib.x >= 0 && ib.y >= 0 && ib.x + ib.width <= vp.width && ib.y + ib.height <= vp.height;
+  const t6text = await infoPop.innerText();
+  await infoPop.getByRole("button", { name: "Star", exact: true }).click();
+  const t6pressed = await infoPop.getByRole("button", { name: "Unstar" }).getAttribute("aria-pressed");
+  await page.keyboard.press("Escape");
+  await infoPop.waitFor({ state: "detached" });
+  const starFile = () => drive.byRole("settings").find((f) => f.name === "starred-elements.json");
+  const t6drive = await waitFor(() => !!starFile() && JSON.parse(drive.text(starFile().id)).items.some((i) => i.key === "graphic:rocket"), 8000);
+  check("T6 … button hidden until hover; popover in the viewport with title, category · collection, tags; Star → .easel/starred-elements.json",
+    t6hidden && t6inView && /Graphics · Illustrations/.test(t6text) && /rocket|launch/.test(t6text) && t6pressed === "true" && t6drive,
+    JSON.stringify({ t6hidden, t6inView, t6pressed, t6drive, t6text: t6text.replace(/\s+/g, " ") }));
+  // Batch 6R: the star shows in Graphics' own Starred row (and the search dropdown), never on the landing view.
+  const t6strip = await tRegion("Starred").locator('[data-starred="graphic:rocket"]').count();
+  const sc0 = await count();
+  await tRegion("Starred").getByRole("button", { name: "Add starred Rocket to the canvas" }).click();
+  const t6stripAdd = await waitFor(async () => (await count()) === sc0 + 1);
+  await pressUndo();
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await tRegion("Starred").locator('[data-tile="graphic:rocket"]').hover();
+  await tRegion("Starred").locator('[data-more="graphic:rocket"]').click();
+  await infoPop.getByRole("button", { name: "See more like this" }).click();
+  await tPanel.locator('[data-drilldown="graphics"]').waitFor();
+  const t6like = (await tPanel.getByText(/More like/).count()) === 1 && (await tPanel.locator("[data-catalog-item]").count()) > 0 && (await tPanel.locator('[data-catalog-item="graphic:rocket"]').count()) === 0;
+  check("T6 Graphics' Starred row lists and inserts the star; See more like this opens similar Graphics", t6strip === 1 && t6stripAdd && t6like, JSON.stringify({ t6strip, t6stripAdd, t6like }));
+  await tBack().click();
+  const t6landing = await tPanel.locator("section[aria-label]").evaluateAll((ns) => ns.map((n) => n.getAttribute("aria-label")).join(","));
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await tSearch().click();
+  const t6dd = await page.getByRole("dialog", { name: "Search suggestions" }).getByRole("region", { name: "Starred" }).locator('[data-starred="graphic:rocket"]').count();
+  await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  check("T6b landing stays search + 3 x 3 (no strips); the star is in the search focus dropdown", t6landing === "Browse categories" && t6dd === 1, JSON.stringify({ t6landing, t6dd }));
+
+  // T7. Honest placeholders for 6C–6F categories (no dead clicks), with what exists today.
+  const t7 = {};
+  for (const [name, batch] of [["Videos", "6F"], ["3D", "6C"], ["Forms", "6E"], ["Animations", "6C"], ["Audio", "6F"], ["Sheets", "6E"], ["Mockups", "6D"]]) {
+    await openElementCategory(name);
+    const ph = tPanel.locator("[data-placeholder]");
+    t7[name] = (await ph.count()) === 1 && (await ph.innerText()).includes(`Coming in Batch ${batch}`);
+  }
+  await openElementCategory("Animations");
+  t7.animStickers = (await tPanel.locator("[data-sticker]").count()) === 8;
+  await openElementCategory("Mockups");
+  t7.devices = (await tPanel.getByRole("button", { name: /^Add (Laptop|Phone) frame to the canvas$/ }).count()) === 2;
+  await openElementCategory("Videos");
+  await tPanel.getByRole("button", { name: "Browse photos" }).click();
+  t7.related = (await tPanel.locator('[data-drilldown="photos"]').count()) === 1;
+  check("T7 Videos/3D/Forms/Animations/Audio/Sheets/Mockups: 'Coming in Batch 6x' states, available-now items, working links", Object.values(t7).every(Boolean), JSON.stringify(t7));
+
+  // T8. Unstar from Graphics' Starred row: hidden again, removal synced (tombstone) to Drive.
+  await openElementCategory("Graphics");
+  await tRegion("Starred").locator('[data-tile="graphic:rocket"]').hover();
+  await tRegion("Starred").locator('[data-more="graphic:rocket"]').click();
+  await infoPop.getByRole("button", { name: "Unstar" }).click();
+  await page.keyboard.press("Escape");
+  const t8gone = (await tRegion("Starred").count()) === 0;
+  const t8drive = await waitFor(() => { const d = JSON.parse(drive.text(starFile().id)); return d.items.length === 0 && d.removed.some((r) => r.key === "graphic:rocket"); }, 8000);
+  check("T8 Unstar: Starred strip auto-hides; Drive keeps an unstar tombstone (no resurrection)", t8gone && t8drive, JSON.stringify({ t8gone, t8drive }));
+  await tBack().click();
+
+  // T10. Batch 6R: all 14 categories reachable through their parent icon AND through search jump chips.
+  const T10 = { Shapes: "shapes", Graphics: "graphics", Photos: "photos", Videos: "videos", "3D": "3d", Forms: "forms", Animations: "animations", Audio: "audio", Sheets: "sheets", Tables: "tables", Charts: "charts", Frames: "frames", Grids: "grids", Mockups: "mockups" };
+  const t10miss = {};
+  for (const [name, id] of Object.entries(T10)) {
+    await openElementCategory(name);
+    const viaParent = (await tPanel.locator(`[data-drilldown="${id}"]`).count()) === 1;
+    await elementsHome();
+    await tSearch().fill(name);
+    const jump = tPanel.locator(`[data-jump="${id}"]`);
+    const hasJump = (await jump.count()) === 1;
+    if (hasJump) await jump.click();
+    const viaSearch = hasJump && (await tPanel.locator(`[data-drilldown="${id}"]`).count()) === 1;
+    await elementsHome();
+    await tSearch().fill("");
+    if (!(viaParent && viaSearch)) t10miss[name] = { viaParent, hasJump, viaSearch };
+  }
+  check("T10 all 14 categories reachable via their parent (nested via See all) and via search jump chips", Object.keys(t10miss).length === 0, JSON.stringify(t10miss));
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+
+  // T9. Search / filter / suggestion popovers and drill-down chips never move the stage, bars or drawer.
+  const t9 = [];
+  const t9keys = ["stage", "page", "top", "bottom", "drawer", "search"];
+  t9.push(["filters open", await pillSteps(() => filtersBtn().click(), t9keys)]);
+  t9.push(["filters close", await pillSteps(() => page.keyboard.press("Escape"), t9keys)]);
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  t9.push(["suggestions", await pillSteps(() => tSearch().click(), t9keys)]);
+  await page.keyboard.press("Escape");
+  t9.push(["open Charts", await pillSteps(() => tRegion("Browse categories").getByRole("button", { name: "Charts", exact: true }).click(), ["stage", "page", "top", "bottom", "drawer"])]);
+  for (const c of ["Bar", "Pie and donut", "Hierarchy", "All"]) t9.push([`chip ${c}`, await pillSteps(() => tChip(c).click())]);
+  await tBack().click();
+  const t9bad = t9.filter(([, r]) => r.moved.length || r.cls > 0.001);
+  check("T9 Elements popovers / drill-downs / chips: no movement, CLS 0", t9bad.length === 0, t9bad.map(([n, r]) => `${n}:${r.moved.join("+")}/${r.cls}`).join(" ") || `${t9.length} transitions`);
+  await page.screenshot({ path: join(OUT, "batch6a-elements.png") });
 }
 
+// ================= Batch 6S: Elements › Shapes at Canva-Pro depth (procedural shapes, Shape / Line toolbars, exports) =================
+{
+  const sPanel = page.getByRole("tabpanel", { name: "Elements" });
+  const tb = () => page.getByRole("toolbar", { name: "Selection toolbar" });
+  const pop = (name) => page.locator(`[role="dialog"][aria-label="${name}"]`);
+  const openPop = async (name) => {
+    if (!(await pop(name).count())) await tb().getByRole("button", { name, exact: true }).click();
+    await pop(name).waitFor();
+  };
+  const closePop = async (name) => {
+    if (await pop(name).count()) await tb().getByRole("button", { name, exact: true }).click();
+  };
+  const sWait = async (fn, ms = 8000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
+  };
+  const byIdIn = (d, id) => d.pages.flatMap((p) => p.elements).find((e) => e.id === id);
+  const elTab = page.getByRole("tab", { name: "Elements" });
+
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.getByRole("button", { name: "Add page" }).click();
+  await settle();
+  const sPages = (await savedDoc()).pages.length;
+  if ((await elTab.getAttribute("aria-selected")) !== "true") await elTab.click();
+  await openElementCategory("Shapes");
+
+  // S1. 9 carousels; Next page shows the next 4 tiles.
+  const sSections = await sPanel.locator("[data-shape-section]").count();
+  const basic = sPanel.locator('[data-shape-section="basic-shapes"]');
+  const tilesOf = (loc) => loc.locator("[data-shape-preset]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-shape-preset")).join(","));
+  const sp1 = await tilesOf(basic);
+  await basic.getByRole("button", { name: "Next page of Basic Geometric", exact: true }).click();
+  const sp2 = await tilesOf(basic);
+  check("S1 Shapes: 9 sub-category carousels; Next page shows the next 4 shapes", sSections === 9 && sp1.split(",").length === 4 && sp2.split(",").length === 4 && sp1 !== sp2, `${sSections} ${sp1} -> ${sp2}`);
+
+  // S2. See all: sticky Back to Shapes header, 24-item chunk, Filled / Outline chips; browsing never touches the document.
+  const sDoc0 = JSON.stringify((await savedDoc()).pages);
+  await sPanel.getByRole("button", { name: "See all Basic Geometric", exact: true }).click();
+  const seeAll = sPanel.locator('[data-see-all="basic-shapes"]');
+  await seeAll.waitFor();
+  // 24-item chunks: the grid reserves the height of all 34 up front, later chunks fill it in without moving anything.
+  const sResults = seeAll.locator("#elements-results");
+  const sH0 = await sResults.evaluate((n) => n.getBoundingClientRect().height);
+  const sFirst = await seeAll.locator("[data-shape-preset]").count();
+  await sWait(async () => (await seeAll.locator("[data-shape-preset]").count()) === 34, 5000);
+  const sAll = await seeAll.locator("[data-shape-preset]").count();
+  const sH1 = await sResults.evaluate((n) => n.getBoundingClientRect().height);
+  const sSticky = await seeAll.locator(":scope > div").first().evaluate((n) => getComputedStyle(n).position);
+  const sChip = (v) => seeAll.getByRole("tablist", { name: "Basic Geometric styles" }).getByRole("tab", { name: v, exact: true });
+  await sChip("Outline").click();
+  const sOutline = await seeAll.locator("[data-shape-preset]").evaluateAll((ns) => (ns.every((n) => n.getAttribute("data-shape-preset").endsWith("-outline")) ? ns.length : -1));
+  await sChip("Filled").click();
+  const sFilled = await seeAll.locator("[data-shape-preset]").count();
+  const sBrowse = JSON.stringify((await savedDoc()).pages) === sDoc0;
+  check("S2 See all Basic Geometric: sticky ← Shapes header, 24-item chunks up to all 34 in a pre-sized grid, Outline (16) / Filled (18) chips, 0 document changes",
+    sFirst >= 24 && sAll === 34 && Math.abs(sH1 - sH0) < 0.5 && sSticky === "sticky" && sOutline === 16 && sFilled === 18 && sBrowse && (await sPanel.getByRole("button", { name: "Back to Shapes", exact: true }).count()) === 1,
+    JSON.stringify({ sFirst, sAll, sH0, sH1, sSticky, sOutline, sFilled, sBrowse }));
+
+  // S3. Insert, type text inside the shape (double-click), then fill + short-dash border + rounding.
+  const sn0 = await count();
+  await seeAll.getByRole("button", { name: "Add Square graphic to the canvas", exact: true }).click();
+  await sWait(async () => (await count()) === sn0 + 1);
+  const shapeEl = els().last();
+  const sid = await shapeEl.getAttribute("data-element-id");
+  const sGet = async () => byIdIn(await savedDoc(), sid);
+  await shapeEl.dblclick();
+  await page.locator("[data-shape-text-editor]").waitFor();
+  await page.keyboard.type("Hello 6S");
+  await page.keyboard.press("Escape");
+  await sWait(async () => (await page.locator("[data-shape-text-editor]").count()) === 0);
+  const sText = (await sGet())?.text?.html ?? "";
+  if (!(await tb().count())) await shapeEl.click();
+  await openPop("Fill colour");
+  await pop("Fill colour").getByRole("textbox", { name: "Fill colour hex" }).fill("#e11d48");
+  await pop("Fill colour").getByRole("textbox", { name: "Fill colour hex" }).press("Enter");
+  await closePop("Fill colour");
+  await openPop("Border");
+  await pop("Border").getByRole("radio", { name: "Short dash", exact: true }).click();
+  await pop("Border").getByRole("spinbutton", { name: "Border weight" }).fill("8");
+  await pop("Border").getByRole("spinbutton", { name: "Corner rounding" }).fill("40");
+  await closePop("Border");
+  const sStyled = await sGet();
+  const sRadius = Math.round(0.4 * (Math.min(sStyled.width, sStyled.height) / 2));
+  check("S3 shape text typed inside, fill, short-dash border (8) and 40 % rounding applied",
+    /Hello 6S/.test(sText) && sStyled.fill === "#e11d48" && sStyled.strokeDash === "short-dash" && sStyled.strokeWidth === 8 && Math.abs(sStyled.cornerRadius - sRadius) <= 1 && sStyled.text?.html === sText,
+    JSON.stringify({ sText, fill: sStyled.fill, dash: sStyled.strokeDash, sw: sStyled.strokeWidth, r: sStyled.cornerRadius, want: sRadius }));
+
+  // S4. Shape switcher: geometry only, text + style kept, exactly one undo step (undo, then redo).
+  await openPop("Change shape");
+  await pop("Change shape").getByRole("button", { name: "Change to Hexagon", exact: true }).click();
+  await closePop("Change shape");
+  const sw = await sGet();
+  const sKept = (a, b) => a.fill === b.fill && a.strokeDash === b.strokeDash && a.strokeWidth === b.strokeWidth && a.text?.html === b.text?.html && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.rotation === b.rotation && a.opacity === b.opacity;
+  const swOk = sw.shape === "polygon" && sw.sides === 6 && sKept(sw, sStyled) && Math.abs((sw.rounding ?? 0) - 40) <= 0.5;
+  await pressUndo();
+  const sUn = await sGet();
+  await page.keyboard.press("Control+Shift+z");
+  const sRe = await sGet();
+  check("S4 switcher Square -> Hexagon keeps text, fill, border, rounding, box; undo = 1 step back to the styled square; redo",
+    swOk && sUn.shape === "rect" && sKept(sUn, sStyled) && sUn.cornerRadius === sStyled.cornerRadius && sRe.shape === "polygon" && sRe.sides === 6 && sKept(sRe, sStyled),
+    JSON.stringify({ sw: [sw.shape, sw.sides, sw.rounding], un: [sUn.shape, sUn.fill, sUn.text?.html], re: [sRe.shape, sRe.sides] }));
+  // Move the hexagon aside so the line gets a clear spot.
+  const shb = await shapeEl.boundingBox();
+  await page.mouse.move(shb.x + shb.width * 0.5, shb.y + shb.height * 0.75);
+  await page.mouse.down();
+  await page.mouse.move(shb.x + shb.width * 0.5 - shb.width * 1.1, shb.y + shb.height * 0.75, { steps: 8 });
+  await page.mouse.up();
+
+  // S5. Line: filled-circle start, filled-arrow end, elbow type, end handle dragged.
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await openElementCategory("Shapes");
+  await sPanel.getByRole("button", { name: "See all Lines & Connectors", exact: true }).click();
+  const ln0 = await count();
+  await sPanel.locator('[data-see-all="lines"]').getByRole("button", { name: "Add Line graphic to the canvas", exact: true }).click();
+  await sWait(async () => (await count()) === ln0 + 1);
+  const lineEl = els().last();
+  const lid = await lineEl.getAttribute("data-element-id");
+  const lGet = async () => byIdIn(await savedDoc(), lid);
+  await openPop("Line start");
+  await pop("Line start").getByRole("radio", { name: "Filled circle", exact: true }).click();
+  await closePop("Line start");
+  await openPop("Line end");
+  await pop("Line end").getByRole("radio", { name: "Filled arrow", exact: true }).click();
+  await closePop("Line end");
+  await tb().getByRole("radio", { name: "Elbow line", exact: true }).click();
+  const eh = await page.locator('[data-handle="end"]').boundingBox();
+  await page.mouse.move(eh.x + eh.width / 2, eh.y + eh.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(eh.x + eh.width / 2, eh.y + eh.height / 2 + 120, { steps: 8 });
+  await page.mouse.up();
+  const ln = await lGet();
+  const lnPath = await lineEl.locator("[data-line-type] path").first().getAttribute("d");
+  check("S5 line: filled-circle start, filled-arrow end, elbow path, end handle dragged (endpoints refit)",
+    ln.startCap === "circle" && ln.endCap === "arrow" && ln.lineType === "elbow" && !!ln.endpoints && ln.endpoints.y2 > ln.endpoints.y1 && (lnPath?.match(/L/g) ?? []).length === 3 &&
+      (await lineEl.locator('[data-cap="circle"]').count()) === 1 && (await lineEl.locator('[data-cap="arrow"]').count()) === 1,
+    JSON.stringify({ caps: [ln.startCap, ln.endCap], type: ln.lineType, ep: ln.endpoints, lnPath }));
+
+  // S6. Right-click > Download selection (Line group) saves an exact PNG of the line.
+  const lb = await lineEl.boundingBox();
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.mouse.click(lb.x + 4, lb.y + 4, { button: "right" });
+  const sMenu = page.getByRole("menu");
+  const sMenuOpen = await sMenu.waitFor({ timeout: 3000 }).then(() => true).catch(() => false);
+  let sDl = "";
+  if (sMenuOpen && (await sMenu.getByRole("group", { name: "Line" }).count())) {
+    const [d] = await Promise.all([page.waitForEvent("download"), sMenu.getByRole("menuitem", { name: "Download selection" }).click()]);
+    sDl = d.suggestedFilename();
+  } else if (sMenuOpen) await page.keyboard.press("Escape");
+  check("S6 right-click a line: Line group > Download selection saves a PNG", sDl.endsWith(".png"), sDl || "no Line group");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+
+  // S7. SVG + PNG export of this page keep the hexagon (fill, dashed border, text) and the elbow line with both ends.
+  const onlyThisPage = async () => {
+    await dlDialog().getByRole("button", { name: "Select pages" }).click();
+    const all = dlDialog().getByRole("checkbox", { name: /^All pages/ });
+    if (!(await all.isChecked())) await all.check();
+    await all.uncheck();
+    await dlDialog().getByRole("checkbox", { name: `Page ${sPages}`, exact: true }).check();
+    await dlDialog().getByRole("button", { name: "Done" }).click();
+  };
+  await openDownload("SVG");
+  await onlyThisPage();
+  const sSvg = await runDownload();
+  const sSvgText = Buffer.from(sSvg.bytes).toString("utf8");
+  // The export is sanitized (no data-* hints) and writes one <tspan> per word, so check the drawn geometry itself.
+  const sPaths = [...sSvgText.matchAll(/<path d="([^"]+)"([^>]*)>/g)];
+  const sv = {
+    file: sSvg.name.endsWith(".svg"),
+    vector: !/foreignObject|<script/i.test(sSvgText),
+    text: />Hello<\/tspan>\s*<tspan[^>]*>6S<\/tspan>/.test(sSvgText),
+    hexagon: sPaths.some(([, d, rest]) => (d.match(/Q/g) ?? []).length === 6 && /fill="#e11d48"/i.test(rest) && /stroke-width="8"/.test(rest) && /stroke-dasharray="12 12"/.test(rest)),
+    elbow: sPaths.some(([, d, rest]) => /^M[\d. -]+(L[\d. -]+){3}$/.test(d.trim()) && /fill="none"/.test(rest)),
+    caps: /<circle transform="translate\([^"]+\) rotate\([^"]+\)"[^>]*fill="#111827"/.test(sSvgText) && /<polygon transform="translate\([^"]+\) rotate\([^"]+\)" points="0,0 [^"]+" fill="#111827"/.test(sSvgText),
+    offline: !/href="https?:/.test(sSvgText),
+  };
+  check("S7 SVG export keeps the rounded hexagon (fill, 8 px 12-12 dash, text as tspans) and the 3-segment elbow line with circle + arrow ends; vector, offline", Object.values(sv).every(Boolean), JSON.stringify(sv));
+  await openDownload("PNG");
+  await onlyThisPage();
+  const sPng = await runDownload();
+  const sd = await savedDoc();
+  const hx = byIdIn(sd, sid);
+  const lx = byIdIn(sd, lid);
+  const end = [lx.x + lx.endpoints.x2 * lx.width, lx.y + lx.endpoints.y2 * lx.height];
+  const start = [lx.x + lx.endpoints.x1 * lx.width, lx.y + lx.endpoints.y1 * lx.height];
+  const dir = Math.sign(lx.endpoints.x2 - lx.endpoints.x1) || 1;
+  const pts = { fill: [hx.x + hx.width * 0.5, hx.y + hx.height * 0.25], arrow: [end[0] - dir * 5, end[1]], circle: [start[0] + dir * 6, start[1]], bg: [5, 5] };
+  const spx = await page.evaluate(
+    async ({ b64, pts, W }) => {
+      const i = new Image();
+      i.src = `data:image/png;base64,${b64}`;
+      await i.decode();
+      const c = document.createElement("canvas");
+      c.width = i.naturalWidth;
+      c.height = i.naturalHeight;
+      const x = c.getContext("2d");
+      x.drawImage(i, 0, 0);
+      const k = i.naturalWidth / W;
+      return Object.fromEntries(Object.entries(pts).map(([n, [a, b]]) => [n, [...x.getImageData(Math.round(a * k), Math.round(b * k), 1, 1).data]]));
+    },
+    { b64: Buffer.from(sPng.bytes).toString("base64"), pts, W: sd.size.width },
+  );
+  const near = (p, rgb, tol = 10) => p.slice(0, 3).every((v, n) => Math.abs(v - rgb[n]) <= tol);
+  const dark = (p) => p[0] + p[1] + p[2] < 200 && p[3] > 200;
+  check("S7 PNG export draws the hexagon fill and both line ends (circle start, arrow end)",
+    sPng.name.endsWith(".png") && near(spx.fill, [0xe1, 0x1d, 0x48]) && dark(spx.arrow) && dark(spx.circle) && !dark(spx.bg),
+    JSON.stringify(spx));
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await elementsHome();
+}
+
+{
+  const unhandledEnd = await page.evaluate(() => window.__unhandled?.slice() ?? []).catch(() => []);
+  check("no unhandled promise rejections (Batch 0)", unhandledEnd.length === 0, unhandledEnd.slice(0, 2).join(" | "));
+}
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
-if (errors.length && failedRequests.length) console.log("failed requests:\n  " + failedRequests.slice(0, 12).join("\n  "));
+if (errors.length && failedRequests.length) console.log("failed requests:\n  " + [...failedRequests.filter((f) => !/ERR_ABORTED/.test(f)), ...failedRequests.filter((f) => /ERR_ABORTED/.test(f))].slice(0, 16).join("\n  "));
 await browser.close();
 
 const failed = results.filter((r) => !r.ok);

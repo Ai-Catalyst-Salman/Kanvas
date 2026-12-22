@@ -1,0 +1,88 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { ElementItem } from "@/lib/elements";
+import { GRAPHICS, STICKERS } from "@/lib/graphics";
+import { SHAPE_PRESETS } from "@/lib/shapes";
+import { FRAME_MASKS } from "@/lib/frames";
+import { TABLE_PRESETS } from "@/lib/table";
+import { GRID_LAYOUTS } from "@/lib/grid";
+import { chartPreset } from "@/lib/chartCatalog";
+import { GraphicTile, StickerTile } from "../GraphicsLibrary";
+import { GridTile, TableTile } from "../DataElements";
+import { ChartTile } from "../ChartLibrary";
+import { FrameTile, PresetTile } from "./tiles";
+
+/** One catalogue item rendered with its existing tile (click to add, drag onto the page, "…" info). */
+export function CatalogTile({ item }: { item: ElementItem }) {
+  switch (item.kind) {
+    case "shape": {
+      const p = SHAPE_PRESETS.find((x) => x.id === item.ref);
+      return p ? <PresetTile preset={p} large /> : null;
+    }
+    case "graphic": {
+      const g = GRAPHICS.find((x) => x.id === item.ref);
+      return g ? <GraphicTile g={g} /> : null;
+    }
+    case "sticker": {
+      const s = STICKERS.find((x) => x.id === item.ref);
+      return s ? <StickerTile s={s} /> : null;
+    }
+    case "frame": {
+      const f = FRAME_MASKS.find((x) => x.mask === item.ref);
+      return f ? <FrameTile mask={f.mask} label={f.label} large /> : null;
+    }
+    case "table": {
+      const t = TABLE_PRESETS.find((x) => x.id === item.ref);
+      return t ? <TableTile p={t} fill /> : null;
+    }
+    case "grid": {
+      const l = GRID_LAYOUTS.find((x) => x.id === item.ref);
+      return l ? <GridTile l={l} fill /> : null;
+    }
+    case "chart": {
+      const p = chartPreset(item.ref);
+      return p ? <ChartTile preset={p} theme="classic" label={p.label} fill /> : null;
+    }
+  }
+}
+
+export const INCREMENT = 24;
+
+/**
+ * Incremental rendering: the first `step` items render at once, the rest as
+ * same-size empty cells; when the first empty cell nears the drawer's
+ * viewport the next batch fills in. The grid's height is fixed by the item
+ * count up front, so rendering more never moves anything (layout shift 0).
+ * Remount (key) to start over for a new result set.
+ */
+export function useIncremental(total: number, step = INCREMENT) {
+  const [shown, setShown] = useState(Math.min(step, total));
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const n = sentinel.current;
+    if (!n || shown >= total || typeof IntersectionObserver === "undefined") return; // same guard as FontPanel
+    const root = n.closest<HTMLElement>("[data-rail-body]");
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setShown((s) => Math.min(total, s + step)), { root, rootMargin: "400px 0px" });
+    io.observe(n);
+    return () => io.disconnect();
+  }, [shown, total, step]);
+  return { shown: Math.min(shown, total), sentinel };
+}
+
+export function CatalogGrid({ items, label }: { items: ElementItem[]; label: string }) {
+  const { shown, sentinel } = useIncremental(items.length);
+  return (
+    <div role="list" aria-label={label} data-catalog-grid={items.length} data-rendered={shown} className="grid grid-cols-3 gap-2">
+      {items.map((it, i) =>
+        i < shown ? (
+          <div role="listitem" key={it.key} className="aspect-square" data-catalog-item={it.key}>
+            <CatalogTile item={it} />
+          </div>
+        ) : (
+          <div key={it.key} ref={i === shown ? sentinel : undefined} aria-hidden className="aspect-square rounded-lg bg-neutral-50" data-pending />
+        ),
+      )}
+    </div>
+  );
+}

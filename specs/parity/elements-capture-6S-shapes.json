@@ -1,0 +1,465 @@
+{
+  "$comment": "Batch 6S live REA capture of Canva Elements > Shapes (structure + generic shape labels only; no assets, no user recents, no screenshots). Read-only over CDP 127.0.0.1:9222: clicked only section 'See all' and 'Go back', scrolled grids to count; the panel was left on its starting Shapes view (scrolled to top).",
+  "capturedAt": "2026-12-22",
+  "drillDown": {
+    "head": [
+      "button 'Go back'",
+      "heading 'Shapes' (level 5)",
+      "searchbox 'Search elements'"
+    ],
+    "filters": "none in the Shapes head (no Filled/Outline chips)",
+    "sections": 16,
+    "sectionPattern": [
+      "header button <title>",
+      "button 'See all'",
+      "carousel (5-6 visible) + 'Next page of list'"
+    ],
+    "tile": [
+      "'Add <name> graphic to the canvas' (lines: 'Add this line to the canvas')",
+      "'Show details popup' (…)"
+    ]
+  },
+  "seeAllPattern": {
+    "head": [
+      "button 'Go back'",
+      "heading <section> (level 5)"
+    ],
+    "layout": "grid of all items in the section, no chips, no search",
+    "itemsPerSection": "4-20 (Lines 17)"
+  },
+  "sections": [
+    {
+      "title": "Recently used",
+      "scope": "user-specific (contents not recorded)",
+      "carousel": true,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Recently used' (level 5)"
+        ],
+        "layout": "grid, no chips"
+      }
+    },
+    {
+      "title": "Lines",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Lines' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 17,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "note": "17 line tiles; most are unnamed ('Add this line to the canvas'), named: Curved Wave Line, Wavy Line"
+      }
+    },
+    {
+      "title": "Basic shapes",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Basic shapes' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 20,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Square",
+          "Rounded Square",
+          "Circle",
+          "Triangle Up",
+          "Triangle Down",
+          "Diamond",
+          "Cross",
+          "Banner 7",
+          "Concave-notched square",
+          "Parallelogram Right",
+          "Parallelogram Left",
+          "Trapezoid Up",
+          "Trapezoid Down",
+          "Arch Down",
+          "Arch Up",
+          "Right angle triangle",
+          "Semi Circle",
+          "Quarter Circle Left",
+          "Quarter Circle Arch Left",
+          "Circle Arch"
+        ]
+      }
+    },
+    {
+      "title": "Polygons",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Polygons' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 7,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Pentagon",
+          "Hexagon Vertical",
+          "Hexagon Horizontal",
+          "Octagon",
+          "Cut corners octagon",
+          "Heptagon",
+          "Decagon"
+        ]
+      }
+    },
+    {
+      "title": "Stars",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Stars' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 14,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "4-Pointed Star",
+          "5-Pointed Star",
+          "6-Pointed Star",
+          "8-Pointed Star",
+          "8-Pointed Star Inflated",
+          "12 Pointed Star",
+          "17 pointed star",
+          "20 Pointed Star",
+          "26 Pointed Star",
+          "7 Pointed Star",
+          "10 Pointed Star",
+          "11 Pointed Star",
+          "13 Pointed Star",
+          "30 Pointed Star"
+        ]
+      }
+    },
+    {
+      "title": "Arrows",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Arrows' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 10,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Arrow Right",
+          "Arrow Left",
+          "Arrow Up",
+          "Arrow Down",
+          "Arrow Horizontal",
+          "Arrow Vertical",
+          "Arrow Block Right",
+          "Arrow Block 2 Right",
+          "Arrow Curved",
+          "Arrow Curved Horizontal"
+        ]
+      }
+    },
+    {
+      "title": "Flowchart shapes",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Flowchart shapes' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 10,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Arrow block convex",
+          "White oblong shape",
+          "Flowchart Process",
+          "Flowchart Decision",
+          "Flowchart Document",
+          "Flowchart Input-Output",
+          "Flowchart Manual Operation",
+          "Flowchart Delay",
+          "Flowchart Merge",
+          "Flowchart Display"
+        ]
+      }
+    },
+    {
+      "title": "Speech bubbles",
+      "carousel": true,
+      "carouselVisible": 5,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Speech bubbles' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 5,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Square Speech Bubble",
+          "Round Speech Bubble",
+          "Cloud Speech Bubble",
+          "Oblong Speech Bubble"
+        ]
+      }
+    },
+    {
+      "title": "Clouds",
+      "carousel": true,
+      "carouselVisible": 5,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Clouds' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 5,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Cloud",
+          "Cloud 2",
+          "Cloud 3",
+          "Cloud 4",
+          "Cloud 5"
+        ]
+      }
+    },
+    {
+      "title": "Hearts",
+      "carousel": true,
+      "carouselVisible": 5,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Hearts' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 5,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Heart",
+          "Heart 2",
+          "Heart 3",
+          "Heart 4",
+          "Heart 5"
+        ]
+      }
+    },
+    {
+      "title": "Banners",
+      "carousel": true,
+      "carouselVisible": 5,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Banners' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 5,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Arrow Block Concave",
+          "Banner 2",
+          "Banner 3",
+          "Banner 4"
+        ]
+      }
+    },
+    {
+      "title": "Teardrops",
+      "carousel": true,
+      "carouselVisible": 5,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Teardrops' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 5,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Teardrop 1",
+          "Teardrop 2",
+          "Teardrop 3",
+          "Teardrop 4",
+          "Teardrop 5"
+        ]
+      }
+    },
+    {
+      "title": "Cogs",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Cogs' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 6,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Thick Spoke Cog",
+          "Flat Tooth Cog",
+          "Long Spiked Cog",
+          "Rounded Spike Cog",
+          "Stubby Tooth Cog"
+        ]
+      }
+    },
+    {
+      "title": "Square stars",
+      "carousel": true,
+      "carouselVisible": 5,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Square stars' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 5,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "8 Sided Square Star Thin",
+          "8 Sided Square Star Thick",
+          "5 Sided Square Star Thick",
+          "5 Sided Square Star Thin",
+          "6 Sided Square Star Thin"
+        ]
+      }
+    },
+    {
+      "title": "Organic shapes",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Organic shapes' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 9,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Thin Petal Flower",
+          "Inner Pointed Petal Flower",
+          "Rounded Petal Flower",
+          "Soft Rounded Petal Flower",
+          "Four Leaf Clover",
+          "Four Leaf Petal",
+          "Leaf Segment",
+          "Wavy Line",
+          "Curved Wave Line"
+        ]
+      }
+    },
+    {
+      "title": "Abstract shapes",
+      "carousel": true,
+      "carouselVisible": 6,
+      "nextPage": true,
+      "seeAll": {
+        "head": [
+          "Go back",
+          "heading 'Abstract shapes' (level 5)"
+        ],
+        "chips": 0,
+        "search": false,
+        "itemsRendered": 8,
+        "detailsButtons": "one 'Show details popup' per tile",
+        "labels": [
+          "Wavy Square",
+          "Flat Botton Vase",
+          "Half Circle Horizontal",
+          "Puzzle Connector",
+          "Beveled Hex Cut",
+          "Double Diamond Starburst",
+          "Double Diamond",
+          "Four Leaf Frame"
+        ]
+      }
+    }
+  ],
+  "toolbars": {
+    "captured": false,
+    "reason": "The open design exposes no canvas elements in its accessibility tree and the batch protocol allows only Shapes / See all / Go back clicks; selecting or inserting a shape or line would interact with the user's design. Toolbar controls follow the batch contract (Shape: switcher, fill, border style/weight/rounding, text, flip, animate, position, opacity; Line: colour, weight, style, start/end caps, straight/elbow/curved)."
+  },
+  "easelMapping": {
+    "note": "Easel's 6S contract uses 9 sub-categories; Canva's 15 named sections map into them.",
+    "Lines & Connectors": [
+      "Lines"
+    ],
+    "Basic Geometric": [
+      "Basic shapes"
+    ],
+    "Polygons": [
+      "Polygons"
+    ],
+    "Stars & Bursts": [
+      "Stars",
+      "Square stars"
+    ],
+    "Arrows & Pointers": [
+      "Arrows"
+    ],
+    "Flowchart": [
+      "Flowchart shapes"
+    ],
+    "Speech Bubbles & Callouts": [
+      "Speech bubbles"
+    ],
+    "Banners, Ribbons & Badges": [
+      "Banners"
+    ],
+    "Organic, Clouds, Hearts & Symbols": [
+      "Clouds",
+      "Hearts",
+      "Teardrops",
+      "Organic shapes",
+      "Abstract shapes",
+      "Cogs"
+    ]
+  }
+}

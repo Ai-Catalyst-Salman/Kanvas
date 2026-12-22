@@ -1,0 +1,275 @@
+"use client";
+
+import { useMemo } from "react";
+import { ArrowLeft, X } from "lucide-react";
+import { SHAPE_SECTIONS } from "@/lib/shapes";
+import { FRAME_MASKS } from "@/lib/frames";
+import { STICKERS } from "@/lib/graphics";
+import { PARENT_CATEGORIES, activeFilterCount, catalogItem, categoryById, isNested, parentOf, searchCatalog, type CategoryId, type ElementCategory } from "@/lib/elements";
+import { useElements } from "@/store/elements";
+import { RecentStrip, StarredStrip } from "./Strips";
+import { SectionTitle, cx } from "../../ui";
+import { ChartLibraryBody } from "../ChartLibrary";
+import { GraphicCategories, SeeAll, StickerGrid } from "../GraphicsLibrary";
+import { IconGrid, useIconSearch } from "../IconPicker";
+import { PhotoGrid, StockIconResults, usePhotoSearch } from "../StockMedia";
+import { CatalogGrid } from "./CatalogGrid";
+import { CategoryIcon } from "./CategoryIcons";
+import { ElementsSearchBar } from "./SearchFilter";
+import { FrameTile, PillBar, Titled } from "./tiles";
+import { ShapesHome, ShapesSeeAll } from "./ShapesBrowser";
+
+/**
+ * Batch 6A: one reusable drill-down for every "Browse categories" tile:
+ * sticky header (← name, scoped search + filters, "All" + category chips),
+ * then the category's content. Categories whose deep catalogue lands in
+ * 6C–6F show an honest "coming in Batch 6x" state (with whatever Easel
+ * already has that fits) instead of dead clicks.
+ *
+ * Batch 6R: the 9 parents (landing icons) open with their own "Recently
+ * used" / "Starred" rows and one "See all" section per nested category
+ * (Graphics › 3D, Animations; Tables › Sheets, Forms; Frames › Mockups).
+ * A nested drill-down goes back to its parent, a parent to the landing.
+ */
+export function CategoryDrillDown({ id, onOpenIcons }: { id: CategoryId; onOpenIcons: () => void }) {
+  const cat = categoryById(id)!;
+  const nav = useElements((s) => s.nav);
+  const filters = useElements((s) => s.filters);
+  const st = useElements.getState();
+  const chips = useMemo(() => [{ id: "all", label: "All" }, ...(cat.status === "ready" ? cat.chips : [])], [cat]);
+  const like = nav.like ? catalogItem(nav.like) : undefined;
+  const filtered = activeFilterCount(filters) > 0;
+  const nested = isNested(id);
+  const parentLabel = categoryById(parentOf(id))!.label;
+  const parent = PARENT_CATEGORIES.find((p) => p.id === id);
+  // Recents, stars and nested sections belong to the plain browse view (not results, chips or "more like").
+  const browsing = !!parent && nav.chip === "all" && !nav.query.trim() && !like && !filtered;
+  // Batch 6S: a Shapes sub-category chip / "See all" opens that sub-category's own view.
+  const shapeSection = id === "shapes" && !like ? SHAPE_SECTIONS.find((s) => s.id === nav.chip) : undefined;
+  if (shapeSection) return <ShapesSeeAll id={shapeSection.id} />;
+
+  return (
+    <div className="space-y-4" data-drilldown={id} data-parent={nested ? parentOf(id) : undefined}>
+      <div className="sticky top-0 z-[1] -mx-4 space-y-2 bg-white px-4 pb-2 pt-0.5">
+        <div className="flex h-8 items-center gap-1">
+          <button type="button" aria-label={nested ? `Back to ${parentLabel}` : "Back to all elements"} title="Back" onClick={() => st.back()} className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-neutral-100">
+            <ArrowLeft size={18} aria-hidden />
+          </button>
+          {nested && <span className="text-sm text-neutral-500">{parentLabel} ›</span>}
+          <h3 className="text-sm font-semibold text-neutral-900">{cat.label}</h3>
+        </div>
+        <ElementsSearchBar label={`Search ${cat.label.toLowerCase()}`} value={nav.query} onChange={(q) => st.setScopedQuery(q)} />
+        <PillBar items={chips} value={like ? "all" : nav.chip} onChange={(c) => st.setChip(c)} label={`${cat.label} collections`} />
+      </div>
+      {like && (
+        <div className="-mt-2 flex h-7 items-center gap-2 text-xs text-neutral-600">
+          <span>
+            More like <b className="font-semibold text-neutral-900">{like.title}</b>
+          </span>
+          <button type="button" aria-label="Clear more like this" onClick={() => st.clearLike()} className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-neutral-100">
+            <X size={13} aria-hidden />
+          </button>
+        </div>
+      )}
+      <div id="elements-results" role="group" aria-label={`${cat.label} elements`} className="space-y-5">
+        {browsing && (
+          <>
+            <RecentStrip parent={parent.id} />
+            <StarredStrip parent={parent.id} />
+            {parent.children.map((c) => (
+              <NestedSection key={c} id={c} />
+            ))}
+          </>
+        )}
+        {cat.status === "planned" ? (
+          <PlannedCategory cat={cat} />
+        ) : (
+          <ReadyBody cat={cat} chip={like ? "all" : nav.chip} query={nav.query} like={nav.like} filtered={filtered} onOpenIcons={onOpenIcons} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+const NESTED_NOW: Partial<Record<CategoryId, string>> = {
+  "3d": "Today: shapes with gradients and shadows",
+  animations: "Available now: 8 animated stickers",
+  sheets: "Today: editable tables and charts",
+  forms: "Today: tables for sign-up sheets",
+  mockups: "Available now: laptop and phone frames",
+};
+
+/**
+ * Batch 6R: a nested category inside its parent's drill-down: a fixed-height
+ * card that opens it, plus "See all <name>" (same destination, Canva's section pattern).
+ */
+function NestedSection({ id }: { id: CategoryId }) {
+  const c = categoryById(id)!;
+  const open = () => useElements.getState().openCategory(id);
+  return (
+    <Titled title={c.label} onSeeAll={open} seeAllLabel={`See all ${c.label}`}>
+      <button
+        type="button"
+        aria-label={`Open ${c.label}`}
+        data-nested={id}
+        onClick={open}
+        className="flex h-[76px] w-full items-center gap-3 rounded-xl border border-neutral-200 bg-gradient-to-r from-neutral-50 to-white px-3 text-left hover:border-neutral-300 hover:bg-neutral-50"
+      >
+        <CategoryIcon id={id} size={48} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="text-[13px] font-semibold text-neutral-900">{c.label}</span>
+            {c.status === "planned" && <span className="rounded-full bg-violet-100 px-1.5 py-px text-[10px] font-semibold text-violet-800">Batch {c.batch}</span>}
+          </span>
+          <span className="mt-0.5 block truncate text-xs text-neutral-600">{c.blurb}</span>
+          {NESTED_NOW[id] && <span className="block truncate text-[11px] text-neutral-500">{NESTED_NOW[id]}</span>}
+        </span>
+      </button>
+    </Titled>
+  );
+}
+
+function ReadyBody({ cat, chip, query, like, filtered, onOpenIcons }: { cat: ElementCategory; chip: string; query: string; like: string | null; filtered: boolean; onOpenIcons: () => void }) {
+  const filters = useElements((s) => s.filters);
+  const st = useElements.getState();
+  const browsing = chip === "all" && !query.trim() && !like && !filtered;
+
+  if (cat.id === "photos") return <PhotosBody chip={chip} query={query} filtered={filtered} />;
+  if (cat.id === "graphics" && chip === "icons") return <IconsBody query={query} onOpenIcons={onOpenIcons} />;
+
+  if (browsing && cat.id === "shapes") return <ShapesHome />;
+  if (browsing && cat.id === "graphics") {
+    return (
+      <>
+        <GraphicCategories />
+        <Titled title="Stickers" onSeeAll={() => st.setChip("stickers")} seeAllLabel="See all stickers">
+          <StickerGrid items={STICKERS} limit={4} />
+        </Titled>
+        <IconsSection query="" limit={18} onOpenIcons={onOpenIcons} />
+      </>
+    );
+  }
+  // Charts browse and search use the full library (8 categories, Start with data, one tile per chart type).
+  if (cat.id === "charts" && chip === "all" && !like && !filtered) return <ChartLibraryBody query={query} />;
+
+  return <CatalogResults cat={cat} chip={chip} query={query} like={like} filters={filters} />;
+}
+
+function CatalogResults({ cat, chip, query, like, filters }: { cat: ElementCategory; chip: string; query: string; like: string | null; filters: ReturnType<typeof useElements.getState>["filters"] }) {
+  const items = useMemo(() => searchCatalog({ category: cat.id, chip, query, like, filters }), [cat.id, chip, query, like, filters]);
+  const sig = `${cat.id}|${chip}|${query}|${like}|${JSON.stringify(filters)}`;
+  const chipLabel = cat.chips.find((c) => c.id === chip)?.label;
+  if (!items.length) return <EmptyResults what={chipLabel ?? cat.label} query={query} />;
+  return (
+    <section aria-label={chipLabel ?? `All ${cat.label.toLowerCase()}`}>
+      <SectionTitle>
+        {chipLabel ?? (like ? "Similar" : query.trim() ? "Results" : `All ${cat.label.toLowerCase()}`)} <span className="font-normal text-neutral-500">· {items.length}</span>
+      </SectionTitle>
+      <CatalogGrid key={sig} items={items} label={`${cat.label} results`} />
+    </section>
+  );
+}
+
+function EmptyResults({ what, query }: { what: string; query: string }) {
+  const count = useElements((s) => activeFilterCount(s.filters));
+  return (
+    <div className="rounded-xl border border-dashed border-neutral-300 p-4 text-sm text-neutral-600" data-empty-results>
+      <p>
+        No {what.toLowerCase()} match{query.trim() ? ` “${query.trim()}”` : ""}
+        {count ? " with these filters" : ""}.
+      </p>
+      {count > 0 && (
+        <button type="button" onClick={() => useElements.getState().clearFilters()} className="mt-2 h-7 rounded-lg bg-violet-50 px-2.5 text-xs font-medium text-violet-800 hover:bg-violet-100">
+          Clear filters
+        </button>
+      )}
+    </div>
+  );
+}
+
+function IconsSection({ query, limit, onOpenIcons }: { query: string; limit?: number; onOpenIcons: () => void }) {
+  const search = useIconSearch(query);
+  return (
+    <section aria-label="Icons">
+      <SectionTitle action={<SeeAll onClick={onOpenIcons} label="See all icons" />}>Icons</SectionTitle>
+      <IconGrid search={search} limit={limit} />
+    </section>
+  );
+}
+
+function IconsBody({ query, onOpenIcons }: { query: string; onOpenIcons: () => void }) {
+  return (
+    <>
+      <IconsSection query={query} onOpenIcons={onOpenIcons} />
+      {query.trim() && <StockIconResults query={query} />}
+    </>
+  );
+}
+
+function PhotosBody({ chip, query, filtered }: { chip: string; query: string; filtered: boolean }) {
+  const topic = categoryById("photos")!.chips.find((c) => c.id === chip)?.label ?? "";
+  const search = usePhotoSearch(query.trim() || topic);
+  return (
+    <>
+      {filtered && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Colour, style and motion filters apply to Easel&apos;s own elements; photo filters arrive with Batch 6D.</p>}
+      <p className="text-xs text-neutral-500">Click to add (or fill the selected frame or grid slot). Drag onto the page, a frame or a grid slot.</p>
+      <PhotoGrid search={search} />
+    </>
+  );
+}
+
+/** Honest placeholder for a category whose catalogue lands in a later batch (no dead ends). */
+function PlannedCategory({ cat }: { cat: ElementCategory }) {
+  const st = useElements.getState();
+  const related: { label: string; go: () => void }[] =
+    cat.id === "videos"
+      ? [{ label: "Browse photos", go: () => st.openCategory("photos") }, { label: "Animated stickers", go: () => st.openCategory("graphics", { chip: "stickers" }) }]
+      : cat.id === "3d"
+        ? [{ label: "Browse shapes", go: () => st.openCategory("shapes") }]
+        : cat.id === "forms"
+          ? [{ label: "Browse tables", go: () => st.openCategory("tables") }]
+          : cat.id === "sheets"
+            ? [{ label: "Browse tables", go: () => st.openCategory("tables") }, { label: "Browse charts", go: () => st.openCategory("charts") }]
+            : cat.id === "audio"
+              ? [{ label: "Animated stickers", go: () => st.openCategory("graphics", { chip: "stickers" }) }]
+              : [];
+  return (
+    <>
+      <section aria-label={`${cat.label} coming soon`} data-placeholder={cat.id} className="flex flex-col items-center rounded-2xl border border-neutral-200 bg-gradient-to-b from-neutral-50 to-white px-4 py-6 text-center">
+        <CategoryIcon id={cat.id} size={72} />
+        <span className="mt-2 rounded-full bg-violet-100 px-2.5 py-0.5 text-[11px] font-semibold text-violet-800">Coming in Batch {cat.batch}</span>
+        <p className="mt-2 text-sm text-neutral-700">{cat.blurb}</p>
+        <ul className="mt-3 space-y-1 text-xs text-neutral-500">
+          {cat.planned.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+        {related.length > 0 && (
+          <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+            {related.map((r) => (
+              <button key={r.label} type="button" onClick={r.go} className={cx("h-8 rounded-full border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100")}>
+                {r.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+      {cat.id === "animations" && (
+        <Titled title="Available now: animated stickers">
+          <p className="mb-2 text-xs text-neutral-500">These play their animation in Present, view-only links and GIF export.</p>
+          <StickerGrid items={STICKERS} />
+        </Titled>
+      )}
+      {cat.id === "mockups" && (
+        <Titled title="Available now: device frames">
+          <p className="mb-2 text-xs text-neutral-500">Drop a design export or photo into a laptop or phone frame.</p>
+          <div className="grid grid-cols-3 gap-2">
+            {FRAME_MASKS.filter((f) => f.mask === "laptop" || f.mask === "phone").map((f) => (
+              <FrameTile key={f.mask} mask={f.mask} label={f.label} large />
+            ))}
+          </div>
+        </Titled>
+      )}
+    </>
+  );
+}

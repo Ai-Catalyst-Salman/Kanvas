@@ -4,7 +4,8 @@ import { chartSummary } from "./chart";
 import { primaryFamily } from "./fonts";
 import { isCustomFontStack } from "./customFonts";
 import { directionVector } from "./textEffects";
-import { sanitizeHtml } from "./sanitize";
+import { htmlToPlainText, sanitizeHtml } from "./sanitize";
+import { textBoxOf } from "./shapes";
 
 /**
  * Pure (DOM-light) builders for the export formats. Rasterizing lives in
@@ -211,7 +212,10 @@ const PT = (px: number) => Math.round(px * 0.75 * 100) / 100;
 
 export type PptxPlan = { kind: "text" } | { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "triangle" | "diamond" | "line" } | { kind: "table" } | { kind: "image" };
 
-const CAP: Partial<Record<ShapeElement["startCap"], "triangle" | "oval" | "diamond">> = { arrow: "triangle", circle: "oval", diamond: "diamond" };
+const CAP: Partial<Record<ShapeElement["startCap"], "triangle" | "oval" | "diamond" | "arrow">> = { arrow: "triangle", circle: "oval", diamond: "diamond", "open-arrow": "arrow" };
+
+/** Batch 6S: a straight line whose two ends sit at the same height (PowerPoint draws it natively). */
+const flatLine = (el: ShapeElement) => (el.lineType ?? "straight") === "straight" && (!el.endpoints || Math.abs((el.endpoints.y1 - el.endpoints.y2) * el.height) < 0.5);
 
 /** How an element is written to PPTX: editable text, a native shape, or a picture. */
 export function pptxPlan(el: EditorElement): PptxPlan {
@@ -225,6 +229,9 @@ export function pptxPlan(el: EditorElement): PptxPlan {
   if (el.type === "shape") {
     // Batch 4A: a drop shadow maps to the native outer shadow; glow/outline/curved are rasterized.
     if (el.gradient || (sk !== "none" && sk !== "drop")) return { kind: "image" };
+    // Batch 6S: rounded triangles / diamonds have no native PowerPoint equivalent; text inside needs a CSS-colour face.
+    if ((el.rounding ?? 0) > 0 && (el.shape === "triangle" || el.shape === "diamond")) return { kind: "image" };
+    if (el.text?.html && (cssColorToHex(el.text.color) === null || isCustomFontStack(el.text.fontFamily))) return { kind: "image" };
     const fill = cssColorToHex(el.fill);
     const stroke = el.strokeWidth > 0 ? cssColorToHex(el.stroke) : { hex: "000000", alpha: 0 };
     if (!fill || !stroke) return { kind: "image" };
@@ -240,6 +247,8 @@ export function pptxPlan(el: EditorElement): PptxPlan {
       case "line":
       case "arrow": {
         const ok = (c: ShapeElement["startCap"]) => c === "none" || CAP[c] !== undefined;
+        // Elbow / curved / slanted lines and labelled lines are pictures (exactly as drawn).
+        if (!flatLine(el) || el.text?.html) return { kind: "image" };
         return el.shape === "arrow" || (ok(el.startCap) && ok(el.endCap)) ? { kind: "shape", shape: "line" } : { kind: "image" };
       }
       default:
@@ -432,7 +441,8 @@ function textOptions(el: TextElement) {
 function shapeOptions(el: ShapeElement, shape: string) {
   const fill = cssColorToHex(el.fill)!;
   const stroke = el.strokeWidth > 0 ? cssColorToHex(el.stroke)! : { hex: "000000", alpha: 0 };
-  const dashType = el.strokeDash === "dashed" ? "dash" : el.strokeDash === "dotted" ? "sysDot" : "solid";
+  const dashType = el.strokeDash === "dashed" ? "dash" : el.strokeDash === "long-dash" ? "lgDash" : el.strokeDash === "short-dash" ? "sysDash" : el.strokeDash === "dotted" ? "sysDot" : "solid";
+  const flips = { ...(el.flipX ? { flipH: true } : {}), ...(el.flipY ? { flipV: true } : {}) };
   if (shape === "line") {
     const begin = el.shape === "arrow" ? undefined : CAP[el.startCap];
     const end = el.shape === "arrow" ? "triangle" : CAP[el.endCap];
@@ -462,7 +472,28 @@ function shapeOptions(el: ShapeElement, shape: string) {
     fill: fill.alpha > 0 ? { color: fill.hex, transparency: Math.round((1 - el.opacity * fill.alpha) * 100) } : { type: "none" },
     line: stroke.alpha > 0 ? { color: stroke.hex, width: PT(el.strokeWidth), dashType, transparency: Math.round((1 - el.opacity * stroke.alpha) * 100) } : { type: "none" },
     ...(shape === "roundRect" ? { rectRadius: IN(Math.min(el.cornerRadius, Math.min(el.width, el.height) / 2)) } : {}),
+    ...flips,
     ...(pptxDropShadow(el) ? { shadow: pptxDropShadow(el) } : {}),
+  };
+}
+
+/** Batch 6S: text typed inside a native shape → the shape's own text body (font, size, colour, B/I/U, alignment). */
+export function shapeTextOptions(el: ShapeElement) {
+  const t = el.text!;
+  const [u0, v0, u1, v1] = textBoxOf(el);
+  return {
+    fontFace: primaryFamily(t.fontFamily),
+    fontSize: PT(t.fontSize),
+    color: cssColorToHex(t.color)?.hex ?? "111827",
+    bold: t.fontWeight >= 600,
+    italic: t.italic,
+    ...(t.underline ? { underline: { style: "sng" } } : {}),
+    align: t.align,
+    valign: t.valign,
+    // Inset to the shape's inner text box (points: left, right, bottom, top).
+    margin: [PT(u0 * el.width), PT((1 - u1) * el.width), PT((1 - v1) * el.height), PT(v0 * el.height)],
+    fit: "none",
+    wrap: true,
   };
 }
 
@@ -490,7 +521,10 @@ export async function buildPptx(
     for (const el of page.elements) {
       const plan = pptxPlan(el);
       if (plan.kind === "text" && el.type === "text") slide.addText(textRuns(el), textOptions(el));
-      else if (plan.kind === "shape" && el.type === "shape") slide.addShape(plan.shape, shapeOptions(el, plan.shape));
+      else if (plan.kind === "shape" && el.type === "shape") {
+        if (el.text?.html && plan.shape !== "line") slide.addText(htmlToPlainText(el.text.html), { ...shapeOptions(el, plan.shape), ...shapeTextOptions(el), shape: plan.shape });
+        else slide.addShape(plan.shape, shapeOptions(el, plan.shape));
+      }
       else if (plan.kind === "table" && el.type === "table") slide.addTable(pptxTableRows(el), tableOptions(el));
       else {
         const pad = rasterPad(el);

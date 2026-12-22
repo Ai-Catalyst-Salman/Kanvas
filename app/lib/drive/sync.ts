@@ -1,6 +1,7 @@
 import { createKit, mergeBrandKits, parseBrandData, type BrandData, type BrandKit } from "../brand";
 import { mergeRecents, parseRecents, serializeRecents } from "../recents";
 import { mergeFontRecents, parseFontRecents, serializeFontRecents, type RecentFont } from "../fontRecents";
+import { mergeStarred, parseStarred, sameStarred, serializeStarred, type StarredData } from "../elements";
 import type { RecentItem } from "@/store/editor";
 import type { DriveRepo } from "./repo";
 
@@ -71,5 +72,22 @@ export async function pullFontRecents(repo: DriveRepo, local: RecentFont[]): Pro
   if (wrote) await repo.writeSettings("fontRecents", serializeFontRecents(value));
   return { value, wrote };
 }
+
+/**
+ * Batch 6A: starred Elements. Merge = per-key latest event (star vs unstar
+ * tombstone), so an unstar on one device is not resurrected by another.
+ * Nothing is written while there is nothing to store (no empty file).
+ */
+export async function pullStarred(repo: DriveRepo, local: StarredData): Promise<PullResult<StarredData>> {
+  const raw = await repo.readSettings("starred");
+  const remote = parseStarred(raw);
+  const value = mergeStarred(local, remote);
+  const empty = !value.items.length && !value.removed.length;
+  const wrote = !(raw === null && empty) && (raw === null || !sameStarred(value, remote));
+  if (wrote) await repo.writeSettings("starred", serializeStarred(value));
+  return { value, wrote };
+}
+
+export const pushStarred = (repo: DriveRepo, data: StarredData) => repo.writeSettings("starred", serializeStarred(data));
 
 export const pushFontRecents = (repo: DriveRepo, items: RecentFont[]) => repo.writeSettings("fontRecents", serializeFontRecents(items));

@@ -1,9 +1,9 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
-import { GRAPHIC_CATEGORIES, GRAPHICS, STICKERS, graphicMarkup, type Graphic, type GraphicCategory, type Sticker } from "@/lib/graphics";
-import { sanitizeSvg } from "@/lib/sanitize";
-import type { InsertPayload } from "../Stage";
+import { GRAPHIC_CATEGORIES, GRAPHICS, STICKERS, type Graphic, type GraphicCategory, type Sticker } from "@/lib/graphics";
+import { artworkMarkup, graphicPayload, stickerPayload } from "./elements/payloads";
+import { InfoTile } from "./elements/InfoTile";
 import { SectionTitle, cx } from "../ui";
 import { dragProps, insertAtCenter } from "./insert";
 
@@ -13,24 +13,7 @@ import { dragProps, insertAtCenter } from "./insert";
  * a frame / grid slot, which it fills). Each insert is one undo step.
  */
 
-/** Sanitized once per artwork; thumbnails reuse the exact inserted markup. */
-const markupCache = new Map<string, string>();
-export function artworkMarkup(a: Graphic | Sticker): string {
-  let m = markupCache.get(a.id);
-  if (m === undefined) {
-    m = sanitizeSvg(graphicMarkup(a)) ?? "";
-    markupCache.set(a.id, m);
-  }
-  return m;
-}
-
-export function graphicPayload(g: Graphic): InsertPayload {
-  return { kind: "svg", markup: artworkMarkup(g), name: g.name, recolor: false, aspect: g.w / g.h };
-}
-
-export function stickerPayload(s: Sticker): InsertPayload {
-  return { kind: "svg", markup: artworkMarkup(s), name: s.name, recolor: false, aspect: s.w / s.h, animation: s.animation };
-}
+export { artworkMarkup, graphicPayload, stickerPayload };
 
 /** Fixed-size thumbnail: the box never depends on the artwork, so lists never reflow. */
 const Art = memo(function Art({ markup, pad = "p-2" }: { markup: string; pad?: string }) {
@@ -38,23 +21,25 @@ const Art = memo(function Art({ markup, pad = "p-2" }: { markup: string; pad?: s
 });
 
 const tileClass =
-  "group relative flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-neutral-100 transition-colors hover:bg-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-600";
+  "group relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-neutral-100 transition-colors hover:bg-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-600";
 
 export function GraphicTile({ g }: { g: Graphic }) {
   const payload = useMemo(() => graphicPayload(g), [g]);
   const recent = { key: `graphic:${g.id}`, label: g.name };
   return (
-    <button
-      type="button"
-      title={`${g.name}: click to add or drag onto the page or a frame`}
-      aria-label={`Add ${g.name} graphic to the canvas`}
-      data-graphic={g.id}
-      onClick={() => void insertAtCenter(payload, recent)}
-      {...dragProps(payload, recent)}
-      className={tileClass}
-    >
-      <Art markup={artworkMarkup(g)} pad={g.w / g.h > 2 ? "px-1.5 py-4" : "p-2"} />
-    </button>
+    <InfoTile itemKey={recent.key}>
+      <button
+        type="button"
+        title={`${g.name}: click to add or drag onto the page or a frame`}
+        aria-label={`Add ${g.name} graphic to the canvas`}
+        data-graphic={g.id}
+        onClick={() => void insertAtCenter(payload, recent)}
+        {...dragProps(payload, recent)}
+        className={tileClass}
+      >
+        <Art markup={artworkMarkup(g)} pad={g.w / g.h > 2 ? "px-1.5 py-4" : "p-2"} />
+      </button>
+    </InfoTile>
   );
 }
 
@@ -62,6 +47,7 @@ export function StickerTile({ s }: { s: Sticker }) {
   const payload = useMemo(() => stickerPayload(s), [s]);
   const recent = { key: `sticker:${s.id}`, label: `${s.name} sticker` };
   return (
+    <InfoTile itemKey={recent.key}>
     <button
       type="button"
       title={`${s.name} (animated): click to add or drag onto the page`}
@@ -79,6 +65,7 @@ export function StickerTile({ s }: { s: Sticker }) {
         {s.animation}
       </span>
     </button>
+    </InfoTile>
   );
 }
 
@@ -135,7 +122,5 @@ export function GraphicCategories({ items }: { items?: Graphic[] }) {
   );
 }
 
-/** A mixed sampler for the All view: first two of each category, in category order. */
-export const GRAPHIC_SAMPLER: Graphic[] = GRAPHIC_CATEGORIES.flatMap((c) => GRAPHICS.filter((g) => g.category === c.id).slice(0, 2)).slice(0, 8);
 
 export { STICKERS };

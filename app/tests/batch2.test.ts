@@ -125,7 +125,9 @@ describe("shape geometry", () => {
 
   it("searches presets by name and keyword", () => {
     expect(searchPresets("star").length).toBeGreaterThanOrEqual(4);
-    expect(searchPresets("speech").every((p) => p.shape === "speechBubble")).toBe(true);
+    // Batch 6S: "speech" finds the Speech Bubbles & Callouts section (bubbles drawn by the library too).
+    expect(searchPresets("speech").every((p) => p.sectionId === "speech-bubbles")).toBe(true);
+    expect(searchPresets("speech").filter((p) => p.shape === "speechBubble").length).toBeGreaterThanOrEqual(2);
     expect(SHAPE_PRESETS.length).toBeGreaterThanOrEqual(20);
   });
 });

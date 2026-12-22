@@ -154,8 +154,9 @@ export function shapeDefaults(shape: ShapeElement["shape"]): Omit<ShapeElement, 
 
 export function createShape(shape: ShapeElement["shape"], cx: number, cy: number, props: Partial<ShapeElement> = {}): ShapeElement {
   const line = isLineLike(shape);
-  const width = line ? 400 : shape === "speechBubble" ? 360 : 320;
-  const height = line ? (shape === "divider" ? 40 : 32) : shape === "speechBubble" ? 300 : 320;
+  // Batch 6S: library presets carry their own proportions (Oval, Pill, arrows, connectors…).
+  const width = props.width ?? (line ? 400 : shape === "speechBubble" ? 360 : 320);
+  const height = props.height ?? (line ? (shape === "divider" ? 40 : 32) : shape === "speechBubble" ? 300 : 320);
   return {
     ...base(cx - width / 2, cy - height / 2, width, height),
     ...shapeDefaults(shape),

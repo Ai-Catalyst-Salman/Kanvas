@@ -35,6 +35,7 @@ import { isLineLike } from "@/lib/shapes";
 import { applyList, applySelectedTextCase, sliderGesture, stepSelectedFontSize } from "./actions";
 import { ColorButton as ColorSwatch, Divider, IconButton, Popover, SliderField, cx } from "./ui";
 import { FrameToolbar, ImageToolbar, PositionControl, TransparencyControl } from "./ImageToolbar";
+import { LineToolbar, ShapeToolbar } from "./ShapeToolbar";
 import { ChartToolbar, GridToolbar, TableToolbar } from "./DataToolbars";
 import { AnimateButton, CommentButton, CopyStyleButton, ShadowsButton } from "./ProButtons";
 
@@ -140,7 +141,14 @@ export function ContextToolbar() {
     <Shell>
       {allType === "text" && <TextControls el={first as TextElement} editing={editing} update={update} effectsOpen={sidePanel === "effects"} fontOpen={sidePanel === "font"} />}
 
-      {allType === "shape" && first.type === "shape" && <ShapeControls el={first} update={update} />}
+      {allType === "shape" && first.type === "shape" && (
+        // Batch 6S: Shape toolbar (switcher, fill, border, text, flip) or Line toolbar (colour, style, ends, type, label).
+        selected.every((e) => e.type === "shape" && isLineLike(e.shape)) ? (
+          <LineToolbar els={selected as ShapeElement[]} editing={editing} />
+        ) : (
+          <ShapeToolbar els={(selected as ShapeElement[]).filter((e) => !isLineLike(e.shape))} editing={editing} />
+        )
+      )}
 
       {allType === "svg" && first.type === "svg" && (
         <>
@@ -163,6 +171,7 @@ export function ContextToolbar() {
       {allType !== "text" && !selected.some((e) => e.type === "text") && <ShadowsButton />}
       {selected.length === 1 && <CopyStyleButton />}
       <AnimateButton />
+      {allType === "shape" && <PositionControl />}
       {allType !== "text" && (
         <IconButton label={first.lockAspect ? "Aspect ratio locked" : "Aspect ratio free"} active={first.lockAspect} onClick={() => update({ lockAspect: !first.lockAspect })}>
           <span className="text-xs">1:1</span>
@@ -384,96 +393,5 @@ function PaletteSwatches({ el, update }: { el: SvgElement; update: (p: Partial<E
         />
       ))}
     </div>
-  );
-}
-
-function ShapeControls({ el, update }: { el: ShapeElement; update: (p: Partial<EditorElement>, c?: string) => void }) {
-  const line = isLineLike(el.shape);
-  const fillType = el.gradient?.type ?? "solid";
-  const stops = el.gradient?.stops ?? [
-    { offset: 0, color: el.fill === "transparent" ? "#7c3aed" : el.fill },
-    { offset: 1, color: "#ec4899" },
-  ];
-  const setGradient = (patch: Partial<NonNullable<ShapeElement["gradient"]>>, coalesce?: string) =>
-    update({ gradient: { type: "linear", angle: 90, stops, ...el.gradient, ...patch } }, coalesce);
-  return (
-    <>
-      {!line && (
-        <>
-          <select
-            aria-label="Fill type"
-            value={fillType}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === "solid") update({ gradient: undefined, fill: stops[0].color });
-              else setGradient({ type: v as "linear" | "radial" });
-            }}
-            className="h-8 rounded-md border border-neutral-300 px-1 text-xs"
-          >
-            <option value="solid">Solid</option>
-            <option value="linear">Linear</option>
-            <option value="radial">Radial</option>
-          </select>
-          {fillType === "solid" ? (
-            <ColorSwatch label="Fill colour" value={el.fill} onChange={(v) => update({ fill: v }, "fill")} />
-          ) : (
-            <>
-              <ColorSwatch label="Gradient start colour" value={stops[0].color} onChange={(v) => setGradient({ stops: [{ ...stops[0], color: v }, ...stops.slice(1)] }, "g0")} />
-              <ColorSwatch
-                label="Gradient end colour"
-                value={stops[stops.length - 1].color}
-                onChange={(v) => setGradient({ stops: [...stops.slice(0, -1), { ...stops[stops.length - 1], color: v }] }, "g1")}
-              />
-              {fillType === "linear" && (
-                <NumberField label="Gradient angle" short="∠" value={el.gradient!.angle} min={0} max={360} onChange={(v) => setGradient({ angle: v }, "gangle")} />
-              )}
-            </>
-          )}
-          <Divider />
-        </>
-      )}
-      <ColorSwatch label={line ? "Line colour" : "Border colour"} value={el.stroke} onChange={(v) => update({ stroke: v, strokeWidth: el.strokeWidth || 4 }, "stroke")} />
-      <NumberField label={line ? "Line weight" : "Border weight"} short="W" value={el.strokeWidth} min={0} max={200} onChange={(v) => update({ strokeWidth: v }, "sw")} />
-      <select
-        aria-label="Border style"
-        value={el.strokeDash}
-        onChange={(e) => update({ strokeDash: e.target.value as ShapeElement["strokeDash"], strokeWidth: el.strokeWidth || 4 })}
-        className="h-8 rounded-md border border-neutral-300 px-1 text-xs"
-      >
-        <option value="solid">Solid</option>
-        <option value="dashed">Dashed</option>
-        <option value="dotted">Dotted</option>
-      </select>
-      {(el.shape === "rect" || el.shape === "speechBubble") && (
-        <NumberField label="Corner radius" short="Radius" value={el.cornerRadius} min={0} max={2000} onChange={(v) => update({ cornerRadius: v }, "radius")} />
-      )}
-      {el.shape === "polygon" && <NumberField label="Sides" short="Sides" value={el.sides} min={3} max={12} onChange={(v) => update({ sides: Math.round(v) }, "sides")} />}
-      {el.shape === "star" && (
-        <>
-          <NumberField label="Points" short="Points" value={el.points} min={3} max={24} onChange={(v) => update({ points: Math.round(v) }, "points")} />
-          <NumberField label="Inner radius" short="Inner" value={Math.round(el.innerRatio * 100)} min={10} max={95} onChange={(v) => update({ innerRatio: v / 100 }, "inner")} suffix="%" />
-        </>
-      )}
-      {(el.shape === "line" || el.shape === "arrow") && (
-        <>
-          {(["startCap", "endCap"] as const).map((k) => (
-            <select
-              key={k}
-              aria-label={k === "startCap" ? "Line start" : "Line end"}
-              value={el.shape === "arrow" && k === "endCap" ? "arrow" : el[k]}
-              onChange={(e) => update({ shape: "line", [k]: e.target.value, ...(el.shape === "arrow" && k === "startCap" ? { endCap: "arrow" } : {}) } as Partial<ShapeElement>)}
-              className="h-8 rounded-md border border-neutral-300 px-1 text-xs"
-            >
-              {["none", "arrow", "circle", "square", "diamond"].map((c) => (
-                <option key={c} value={c}>
-                  {(k === "startCap" ? "Start: " : "End: ") + c}
-                </option>
-              ))}
-            </select>
-          ))}
-        </>
-      )}
-      <Divider />
-    </>
   );
 }

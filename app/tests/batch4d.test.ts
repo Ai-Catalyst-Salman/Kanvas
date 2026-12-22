@@ -213,10 +213,14 @@ describe("stock media (batch 4D §2)", () => {
     });
 
     it("offline -> curated results with an offline status", async () => {
-      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+      // Batch 0: "offline" means the browser says so; a failed request while online is "error" (see batch0.test.ts).
+      vi.stubGlobal("navigator", { onLine: false });
+      const f = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+      vi.stubGlobal("fetch", f);
       const r = await searchPhotos("ocean");
       expect(r.status).toBe("offline");
       expect(r.items.map((p) => p.id)).toContain("curated:ocean-waves");
+      expect(f).not.toHaveBeenCalled();
     });
 
     it("429 -> rate-limited, then a cooldown without further requests", async () => {

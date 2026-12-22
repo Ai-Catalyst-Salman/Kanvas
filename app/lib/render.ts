@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PageView } from "@/components/editor/PageView";
 import type { EditorElement, Page } from "./schema";
-import { cssUrl, ensureFontsKnown, findFont, loadDocumentFonts } from "./fonts";
+import { cssUrl, ensureFontsKnown, findFont, loadDocumentFonts, textFacesOf } from "./fonts";
 import { codePointsOf, inlineFaceUrls, parseFontFaces, selectFaces, type FaceUse } from "./fontEmbed";
 import { customFontCss, customFonts, findCustomFont } from "./customFonts";
 import { htmlToPlainText } from "./sanitize";
@@ -89,18 +89,19 @@ export async function embeddedFontCss(pages: Page[]): Promise<string> {
   await ensureFontsKnown(pages);
   const byFamily = new Map<string, { uses: FaceUse[]; text: string }>();
   for (const p of pages)
-    for (const e of p.elements) {
-      if (e.type !== "text") continue;
-      const def = findFont(e.fontFamily);
-      if (!def) continue;
-      const entry = byFamily.get(def.family) ?? { uses: [], text: "" };
-      entry.uses.push({ weight: e.fontWeight, italic: e.italic });
-      // Rich text can carry bold spans: include the bold face too.
-      if (/<(b|strong)\b|font-weight/i.test(e.html)) entry.uses.push({ weight: 700, italic: e.italic });
-      const plain = htmlToPlainText(e.html);
-      entry.text += e.uppercase ? plain + plain.toUpperCase() : plain;
-      byFamily.set(def.family, entry);
-    }
+    for (const e of p.elements)
+      // Batch 6S: text typed inside shapes (and line labels) embeds its face too.
+      for (const t of textFacesOf(e)) {
+        const def = findFont(t.fontFamily);
+        if (!def) continue;
+        const entry = byFamily.get(def.family) ?? { uses: [], text: "" };
+        entry.uses.push({ weight: t.fontWeight, italic: t.italic });
+        // Rich text can carry bold spans: include the bold face too.
+        if (/<(b|strong)\b|font-weight/i.test(t.html)) entry.uses.push({ weight: 700, italic: t.italic });
+        const plain = htmlToPlainText(t.html);
+        entry.text += t.uppercase ? plain + plain.toUpperCase() : plain;
+        byFamily.set(def.family, entry);
+      }
   const blocks: string[] = [];
   for (const [family, { uses, text }] of byFamily) {
     const def = findFont(family)!;
@@ -127,11 +128,11 @@ export async function embeddedFontCss(pages: Page[]): Promise<string> {
   // Batch 4E-2: uploaded fonts are already data URLs; embed the ones in use.
   const custom = new Set<string>();
   for (const p of pages)
-    for (const e of p.elements) {
-      if (e.type !== "text") continue;
-      const f = findFont(e.fontFamily) ? undefined : findCustomFont(e.fontFamily);
-      if (f) custom.add(f.family.toLowerCase());
-    }
+    for (const e of p.elements)
+      for (const t of textFacesOf(e)) {
+        const f = findFont(t.fontFamily) ? undefined : findCustomFont(t.fontFamily);
+        if (f) custom.add(f.family.toLowerCase());
+      }
   for (const f of customFonts()) if (custom.has(f.family.toLowerCase())) blocks.push(customFontCss(f));
   return blocks.filter(Boolean).join("\n");
 }

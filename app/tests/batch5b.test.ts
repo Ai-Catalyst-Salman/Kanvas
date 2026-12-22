@@ -288,7 +288,9 @@ describe("context menu model and placement", () => {
 
   it("groups, labels, shortcuts and disabled states", () => {
     const g = contextMenuModel([shape()], { canPaste: false });
-    expect(g.map((x) => x.id)).toEqual(["edit", "layer", "element"]);
+    // Batch 6S: a single shape also gets its Shape group (Download selection).
+    expect(g.map((x) => x.id)).toEqual(["edit", "layer", "element", "shape"]);
+    expect(g[3].items.map((i) => i.label)).toEqual(["Download selection"]);
     expect(g[0].items.map((i) => i.label)).toEqual(["Copy", "Copy style", "Paste", "Duplicate", "Delete"]);
     expect(g[1].items.map((i) => i.label)).toEqual(["Bring forward", "Send backward", "Bring to front", "Send to back"]);
     expect(g[2].items.map((i) => i.label)).toEqual(["Lock", "Link", "Comment", "Alternative text", "Show element timing"]);

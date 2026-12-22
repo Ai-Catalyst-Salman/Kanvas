@@ -34,6 +34,8 @@ export function sanitizeElements(els: EditorElement[]): EditorElement[] {
   const out: EditorElement[] = [];
   for (const e of els) {
     if (e.type === "text") out.push({ ...e, html: sanitizeHtml(e.html) });
+    // Batch 6S: text typed inside a shape (or a line label) is rich text too.
+    else if (e.type === "shape" && e.text) out.push({ ...e, text: { ...e.text, html: sanitizeHtml(e.text.html) } });
     else if (e.type === "svg") {
       const markup = sanitizeSvg(e.markup);
       if (markup) out.push({ ...e, markup });
