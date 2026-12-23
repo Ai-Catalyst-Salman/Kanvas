@@ -508,14 +508,15 @@ export function iconSetUrls(ids: string[]): string[] {
  * of one SVG request per tile, which tripped Iconify's per-IP rate limit; its
  * text/plain 429 pages were then blocked by the browser (ORB) and the tiles stayed empty.
  */
-export async function searchIcons(query: string, signal?: AbortSignal): Promise<StockResult<StockIcon>> {
+export async function searchIcons(query: string, signal?: AbortSignal, opts: { prefixes?: readonly string[]; limit?: number } = {}): Promise<StockResult<StockIcon>> {
   const q = query.trim();
   if (!q) return { items: [], status: "ok", hasMore: false };
-  const key = `i:${q.toLowerCase()}`;
+  const prefixes = opts.prefixes?.filter((p) => /^[a-z0-9-]+$/.test(p)).join(",") ?? "";
+  const key = `i:${q.toLowerCase()}${prefixes ? `:${prefixes}` : ""}`;
   const hit = cache.get(key) as StockResult<StockIcon> | undefined;
   if (hit) return hit;
   try {
-    const found = parseIconify(await getJson(`${ICONIFY_API}/search?${new URLSearchParams({ query: q, limit: "64" })}`, signal));
+    const found = parseIconify(await getJson(`${ICONIFY_API}/search?${new URLSearchParams({ query: q, limit: String(opts.limit ?? 64), ...(prefixes ? { prefixes } : {}) })}`, signal));
     const urls = iconSetUrls(found.map((i) => i.id));
     const sets = await Promise.all(urls.map((u) => getJson(u, signal).then(parseIconSet)));
     const markup = new Map<string, string>();
@@ -549,8 +550,11 @@ export function resetStockCache() {
 export const MAX_STOCK_EDGE = 1600;
 const MAX_STOCK_BYTES = 20 * 1024 * 1024;
 
-/** Decode, downscale to ≤ MAX_STOCK_EDGE and re-encode as JPEG, so documents (and autosave) stay small. */
-async function toCompactDataUrl(blob: Blob): Promise<{ src: string; width: number; height: number }> {
+/**
+ * Decode, downscale to ≤ MAX_STOCK_EDGE and re-encode as JPEG, so documents (and autosave) stay small.
+ * Batch 6P: `alpha` keeps transparency (PNG) for cutouts, illustrations and vectors.
+ */
+export async function toCompactDataUrl(blob: Blob, opts: { alpha?: boolean } = {}): Promise<{ src: string; width: number; height: number }> {
   const bmp = await createImageBitmap(blob);
   try {
     const k = Math.min(1, MAX_STOCK_EDGE / Math.max(bmp.width, bmp.height));
@@ -560,10 +564,12 @@ async function toCompactDataUrl(blob: Blob): Promise<{ src: string; width: numbe
     c.width = w;
     c.height = h;
     const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, w, h);
+    if (!opts.alpha) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+    }
     ctx.drawImage(bmp, 0, 0, w, h);
-    return { src: c.toDataURL("image/jpeg", 0.86), width: w, height: h };
+    return { src: opts.alpha ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.86), width: w, height: h };
   } finally {
     bmp.close();
   }
@@ -642,4 +648,38 @@ export async function fetchIconSvg(icon: StockIcon, signal?: AbortSignal): Promi
   const text = await res.text();
   if (text.length > 200_000) throw new Error("Icon is too large.");
   return text;
+}
+
+/**
+ * Batch 6P: markup for a fixed list of Iconify ids (curated 3D / full-colour
+ * shelves): one batched icon-set request per prefix (<= ICON_BATCH names each),
+ * the shared 429 cooldown and the caller's cancellation. Cached per id list.
+ */
+export async function fetchIconMarkup(ids: readonly string[], signal?: AbortSignal): Promise<StockResult<StockIcon>> {
+  const valid = ids.filter((id) => /^[a-z0-9-]+:[a-z0-9-]+$/.test(id));
+  const key = `set:${valid.join(",")}`;
+  const hit = cache.get(key) as StockResult<StockIcon> | undefined;
+  if (hit) return hit;
+  try {
+    const urls = iconSetUrls(valid);
+    const sets = await Promise.all(urls.map((u) => getJson(u, signal).then(parseIconSet)));
+    const markup = new Map<string, string>();
+    sets.forEach((m, i) => {
+      const prefix = new URL(urls[i]).pathname.slice(1).replace(/\.json$/, "");
+      for (const [name, svg] of m) markup.set(`${prefix}:${name}`, svg);
+    });
+    const items: StockIcon[] = valid
+      .filter((id) => markup.has(id))
+      .map((id) => {
+        const [prefix, name] = id.split(":");
+        const label = name.replace(/-/g, " ");
+        return { id, label, set: prefix, url: `${ICONIFY_API}/${prefix}/${name}.svg`, svg: markup.get(id), credit: { provider: "iconify", title: label, creator: prefix, license: "" } };
+      });
+    const out = { items, status: "ok" as const, hasMore: false };
+    cache.set(key, out);
+    return out;
+  } catch (e) {
+    if (signal?.aborted) throw signal.reason ?? e;
+    return { items: [], status: statusOf(e), hasMore: false };
+  }
 }

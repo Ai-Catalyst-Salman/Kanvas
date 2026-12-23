@@ -311,6 +311,9 @@ export const ImageElementSchema = BaseElement.extend({
   // Batch 4F (optional): strength of the filter preset (100 when absent) and duotone
   filterIntensity: pct.optional(),
   duotone: DuotoneSchema.optional(),
+  // Batch 6P (optional): BG Remover keeps the source it replaced, for "Restore original".
+  originalSrc: z.string().min(1).optional(),
+  bgRemoved: z.boolean().optional(),
 });
 
 // ---------------------------------------------------------------- frames
@@ -364,6 +367,9 @@ export const SvgElementSchema = BaseElement.extend({
    * Absent on older documents and single-colour icons.
    */
   colors: z.array(color).max(16).optional(),
+  /** Batch 6B (optional, additive): mirror the artwork (baked into the rendered markup). */
+  flipX: z.boolean().optional(),
+  flipY: z.boolean().optional(),
 });
 
 /**

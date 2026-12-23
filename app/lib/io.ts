@@ -14,7 +14,13 @@ export type ParseResult = { ok: true; doc: EditorDocument } | { ok: false; error
 /** Image sources the document accepts (kept in sync with lib/media.ts). */
 const IMAGE_SRC = /^(data:image\/|blob:|https?:)/i;
 const DRIVE_SRC = /^\/api\/drive\/media\/[A-Za-z0-9%_.~-]+$/;
-export const isImageSrcAllowed = (src: string) => IMAGE_SRC.test(src) || DRIVE_SRC.test(src);
+/**
+ * Batch 7T: Easel's own static assets (imported Figma templates, the 3D pack):
+ * same-origin, so they work offline and never taint an export canvas.
+ * Plain path segments and an image extension only (no "..", no query).
+ */
+const STATIC_ASSET_SRC = /^\/(templates|3d)\/assets\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_-]*\.(png|jpe?g|webp)$/;
+export const isImageSrcAllowed = (src: string) => IMAGE_SRC.test(src) || DRIVE_SRC.test(src) || (STATIC_ASSET_SRC.test(src) && !src.includes(".."));
 
 /** Every image source an element carries (images, filled frames and grid slots). */
 export function elementImageSrcs(e: EditorElement): string[] {

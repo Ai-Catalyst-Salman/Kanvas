@@ -41,3 +41,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .smoke/
+
+# Batch 7T: Figma importer API cache (raw Figma JSON, never the token)
+/.figma-cache/

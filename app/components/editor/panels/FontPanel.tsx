@@ -25,7 +25,8 @@ import { browserCanLoad, checkFontFile, makeCustomFont, sanitizeFamilyName } fro
 import { newId } from "@/lib/factory";
 import { useActivePage, useEditor } from "@/store/editor";
 import { useBrand } from "@/store/brand";
-import { applyFont, applyFontStyle, applyPairing } from "../actions";
+import { applyFont, applyFontStyle, applyPairing, selectedShapeText, selectedText } from "../actions";
+import { insertAtCenter } from "./insert";
 import { SearchBox, cx } from "../ui";
 
 /**
@@ -35,7 +36,17 @@ import { SearchBox, cx } from "../ui";
  * Brand Kit and uploaded fonts; then every font. Rows render in their own face
  * and hovering / focusing one previews it on the selected text (no undo step);
  * a click commits it as one step.
+ *
+ * Batch 7F: with nothing selected the drawer still lists the whole catalogue
+ * (clicking a font adds a text box in it), and a failed manifest fetch offers
+ * Retry and retries by itself when the browser comes back online.
  */
+
+/** Apply to the selected text, or (nothing selected) add a new text box in that font: one undo step either way. */
+function pickFont(family: string, weight?: number): void {
+  if (selectedText().length || selectedShapeText().length) void applyFont(family, weight);
+  else insertAtCenter({ kind: "text", preset: "subheading", family });
+}
 
 type Tab = (typeof FONT_TABS)[number]["id"];
 
@@ -167,7 +178,7 @@ const FontRow = memo(function FontRow({ family, current, custom }: { family: str
           onBlur={() => preview(null)}
           onClick={() => {
             cancelHover();
-            void applyFont(family);
+            pickFont(family);
           }}
           className="flex h-10 min-w-0 flex-1 items-center justify-between gap-2 text-left text-[17px] leading-6"
           style={{ fontFamily: lazy ? previewStack(family) : stack }}
@@ -184,7 +195,7 @@ const FontRow = memo(function FontRow({ family, current, custom }: { family: str
             <li key={w}>
               <button
                 type="button"
-                onClick={() => void applyFont(family, w)}
+                onClick={() => pickFont(family, w)}
                 className="block w-full rounded px-2 py-1 text-left text-sm hover:bg-neutral-100"
                 style={{ fontFamily: stack, fontWeight: w }}
               >
@@ -351,7 +362,7 @@ function UploadFont() {
   );
 }
 
-function FontTab({ el }: { el: TextElement }) {
+function FontTab({ el }: { el: TextElement | null }) {
   const pages = useEditor((s) => s.doc.pages);
   const custom = useEditor((s) => s.doc.fonts);
   const recent = useEditor((s) => s.recentFonts);
@@ -369,9 +380,9 @@ function FontTab({ el }: { el: TextElement }) {
     body.addEventListener("scroll", onScroll, { passive: true });
     return () => body.removeEventListener("scroll", onScroll);
   }, []);
-  const manifest = useManifestStatus();
+  const { status: manifest, retry: retryManifest } = useManifestStatus();
 
-  const current = displayName(el.fontFamily).toLowerCase();
+  const current = el ? displayName(el.fontFamily).toLowerCase() : "";
   const customNames = useMemo(() => (custom ?? []).map((f) => f.family), [custom]);
   const available = (f: string) => !!findFont(f) || customNames.some((c) => c.toLowerCase() === f.toLowerCase());
   const inDocument = useMemo(() => {
@@ -422,7 +433,7 @@ function FontTab({ el }: { el: TextElement }) {
         <SearchBox label="Search fonts" placeholder="Try “Script” or “Open Sans”" value={query} onChange={setQuery} />
         <CategoryTabs value={tab} onChange={switchTab} />
       </div>
-      <CurrentStyle el={el} />
+      {el ? <CurrentStyle el={el} /> : <p className="text-xs text-neutral-500">Nothing selected: click a font to add a text box in it.</p>}
       <button
         type="button"
         aria-expanded={uploading}
@@ -466,7 +477,7 @@ function FontTab({ el }: { el: TextElement }) {
           ) : manifest !== "loading" ? (
             <p className="px-2 py-3 text-sm text-neutral-500">No fonts match “{query.trim()}”. Try a category such as “Serif” or “Script”.</p>
           ) : null}
-          <ManifestStatus status={manifest} />
+          <ManifestStatus status={manifest} retry={retryManifest} />
         </Section>
       </div>
     </div>
@@ -477,25 +488,43 @@ function FontTab({ el }: { el: TextElement }) {
 const ROW_PAGE = 60;
 
 type ManifestState = "loading" | "ready" | "offline";
-/** Starts the (one-time) manifest fetch and reports its state. */
-function useManifestStatus(): ManifestState {
+/**
+ * Starts the manifest fetch and reports its state. A failure is never final:
+ * Retry (or the browser coming back online) fetches again (lib/fonts resets its promise).
+ */
+function useManifestStatus(): { status: ManifestState; retry: () => void } {
   const catalogue = useFontCatalogue();
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setFailed(false);
+    setAttempt((a) => a + 1);
+  }, []);
   useEffect(() => {
     let alive = true;
     void loadFontManifest().then((ok) => alive && setFailed(!ok));
     return () => {
       alive = false;
     };
-  }, []);
-  return catalogue > 0 ? "ready" : failed ? "offline" : "loading";
+  }, [attempt]);
+  useEffect(() => {
+    if (!failed) return;
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [failed, retry]);
+  return { status: catalogue > 0 ? "ready" : failed ? "offline" : "loading", retry };
 }
 
-function ManifestStatus({ status }: { status: ManifestState }) {
+function ManifestStatus({ status, retry }: { status: ManifestState; retry: () => void }) {
   if (status === "ready") return null;
   return (
-    <p role="status" className="flex h-10 items-center px-2 text-xs text-neutral-500">
-      {status === "loading" ? "Loading more Google Fonts…" : "Showing built-in fonts. More fonts load when you’re online."}
+    <p role="status" className="flex h-10 items-center gap-2 px-2 text-xs text-neutral-500">
+      <span className="min-w-0 flex-1">{status === "loading" ? "Loading more Google Fonts…" : "Couldn’t load the Google Fonts list. Showing built-in fonts."}</span>
+      {status === "offline" && (
+        <button type="button" onClick={retry} className="h-7 shrink-0 rounded-md border border-neutral-300 px-2 font-medium text-neutral-700 hover:bg-neutral-50">
+          Retry
+        </button>
+      )}
     </p>
   );
 }
@@ -577,7 +606,7 @@ export function FontPanel() {
   // Batch 4E-3: no font CSS is loaded up front; rows fetch tiny preview subsets as they scroll into view.
   useEffect(() => () => preview(null), []); // closing the drawer ends any preview
 
-  if (!sel.length) return <p className="text-sm text-neutral-500">Select a text element to change its font.</p>;
+  if (!sel.length) return <FontTab el={null} />;
   return (
     <div className="space-y-3">
       <div role="tablist" aria-label="Font drawer" className="grid grid-cols-2 border-b border-neutral-200">

@@ -7,7 +7,7 @@ import { isActiveDuotone } from "@/lib/duotone";
 import { DuotoneDefs, DuotoneFilter } from "./DuotoneFilter";
 import { frameLayout } from "@/lib/frames";
 import { htmlToPlainText, sanitizeHtml, sanitizeSvg } from "@/lib/sanitize";
-import { applySvgPalette } from "@/lib/svgPalette";
+import { applySvgPalette, flipSvgMarkup } from "@/lib/svgPalette";
 import { useEditor } from "@/store/editor";
 import { isLineLike, linePath, textBoxOf } from "@/lib/shapes";
 import { defaultShapeText } from "@/lib/shapeStyle";
@@ -416,10 +416,24 @@ function ShapeTextLayer({ el, interactive, editing }: { el: ShapeElement; intera
 
 // ---------------------------------------------------------------- svg / path / image
 
+const svgCache = new Map<string, string>();
+/** Recoloured + flipped + sanitized artwork, memoised across elements and re-renders (bounded). */
+export function renderedSvgMarkup(markup: string, colors: readonly string[] | undefined, flipX?: boolean, flipY?: boolean): string {
+  const key = `${flipX ? 1 : 0}${flipY ? 1 : 0}|${colors?.join(",") ?? ""}|${markup}`;
+  let out = svgCache.get(key);
+  if (out === undefined) {
+    out = sanitizeSvg(flipSvgMarkup(applySvgPalette(markup, colors), flipX, flipY)) ?? "";
+    if (svgCache.size >= 300) svgCache.delete(svgCache.keys().next().value!);
+    svgCache.set(key, out);
+  }
+  return out;
+}
+
 function SvgView({ el }: { el: SvgElement }) {
   // Markup is sanitized on the way in; sanitize again at render as defence in depth.
   // Batch 4E-1: palette overrides are applied first (strict hex only), then sanitized.
-  const markup = useMemo(() => sanitizeSvg(applySvgPalette(el.markup, el.colors)) ?? "", [el.markup, el.colors]);
+  // Batch 6B: flips are baked into the markup; the result is cached so moves / resizes never re-parse.
+  const markup = useMemo(() => renderedSvgMarkup(el.markup, el.colors, el.flipX, el.flipY), [el.markup, el.colors, el.flipX, el.flipY]);
   return (
     <div
       className="easel-svg h-full w-full"

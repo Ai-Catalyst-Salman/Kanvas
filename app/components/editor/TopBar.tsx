@@ -10,6 +10,7 @@ import { ResizePopover } from "./ResizePopover";
 import { AddGuidesDialog } from "./AddGuidesDialog";
 import { confirmReplace, exportDocumentJson, importDocumentFromFile } from "./docActions";
 import { AccountBadge, SaveStatus, useDriveFileItems } from "./drive/DriveUI";
+import { openSaveTemplateDialog } from "@/store/savedTemplates";
 import { goHome } from "../home/homeActions";
 import { newDesign } from "./drive/driveRuntime";
 import { useDrive } from "@/store/drive";
@@ -160,6 +161,7 @@ export function TopBar() {
               { label: "New poster (1414×2000)", onSelect: () => startNew(1414, 2000) },
               "divider",
               ...driveItems,
+              { label: "Save as template…", onSelect: () => openSaveTemplateDialog() },
               "divider",
               { label: "Find and replace", hint: "Ctrl+F", onSelect: () => useEditor.getState().openFind("find") },
               "divider",

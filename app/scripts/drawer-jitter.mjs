@@ -6,7 +6,25 @@ import { chromium } from "@playwright/test";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
-const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
+const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+// Batch 6P: hermetic stock fixtures (no real Pixabay / Iconify calls): Pixabay "configured", proxy images, icon sets.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
+await ctx.route((u) => u.pathname === "/api/stock/pixabay", (route) => {
+  const sp = new URL(route.request().url()).searchParams;
+  const per = Number(sp.get("per_page") ?? 24);
+  const page = Number(sp.get("page") ?? 1);
+  const hits = sp.get("probe") ? [] : Array.from({ length: per }, (_, i) => ({ id: page * 1000 + i + 1, pageURL: "https://pixabay.com/", type: "illustration", tags: `fixture ${i}`, previewURL: `https://cdn.pixabay.com/x-${i}_150.png`, webformatURL: `https://cdn.pixabay.com/x-${i}_640.png`, largeImageURL: `https://cdn.pixabay.com/x-${i}_1280.png`, width: 640, height: 480, user: "Kai", userProfileURL: "" }));
+  return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ configured: true, totalHits: 100, hits }) });
+});
+await ctx.route((u) => u.pathname === "/api/stock/proxy", (route) => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
+await ctx.route("https://api.iconify.design/**", (route) => {
+  const url = new URL(route.request().url());
+  if (url.pathname === "/search") return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ icons: [], total: 0 }) });
+  const prefix = url.pathname.slice(1).replace(/\.json$/, "");
+  const icons = Object.fromEntries((url.searchParams.get("icons") ?? "").split(",").filter(Boolean).map((n) => [n, { body: '<path fill="#ffb02e" d="M2 2h20v20H2z"/>' }]));
+  return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ prefix, width: 24, height: 24, icons }) });
+});
+const page = await ctx.newPage();
 await page.goto(BASE);
 await page.evaluate(() => localStorage.clear());
 await page.reload();
@@ -76,6 +94,8 @@ async function sample(action, label, ms = 700) {
 }
 
 const tab = (name) => page.getByRole("tab", { name });
+const tplPanel = () => page.getByRole("tabpanel", { name: "Templates" });
+const fontPanel = () => page.locator("#rail-panel");
 const steps = [
   ["close Elements", () => tab("Elements").click()],
   ["open Elements", () => tab("Elements").click()],
@@ -105,8 +125,77 @@ const steps = [
     [`back ${name} -> Shapes`, () => elPanel().getByRole("button", { name: "Back to Shapes", exact: true }).click()],
   ]),
   ["back Shapes (6S)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  // Batch 6B: Graphics carousels (paging), each section's See all grid, its style chips, the Filters popover and Back to Graphics.
+  ["open Graphics (6B)", () => elTile("Graphics").click()],
+  ["Graphics next page", () => elPanel().getByRole("button", { name: "Next page of Featured & Recommended", exact: true }).click()],
+  ["Graphics previous page", () => elPanel().getByRole("button", { name: "Previous page of Featured & Recommended", exact: true }).click()],
+  ...["Featured & Recommended", "Lines & Dividers", "Arrows & Pointers", "Badges & Ribbons", "Abstract & Organic Blobs", "Geometric & Patterns", "Floral & Botanical", "Event & Celebration", "Business & Infographic", "Social & UI Elements", "Hand-drawn & Doodles", "Decorative Borders & Corners + Stickers & Reactions"].flatMap((name) => [
+    [`See all ${name}`, () => elPanel().getByRole("button", { name: `See all ${name}`, exact: true }).click()],
+    ...["Hand-drawn", "All"].map((v) => [`${name} chip ${v}`, () => elPanel().getByRole("tablist", { name: `${name} styles` }).getByRole("tab", { name: v, exact: true }).click()]),
+    [`back ${name} -> Graphics`, () => elPanel().getByRole("button", { name: "Back to Graphics", exact: true }).click()],
+  ]),
+  ["Graphics filters open", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
+  ["Graphics filter Hand-drawn", () => page.getByRole("dialog", { name: "Element filters" }).getByRole("radiogroup", { name: "Style" }).getByRole("radio", { name: "Hand-drawn" }).click()],
+  ["Graphics filters clear all", () => page.getByRole("dialog", { name: "Element filters" }).getByRole("button", { name: "Clear all" }).click()],
+  ["Graphics filters close", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
+  ["back Graphics (6B)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  // Batch 6P: Pixabay + Iconify studio shelves (paging, See all, back), Photos carousels, Editor's choice, See all.
+  ["open Graphics (6P)", () => elTile("Graphics").click()],
+  ["Studio shelf next page", () => elPanel().getByRole("button", { name: "Next page of Trending Illustrations", exact: true }).click()],
+  ["Studio shelf previous page", () => elPanel().getByRole("button", { name: "Previous page of Trending Illustrations", exact: true }).click()],
+  ["See all Watercolor & Floral", () => elPanel().getByRole("button", { name: "See all Watercolor & Floral", exact: true }).click()],
+  ["back Watercolor -> Graphics", () => elPanel().getByRole("button", { name: "Back to Graphics", exact: true }).click()],
+  ["See all 3D Glossy Graphics", () => elPanel().getByRole("button", { name: "See all 3D Glossy Graphics", exact: true }).click()],
+  ["back 3D Glossy -> Graphics", () => elPanel().getByRole("button", { name: "Back to Graphics", exact: true }).click()],
+  ["back Graphics (6P)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  ["open Photos (6P)", () => elTile("Photos").click()],
+  ["Photos See all Nature", () => elPanel().getByRole("button", { name: "See all Nature", exact: true }).click()],
+  ["back Nature -> Photos", () => elPanel().getByRole("button", { name: "Back to Photos", exact: true }).click()],
+  ["Photos Editor's choice on", () => elPanel().getByRole("button", { name: "Editor's choice" }).click()],
+  ["Photos Editor's choice off", () => elPanel().getByRole("button", { name: "Editor's choice" }).click()],
+  ["back Photos (6P)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
   ["filters open", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
   ["filters close", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
+  // Batch 7T: Elements › 3D (lazy pack index, reserved tiles), its "See all" grid and back.
+  ["open Graphics (7T)", () => elTile("Graphics").click()],
+  ["Graphics > See all 3D (7T)", () => elPanel().getByRole("button", { name: "See all 3D", exact: true }).click()],
+  ["3D See all Business 3D Icon Pack", () => elPanel().getByRole("button", { name: "See all Business 3D Icon Pack", exact: true }).click()],
+  ["3D chip All", () => elPanel().getByRole("tablist", { name: "3D collections" }).getByRole("tab", { name: "All", exact: true }).click()],
+  ["back 3D -> Graphics (7T)", () => elPanel().getByRole("button", { name: "Back to Graphics", exact: true }).click()],
+  ["back Graphics (7T)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  // Batch 7T: Templates carousels (Next / Previous), "See all" with its sticky back header, chips and the Saved tab.
+  ["switch -> Templates (7T)", () => tab("Templates").click()],
+  ["Templates next Business", () => tplPanel().getByRole("button", { name: "Next Business", exact: true }).click()],
+  ["Templates previous Business", () => tplPanel().getByRole("button", { name: "Previous Business", exact: true }).click()],
+  ...["Events & Wedding", "Social Media", "Presentations", "Business"].flatMap((name) => [
+    [`Templates See all ${name}`, () => tplPanel().getByRole("button", { name: `See all ${name}`, exact: true }).click()],
+    [`Templates back from ${name}`, () => tplPanel().getByRole("button", { name: "Back to Templates", exact: true }).click()],
+  ]),
+  ["Templates chip Presentations", () => tplPanel().getByRole("button", { name: "Presentations", exact: true }).click()],
+  ["Templates chip Brand / Saved", () => tplPanel().getByRole("button", { name: "Brand / Saved", exact: true }).click()],
+  ["Templates chip All", () => tplPanel().getByRole("button", { name: "All", exact: true }).click()],
+  ["switch -> Elements (7T)", () => tab("Elements").click()],
+  // Batch 7F: the Font drawer (full catalogue): open, category filter, search, scroll the list, nothing selected (browse), close.
+  [null, async () => {
+    await tab("Text").click();
+    await page.getByRole("button", { name: "Add a heading" }).click();
+    await page.waitForTimeout(300);
+  }],
+  ["open Font drawer (7F)", () => page.getByRole("button", { name: /^Toggle font selector, current font: / }).click()],
+  [null, () => page.locator("[data-font-list-total]").first().waitFor()],
+  ["Font category Serif", () => fontPanel().getByRole("tablist", { name: "Font categories" }).getByRole("tab", { name: "Serif", exact: true }).click()],
+  ["Font category All", () => fontPanel().getByRole("tablist", { name: "Font categories" }).getByRole("tab", { name: "All", exact: true }).click()],
+  // Typed like a user (key events): the browse sections giving way to Results is input-driven, as CLS defines it
+  // (Playwright's fill() sets the value without key events, so the browser would not attribute that change to input).
+  [null, () => fontPanel().getByRole("searchbox", { name: "Search fonts" }).focus()],
+  ["Font search", () => page.keyboard.type("mono")],
+  ["Font search cleared", async () => {
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Backspace");
+  }],
+  ["Font list scroll", () => page.locator("#rail-panel [data-rail-body]").evaluate((n) => n.scrollBy(0, 2400))],
+  ["Font drawer, nothing selected (browse)", () => page.locator("#canvas").click({ position: { x: 5, y: 300 } })],
+  ["Font drawer -> Text panel", () => tab("Text").click()],
   // Setup (not measured): rulers on, so the ruler rect is tracked too.
   [null, async () => {
     await page.locator("#canvas").click({ position: { x: 5, y: 300 } });

@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  CloudUpload,
   ChevronDown,
   Download,
   Eye,
@@ -34,7 +35,8 @@ import { importDocumentFromFile } from "./docActions";
 import { useDrive } from "@/store/drive";
 import { viewUrl } from "@/lib/drive/config";
 import { describeDriveError, type DrivePermission } from "@/lib/drive/client";
-import { EMAIL, addPerson, ensureSavedForSharing, listPermissions, removePermission, setLinkAccess } from "./drive/driveRuntime";
+import { EMAIL, addPerson, ensureSavedForSharing, listPermissions, removePermission, saveExportToDrive, setLinkAccess } from "./drive/driveRuntime";
+import { driveFileUrl, type DriveExportKind } from "@/lib/drive/config";
 
 /**
  * Share popover + Download panel (parity spec batch 4 §2–3, §5.1–5.2).
@@ -574,14 +576,19 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
+  const [driveLink, setDriveLink] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  // Batch 7E: PPTX / PDF / PNG can also be saved to Google Drive as real files (the editable project keeps auto-saving separately).
+  const signedIn = useDrive((s) => s.status === "signedIn");
+  const toDrive = signedIn && (format === "pptx" || format === "pdf" || format === "png");
 
   // Keep the selection valid when pages are added/removed while open.
   const validPages = useMemo(() => pages.filter((i) => i < pageCount), [pages, pageCount]);
 
-  const run = async () => {
+  const run = async (target: "download" | "drive" = "download") => {
     setError(null);
     setDoneMsg(null);
+    setDriveLink(null);
     const ctrl = new AbortController();
     abort.current = ctrl;
     onBusy(true);
@@ -602,10 +609,18 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
         },
         { onProgress: setProgress, signal: ctrl.signal },
       );
-      downloadBlob(res.filename, res.blob);
-      setDoneMsg(`Downloaded ${res.filename} (${formatBytes(res.blob.size)})`);
+      if (target === "drive") {
+        const kind: DriveExportKind = /\.zip$/i.test(res.filename) ? "zip" : (format as DriveExportKind);
+        setProgress({ done: 1, total: 1, label: "Saving to Google Drive…" });
+        const file = await saveExportToDrive({ filename: res.filename, kind, content: res.blob });
+        setDoneMsg(`Saved ${file.name} to Google Drive (${formatBytes(res.blob.size)})`);
+        setDriveLink(driveFileUrl(file.id));
+      } else {
+        downloadBlob(res.filename, res.blob);
+        setDoneMsg(`Downloaded ${res.filename} (${formatBytes(res.blob.size)})`);
+      }
     } catch (e) {
-      if ((e as Error).name !== "AbortError") setError((e as Error).message || "Export failed.");
+      if ((e as Error).name !== "AbortError") setError(target === "drive" ? describeDriveError(e) : (e as Error).message || "Export failed.");
     } finally {
       setProgress(null);
       abort.current = null;
@@ -702,6 +717,14 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
         {doneMsg && (
           <p role="status" className="text-sm text-emerald-700">
             {doneMsg}
+            {driveLink && (
+              <>
+                {" "}
+                <a href={driveLink} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+                  Open in Google Drive
+                </a>
+              </>
+            )}
           </p>
         )}
       </form>
@@ -736,6 +759,17 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
             className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
           >
             <Download size={16} /> Download
+          </button>
+        )}
+        {toDrive && !busy && (
+          <button
+            type="button"
+            disabled={validPages.length === 0}
+            onClick={() => void run("drive")}
+            title={`Saves a real .${format} file to Google Drive (Easel Designs). Your editable Easel design keeps saving there too.`}
+            className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50"
+          >
+            <CloudUpload size={16} /> Save to Google Drive
           </button>
         )}
       </div>

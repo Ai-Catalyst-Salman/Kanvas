@@ -32,7 +32,22 @@ export const DESIGN_MIME = "application/vnd.easel.design+json";
 export const SETTINGS_MIME = "application/json";
 
 /** appProperties.easel values: how Easel finds its own files without broader scopes. */
-export type EaselRole = "root" | "uploads" | "system" | "folder" | "design" | "media" | "settings";
+export type EaselRole = "root" | "uploads" | "system" | "folder" | "design" | "media" | "settings" | "templates" | "template" | "export";
+
+/** Batch 7E: exported files saved to Drive keep their real type, so Drive / Slides / PowerPoint open them natively. */
+export const EXPORT_MIME = {
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  zip: "application/zip",
+} as const;
+export type DriveExportKind = keyof typeof EXPORT_MIME;
+/** Drive's own page for a file (opens the PPTX in Slides / the PDF in the viewer). */
+export const driveFileUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+
+/** Batch 7T: saved / brand templates live in `Easel Designs/.easel/templates/` (created on first save). */
+export const TEMPLATES_FOLDER_NAME = "templates";
 
 /** User-level settings files kept in `Easel Designs/.easel/`. */
 export const SETTINGS_FILES = {

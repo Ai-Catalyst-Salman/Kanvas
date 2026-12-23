@@ -1,0 +1,55 @@
+{
+ "version": 1,
+ "generated": "2026-12-23",
+ "sources": [
+  {
+   "fileKey": "f26HXiMHYz2uUbMuNnR2ds",
+   "title": "Business 3D Icon Pack",
+   "category": "Business 3D",
+   "target": "elements_3d",
+   "status": "ok",
+   "discovered": 20,
+   "imported": 20,
+   "notes": []
+  },
+  {
+   "fileKey": "hbS6JolgiQvslkLZWY6Qyz",
+   "title": "Wedding Invitation Kit",
+   "category": "Events & Wedding",
+   "target": "templates_single",
+   "status": "pending",
+   "discovered": 18,
+   "imported": 0,
+   "notes": [
+    "Figma rate limit (plan tier starter); retry after 2026-12-28 with --source hbS6JolgiQvslkLZWY6Qyz"
+   ]
+  },
+  {
+   "fileKey": "ofDlduUPN4NXZ1UPnoDfOn",
+   "title": "Instagram Posts Bundle",
+   "category": "Social Media",
+   "target": "templates_single",
+   "status": "pending",
+   "discovered": 51,
+   "imported": 0,
+   "notes": [
+    "2 odd-size helper frame(s) skipped",
+    "Figma rate limit (plan tier starter); retry after 2026-12-28 with --source ofDlduUPN4NXZ1UPnoDfOn"
+   ]
+  },
+  {
+   "fileKey": "tIWVA6E1AXmtZaVYUDQ2pM",
+   "title": "Funded Pitch Decks",
+   "category": "Presentations",
+   "target": "templates_deck",
+   "status": "pending",
+   "discovered": 1453,
+   "imported": 0,
+   "notes": [
+    "1444 flat screenshot slide(s) skipped (no editable layers)",
+    "Figma rate limit (plan tier starter); retry after 2026-12-28 with --source tIWVA6E1AXmtZaVYUDQ2pM"
+   ]
+  }
+ ],
+ "templates": []
+}

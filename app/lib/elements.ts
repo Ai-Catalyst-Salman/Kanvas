@@ -14,7 +14,9 @@
 import * as z from "zod";
 import { SHAPE_PRESETS, SHAPE_SECTIONS, type ShapePreset, type ShapeVariant } from "./shapes";
 import { GRAPHIC_CATEGORIES, GRAPHICS, STICKERS } from "./graphics";
+import { FEATURED_SECTION, GRAPHIC_SECTIONS, graphicsManifest, type LibGraphic } from "./graphicsLibrary";
 import { FRAME_MASKS } from "./frames";
+import { threeDManifest, type ThreeDItem } from "./threeDLibrary";
 import { TABLE_PRESETS } from "./table";
 import { GRID_LAYOUTS, gridLabel } from "./grid";
 import { CHART_CATEGORIES } from "./chart";
@@ -93,10 +95,11 @@ export const ELEMENT_CATEGORIES: readonly ElementCategory[] = [
     label: "Graphics",
     status: "ready",
     batch: "6B",
-    blurb: "Illustrations, badges, arrows, ribbons, stickers and icons.",
-    chips: [...GRAPHIC_CATEGORIES.map((c) => chip(c.label, c.id)), chip("Stickers"), chip("Icons")],
-    planned: ["Illustration packs", "Hand-drawn doodles", "Isometric scenes"],
-    keywords: "graphic illustration vector icon sticker badge clipart",
+    blurb: "Dividers, arrows, badges, blobs, patterns, florals, celebration, infographics, UI, doodles, borders, stickers and icons.",
+    // Batch 6B: the 12 library sections (each a carousel with its own "See all"), then Stickers and Icons.
+    chips: [...GRAPHIC_SECTIONS.map((sec) => chip(sec.label, sec.id)), chip("Stickers"), chip("Icons")],
+    planned: [],
+    keywords: "graphic illustration vector icon sticker badge clipart doodle hand drawn mandala floral wedding confetti divider",
   },
   {
     id: "photos",
@@ -121,12 +124,13 @@ export const ELEMENT_CATEGORIES: readonly ElementCategory[] = [
   {
     id: "3d",
     label: "3D",
-    status: "planned",
+    // Batch 7T: the imported Business 3D Icon Pack (lazy /3d/3d-v1.json).
+    status: "ready",
     batch: "6C",
-    blurb: "3D objects and scenes, rendered as crisp vectors.",
-    chips: [],
-    planned: ["3D shapes", "3D icons", "3D characters"],
-    keywords: "3d three dimensional object render isometric",
+    blurb: "3D icons and objects, rendered as crisp transparent images.",
+    chips: [chip("Business 3D", "business-3d-icon-pack")],
+    planned: ["3D shapes", "3D characters"],
+    keywords: "3d three dimensional object render isometric icon",
   },
   {
     id: "forms",
@@ -278,7 +282,7 @@ export function categoryOfKey(key: string): CategoryId | null {
   const item = catalogItem(key);
   if (item) return item.category;
   const prefix = key.slice(0, key.indexOf(":"));
-  return prefix === "photo" ? "photos" : prefix === "icon" || prefix === "iconify" ? "graphics" : null;
+  return prefix === "photo" ? "photos" : prefix === "icon" || prefix === "iconify" || prefix === "gfx" ? "graphics" : prefix === "3d" ? "3d" : null;
 }
 
 /** Keys shown in a parent drill-down's scoped strips: the parent's own items and its nested categories'. */
@@ -384,7 +388,7 @@ export function orientationOf(w: number, h: number): Exclude<Orientation, "all">
 
 // ---------------------------------------------------------------- catalogue items
 
-export type ItemKind = "shape" | "graphic" | "sticker" | "frame" | "table" | "grid" | "chart";
+export type ItemKind = "shape" | "graphic" | "libgraphic" | "sticker" | "frame" | "table" | "grid" | "chart" | "model3d";
 
 export interface ElementItem {
   /** Same key as "Recently used" (`graphic:rocket`, `chart:pie:classic`…). */
@@ -461,6 +465,49 @@ function shapeItem(p: ShapePreset): ElementItem {
 }
 
 const GRAPHIC_COLLECTION = Object.fromEntries(GRAPHIC_CATEGORIES.map((c) => [c.id, c.label])) as Record<string, string>;
+/** Batch 6B: the built-in (4E-1) artwork's place among the library sections. */
+const LEGACY_SECTION: Record<string, string> = { illustrations: FEATURED_SECTION, badges: "badges", ribbons: "badges", arrows: "arrows", dividers: "lines", decorative: "abstract" };
+const STYLE_SET = new Set<string>(STYLES);
+const SECTION_LABEL = Object.fromEntries(GRAPHIC_SECTIONS.map((s) => [s.id, s.label])) as Record<string, string>;
+
+/** Batch 6B: a library graphic (manifest entry) as a catalogue item. */
+export function libGraphicItem(g: LibGraphic): ElementItem {
+  const styles = g.st.filter((x): x is Exclude<ElementStyle, "all"> => STYLE_SET.has(x) && x !== "all");
+  return {
+    key: `gfx:${g.id}`,
+    kind: "libgraphic",
+    ref: g.id,
+    title: g.n,
+    label: g.n,
+    category: "graphics",
+    collection: SECTION_LABEL[g.s] ?? g.s,
+    chip: g.s,
+    tags: uniq([...words(g.t), ...styles.filter((x) => x === "hand-drawn" || x === "gradient")]).filter((t) => t.length > 1),
+    colors: g.c,
+    orientation: orientationOf(g.w, g.h),
+    styles: styles.length ? styles : ["flat"],
+    motion: "static",
+  };
+}
+
+/** Batch 7T: a 3D pack entry as a catalogue item. */
+export function threeDItemToElement(i: ThreeDItem): ElementItem {
+  return {
+    key: `3d:${i.id}`,
+    kind: "model3d",
+    ref: i.id,
+    title: i.n,
+    label: `${i.n} 3D`,
+    category: "3d",
+    collection: "Business 3D",
+    chip: i.pack,
+    tags: uniq([...words(i.t), ...words(i.n), "3d"]).filter((t) => t.length > 1),
+    colors: [],
+    orientation: orientationOf(i.w, i.h),
+    styles: ["gradient"],
+    motion: "static",
+  };
+}
 
 function buildCatalog(): ElementItem[] {
   const items: ElementItem[] = [];
@@ -475,7 +522,7 @@ function buildCatalog(): ElementItem[] {
       label: g.name,
       category: "graphics",
       collection: GRAPHIC_COLLECTION[g.category] ?? g.category,
-      chip: g.category,
+      chip: LEGACY_SECTION[g.category] ?? g.category,
       tags: uniq(words(g.tags)),
       colors,
       orientation: orientationOf(g.w, g.h),
@@ -576,15 +623,25 @@ function buildCatalog(): ElementItem[] {
       motion: "static",
     });
   }
+  // Batch 6B: the library once its manifest has been fetched (Graphics opened, or a search needed it).
+  const lib = graphicsManifest();
+  if (lib) for (const g of lib.items) items.push(libGraphicItem(g));
+  // Batch 7T: the 3D pack once its index has been fetched (Elements › 3D opened).
+  const d3 = threeDManifest();
+  if (d3) for (const i of d3.items) items.push(threeDItemToElement(i));
   return items;
 }
 
 let catalog: ElementItem[] | null = null;
 let byKey: Map<string, ElementItem> | null = null;
+let catalogLib: unknown = null;
+let catalog3d: unknown = null;
 
 /** Every browsable Easel element (built once, lazily). */
 export function elementCatalog(): ElementItem[] {
-  if (!catalog) {
+  if (!catalog || catalogLib !== graphicsManifest() || catalog3d !== threeDManifest()) {
+    catalogLib = graphicsManifest();
+    catalog3d = threeDManifest();
     catalog = buildCatalog();
     byKey = new Map(catalog.map((i) => [i.key, i]));
   }
@@ -635,6 +692,23 @@ export interface CatalogQuery {
   like?: string | null;
 }
 
+/** Batch 6B: Graphics › Featured is a curated view (its own items plus the manifest's picks). */
+function inChip(i: ElementItem, chip: string): boolean {
+  if (i.chip === chip) return true;
+  if (chip !== FEATURED_SECTION || i.kind !== "libgraphic") return false;
+  return featuredIds().has(i.ref);
+}
+let featuredFor: unknown = null;
+let featuredSet = new Set<string>();
+function featuredIds(): Set<string> {
+  const m = graphicsManifest();
+  if (featuredFor !== m) {
+    featuredFor = m;
+    featuredSet = new Set(m?.featured ?? []);
+  }
+  return featuredSet;
+}
+
 export function searchCatalog(q: CatalogQuery, items: ElementItem[] = elementCatalog()): ElementItem[] {
   const f = q.filters ?? DEFAULT_FILTERS;
   let list = items;
@@ -643,7 +717,7 @@ export function searchCatalog(q: CatalogQuery, items: ElementItem[] = elementCat
     list = seed ? moreLike(seed, items) : [];
   }
   return list.filter(
-    (i) => (!q.category || i.category === q.category) && (!q.chip || q.chip === "all" || i.chip === q.chip) && matchesQuery(i, q.query ?? "", !!q.chip && q.chip !== "all") && matchesFilters(i, f),
+    (i) => (!q.category || i.category === q.category) && (!q.chip || q.chip === "all" || inChip(i, q.chip)) && matchesQuery(i, q.query ?? "", !!q.chip && q.chip !== "all") && matchesFilters(i, f),
   );
 }
 

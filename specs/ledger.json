@@ -499,7 +499,9 @@
       "deps": [
         "canvas.select_transform"
       ],
-      "status": "todo"
+      "status": "done",
+      "notes": "Custom right-click menu (components/editor/ContextMenu.tsx, lib/contextMenu.ts): copy/paste/duplicate/delete, layer order, group/ungroup, lock, align, copy style; viewport-clamped. Verified: smoke context-menu checks (5B section). Ledger synced in B7T after re-verifying the code.",
+      "milestone": "B5B"
     },
     {
       "id": "canvas.clipboard",
@@ -669,7 +671,9 @@
       "deps": [
         "pages.strip"
       ],
-      "status": "todo"
+      "status": "done",
+      "notes": "Bottom-bar 'Grid view' region (components/editor/GridView.tsx): add, duplicate, delete, drag-reorder, Esc to close. Verified: smoke E10. Ledger synced in B7T after re-verifying the code.",
+      "milestone": "B4A"
     },
     {
       "id": "pages.resize",
@@ -750,7 +754,9 @@
       "deps": [
         "backend.db"
       ],
-      "status": "todo"
+      "status": "done",
+      "notes": "Element/page-anchored comment threads (CommentCard, CanvasOverlays pins, top-bar 'View all comments' badge, resolve/reply); stored in the document (Page.comments, schemaVersion 1). Local single-user: no backend, mentions or notifications. Verified: tests/batch4a.test.ts, smoke E7. Ledger synced in B7T after re-verifying the code.",
+      "milestone": "B4A"
     },
     {
       "id": "collab.share",
@@ -2493,7 +2499,9 @@
         "photo tiles try thumbnail (CORS) → thumbnail (no CORS) → full image, then show 'Preview unavailable' instead of a broken image",
         "browsing / searching / retrying add 0 undo steps; inserts unchanged (1 step)"
       ],
-      "deps": ["elements.search_filters"],
+      "deps": [
+        "elements.search_filters"
+      ],
       "status": "done",
       "batch": "B0"
     },
@@ -2510,7 +2518,11 @@
         "search keeps cross-category results and jump chips for all 14 categories (nested chips read 'Parent ›')",
         "recents (easel:recents:v1), stars (easel:element-stars:v1 + .easel/starred-elements.json) and item keys unchanged; browsing / navigation 0 undo steps; CLS 0 for every parent, nested See all, filter toggle and back"
       ],
-      "deps": ["elements.shell", "elements.search_filters", "elements.drilldown"],
+      "deps": [
+        "elements.shell",
+        "elements.search_filters",
+        "elements.drilldown"
+      ],
       "status": "done",
       "batch": "B6R"
     },
@@ -2528,9 +2540,54 @@
         "Line toolbar: colour, style + weight 1–24, 9 start / end caps, straight / elbow / curved, draggable endpoints, centred label",
         "right-click Copy style for shapes and lines (1 step) and Download selection for a shape or line; SVG / PNG / PPTX keep shapes and lines exact; schemaVersion 1 (additive fields only)"
       ],
-      "deps": ["elements.hierarchy", "elements.drilldown", "elements.search_filters"],
+      "deps": [
+        "elements.hierarchy",
+        "elements.drilldown",
+        "elements.search_filters"
+      ],
       "status": "done",
       "batch": "B6S"
+    },
+    {
+      "id": "elements.graphics_deep",
+      "family": "panels",
+      "title": "Elements › Graphics at Canva-Pro depth: 330 original multi-colour SVGs in 12 sections (static manifest + lazy packs), carousels + See all, filters, 5-slot recolouring with reset / flip, Copy style / Download selection, exact exports",
+      "priority": "P1",
+      "evidence": "specs/parity/batch6B-graphics-deep.md; live capture specs/parity/elements-capture-6B-graphics.json (structure only)",
+      "acceptance": [
+        "public/graphics/graphics-v1.json (metadata) + packs/<section>.json (bodies), fetched only when Graphics or a search needs them; no artwork in the JS bundle",
+        "12 sections × 25+ (Featured & Recommended … Decorative Borders & Corners + Stickers & Reactions); every SVG sanitised with 1–5 hex slots; Hand-drawn and Gradient styles populated",
+        "Graphics drill-down: scoped Recently used / Starred, nested 3D + Animations, 12 section carousels + Stickers (Previous / Next, See all), Icons (built-in + live Iconify tinted by the colour filter)",
+        "See all: sticky 'Back to Graphics', scoped search, section + style chips, 24-at-a-time pre-sized grid, '…' menu (tags, Star / Unstar, See more like this)",
+        "toolbar: up to 5 colour slots with Document / Brand Kit / Default / custom / hex picker, Reset colours, Flip; each commit or reset = 1 undo step; overrides non-destructive (colors), memoised render",
+        "Copy style copies overrides, opacity, flip and animation; right-click Download selection; SVG / PNG / JPG / PDF / GIF / PPTX export the recoloured, flipped graphic offline; schemaVersion 1 (flipX / flipY optional)"
+      ],
+      "deps": [
+        "elements.hierarchy",
+        "elements.drilldown",
+        "elements.search_filters"
+      ],
+      "status": "done",
+      "batch": "B6B"
+    },
+    {
+      "id": "elements.media_studio",
+      "family": "panels",
+      "title": "Studio-grade media: Pixabay server proxy (24 h cache, SSRF-safe), Pixabay illustration / vector / photo shelves, Iconify 3D + full-colour designer shelves, lazy in-browser BG Remover with Restore original",
+      "priority": "P1",
+      "evidence": "specs/parity/batch6P-pixabay-iconify-bgremover.md",
+      "acceptance": [
+        "GET /api/stock/pixabay: key server-only, allowlisted params, SafeSearch, 24 h LRU (500 keys) + Cache-Control, 429 forwarded and never cached, configured:false when unset",
+        "GET /api/stock/proxy: https pixabay.com / cdn.pixabay.com only, redirects re-validated, image MIME (no SVG), <= 15 MB; inserts embed data URLs (no hotlinks)",
+        "Graphics: 9 Pixabay shelves + 3 Iconify designer shelves lead, 'Powered by Pixabay', 6B library kept under 'Basic Vectors (Offline)'; Photos: 7 Pixabay carousels, Editor's choice, orientation / colour filters, Load more, Openverse + curated fallback",
+        "BG Remover: dynamic import only on click, progress + Cancel, 1 undo step (originalSrc kept), Restore original 1 step, transparent PNG export keeps alpha; schemaVersion 1 (originalSrc / bgRemoved optional)"
+      ],
+      "deps": [
+        "elements.graphics_deep",
+        "elements.drilldown"
+      ],
+      "status": "done",
+      "batch": "B6P"
     }
   ],
   "unknowns": [
@@ -2971,7 +3028,9 @@
         "node scripts/smoke.mjs http://localhost:3101 twice in a row (464/464 both: + J6b batched icon markup, J6c 429 busy + Retry, J6d abort storm, end-of-run unhandled-rejection check)",
         "live check against the real Openverse / Iconify APIs on the production build: 0 ORB-blocked loads (was 384), 0 unhandled rejections, 0 page errors"
       ],
-      "obligations": ["stock.stability"],
+      "obligations": [
+        "stock.stability"
+      ],
       "not_done": [
         "the reported 'AbortError: signal is aborted without reason' did not reproduce in a clean Chrome profile (dev + prod, mocked-slow and live, ~30 aborts); cancellation was hardened and is now guarded by unit tests and smoke J6d",
         "the Elements landing mount still costs ~80 ms of React render in production (no long task over 206 ms); deferring below-the-fold sections is left for the 6B CatalogGrid work so CLS stays 0"
@@ -2992,7 +3051,9 @@
         "node scripts/smoke.mjs http://localhost:3102 twice in a row (466/466 both: N1/T1 clean 3 × 3 landing, N8 scoped recents, T6b dropdown stars, T10 all 14 categories via parent and search)",
         "Elements open (production, 7 runs, median): click-to-frame 42.2 → 6.7 ms, largest task 26.9 → 16.8 ms, panel DOM nodes 1254 → 218, long tasks 0"
       ],
-      "obligations": ["elements.hierarchy"],
+      "obligations": [
+        "elements.hierarchy"
+      ],
       "not_done": [
         "port 3101 was held by a 'next start -p 3101' server this session did not start (left running); smoke, jitter and the after-measurement ran on 3102",
         "nested categories still open the 6A 'Coming in Batch 6x' states (3D, Animations: 6C; Mockups: 6D; Sheets, Forms: 6E); their parent sections preview them with a card rather than item carousels",
@@ -3015,11 +3076,110 @@
         "node scripts/smoke.mjs http://localhost:3101 twice in a row (474/474 both, 0 console errors, 0 unhandled rejections: S1–S7 Shapes → See all → insert → text → fill + dash + rounding → switcher undo / redo → line ends + elbow → Download selection → SVG + PNG)",
         "Elements open (production, 7 runs): median 8.6 ms (one 19 ms outlier; budget < 15 ms); Shapes drill-down median 12.1 ms"
       ],
-      "obligations": ["elements.shapes_deep"],
+      "obligations": [
+        "elements.shapes_deep"
+      ],
       "not_done": [
         "Canva's shape / line toolbars were not captured live (selecting a shape would touch the user's design); toolbar behaviour follows the batch brief",
         "JPG, PDF and GIF share the PNG renderer and were not pixel-checked separately in 6S",
         "PPTX exports library shapes, rounded triangles / diamonds and non-flat or labelled lines as exact pictures (not editable PowerPoint shapes)"
+      ]
+    },
+    "B6B": {
+      "title": "Batch 6B: Elements › Graphics at Canva-Pro depth (330 original multi-colour SVGs, 12 sections via static manifest + lazy packs, carousels, See all, filters, 5-slot recolouring, Copy style, Download selection, exports)",
+      "completed": "2026-12-22",
+      "spec": "specs/parity/batch6B-graphics-deep.md",
+      "capture": "specs/parity/elements-capture-6B-graphics.json",
+      "verification": [
+        "port 3101 was held by a 'next start -p 3101' server started outside this session (PID 16424); stopped by PID with the user's permission",
+        "npm run typecheck",
+        "npm run lint",
+        "npm test (438/438 across 22 files: + 18 in tests/batch6B-graphics.test.ts; batch6a 'nothing planned' rule extended to Graphics with the same strictness)",
+        "schema additive only (schemaVersion 1: SvgElement flipX / flipY optional); specs/document.schema.json regenerated",
+        "npm run build (production output: 0 'GOCSPX-', 0 hosted-DB strings, 0 graphics pack bodies in .next/static; initial chunks 564.7 KB / 173.7 KB gz carry no 6B code; .env.local untouched)",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (156/156 transitions STABLE, CLS 0: + Graphics paging, 12 See all views × 2 style chips, filters, backs)",
+        "node scripts/smoke.mjs http://localhost:3101 (481/481, 0 console errors, 0 unhandled rejections; first run 480/481: the N6 check matched titles only, but tag hits such as 'Growth chart' (tagged arrow) are correct; the check now compares against the served manifest exactly)",
+        "Elements open (production, in-page, 9 runs): median 10.4 ms; Graphics drill-down median 29.9 ms (72.6 ms cold incl. manifest + pack fetch)"
+      ],
+      "obligations": [
+        "elements.graphics_deep"
+      ],
+      "not_done": [
+        "Canva's graphic toolbar was not captured live (selecting a graphic would touch the user's design); toolbar behaviour follows the batch brief",
+        "built-in 4E-1 artwork with more than 5 colours keeps slots 6+ at their original colours (the toolbar edits 5)",
+        "JPG, PDF and GIF share the PNG renderer and were not pixel-checked separately in 6B",
+        "PPTX places graphics as pictures (as drawn), not editable PowerPoint shapes"
+      ]
+    },
+    "B6P": {
+      "title": "Batch 6P: Studio-grade media (Pixabay server proxy + 24 h cache, Pixabay graphics / photo shelves, Iconify 3D & full-colour sets, lazy in-browser BG Remover)",
+      "completed": "2026-12-22",
+      "spec": "specs/parity/batch6P-pixabay-iconify-bgremover.md",
+      "verification": [
+        "port 3101 was held by a 'next start -p 3101' started outside this session (PIDs 16056 / 2996, parent cmd.exe from 2026-12-21) serving a stale route table; left running, verification used port 3102",
+        "npm run typecheck; npm run lint (0 errors)",
+        "npm test (458/458 across 23 files: + 20 in tests/batch6P-media-bgremover.test.ts)",
+        "schema additive only (schemaVersion 1: ImageElement originalSrc / bgRemoved optional); specs/document.schema.json regenerated",
+        "npm run build: 0 'GOCSPX-', 0 'PIXABAY_API_KEY', 0 key-value hits, 0 hosted-DB strings in .next/static; startup chunks 564.7 KB raw / 174.1 KB gz (raw unchanged), no imgly / ONNX code in them",
+        "node scripts/drawer-jitter.mjs http://localhost:3102 (170/170 STABLE, CLS 0: + Pixabay / Iconify shelves, See all, Photos carousels, Editor's choice)",
+        "node scripts/smoke.mjs http://localhost:3102 (494/494, 0 console errors, 0 unhandled rejections; first full run 493/494: P10's backdrop threshold ignored JPEG fringe pixels, now relative to the subject)",
+        "real @imgly/background-removal in the production build (headless, once): 0 library requests before the click, cutout PNG with transparent corners in ~30 s incl. model download; 'Removing background...' now painted before the main-thread inference (regression test added)",
+        "Elements open (production, in-page, 9 runs): median 9.1-11.3 ms; Graphics drill-down median ~40-46 ms (more shelves than 6B's 29.9 ms)"
+      ],
+      "obligations": [
+        "elements.media_studio"
+      ],
+      "not_done": [
+        "BG Remover inference runs on the main thread on CPU-only devices (the library proxies to a worker only with WebGPU); a short UI pause during inference remains",
+        "@imgly/background-removal is AGPL-3.0: a licensing decision for distribution",
+        "drag from a Pixabay tile embeds the 340 px tile snapshot; click inserts the large (<= 1600 px) image",
+        "no right-click 'BG Remover' entry (toolbar only)"
+      ]
+    },
+    "B7T": {
+      "title": "Batch 7T: Templates Pro (Figma Community importer, carousels / See all / decks), Save as template (local + Drive .easel/templates), Elements › 3D (Business 3D Icon Pack)",
+      "completed": "2026-12-23",
+      "spec": "specs/parity/batch7T-templates-figma-3d.md",
+      "verification": [
+        "npm run typecheck; npm run lint (0 errors)",
+        "npm test (476/476 across 24 files: + 18 in tests/batch7T-templates-figma.test.ts; 6A registry now expects 3D ready)",
+        "schema unchanged (schemaVersion 1); specs/document.schema.json regenerated",
+        "npm run build: 0 figd_ / FIGMA_ACCESS_TOKEN / GOCSPX- / PIXABAY_API_KEY / Supabase hits in .next/static; startup chunks 564.8 KB raw / 174.1 KB gz; no template / 3D packs in startup chunks",
+        "port 3101 held by a foreign 'next start -p 3101' (PID 19896, 2026-12-22, stale build); left running, verification used port 3102",
+        "node scripts/drawer-jitter.mjs http://localhost:3102 (191/191 STABLE, CLS 0: + Templates carousels, See all, chips, Brand / Saved, Elements › 3D)",
+        "node scripts/smoke.mjs http://localhost:3102 (507/507, 0 console errors, 0 unhandled rejections; earlier runs failed on two smoke-side bugs (template storage shape, a strict-mode selector), both fixed in the script)"
+      ],
+      "not_done": [
+        "Figma template sources (Wedding, Instagram, Pitch decks) are discovered and planned but pending: the Figma Starter-plan Tier-1 render quota answered 429 with Retry-After ~4.6 days; resume with node scripts/import-figma-templates.mjs (cached planning keeps it to ~5 calls)"
+      ]
+    },
+    "B7F": {
+      "title": "Batch 7F: font catalogue forensic recovery (no data loss; drawer browse with nothing selected, Brand Kit full catalogue, retryable manifest / CSS / export font loads)",
+      "completed": "2026-12-23",
+      "spec": "specs/parity/batch7F-fonts-recovery.md",
+      "verification": [
+        "npm run typecheck; npm run lint (0 errors)",
+        "npm test (500/500 incl. 7E: + 9 in tests/batch7F-fonts-recovery.test.ts)",
+        "npm run build: startup 564.8 KB raw / 174.1 KB gz, manifest not inlined, 0 secrets / Supabase",
+        "port 3101 held by a stale foreign next start (PID 19896) returning 500 for current chunks; verification on 3102",
+        "node scripts/drawer-jitter.mjs http://localhost:3102 (199/199 STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3102 (514/514 incl. 7E, 0 console errors; ensureFontCss back-off added after a request-storm console error)"
+      ],
+      "facts": [
+        "catalogue = 1,218 fonts (46 built-in + 1,172 Google-only; the 1,217-row manifest overlaps the built-ins by 45)"
+      ]
+    },
+    "B7E": {
+      "title": "Batch 7E: Save to Google Drive as real .pptx / .pdf / .png, exact PPTX image frames, 1600 px full-bleed Drive thumbnail",
+      "completed": "2026-12-23",
+      "spec": "specs/parity/batch7E-ppt-drive-sizing.md",
+      "verification": [
+        "npm run typecheck; npm run lint (0 errors)",
+        "npm test (500/500: + 15 in tests/batch7E-ppt-drive-sizing.test.ts)",
+        "npm run build: startup 564.8 KB raw / 174.1 KB gz (unchanged), 0 secrets / Supabase",
+        "port 3101 held by a foreign next start serving stale chunks (HTTP 500); verification on 3102",
+        "node scripts/drawer-jitter.mjs http://localhost:3102 (199/199 STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3102 (514/514, 0 console errors, 0 unhandled rejections)"
       ]
     }
   }

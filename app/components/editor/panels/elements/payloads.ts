@@ -1,4 +1,6 @@
 import { GRAPHICS, STICKERS, graphicMarkup, type Graphic, type Sticker } from "@/lib/graphics";
+import { libGraphic, libGraphicMarkup } from "@/lib/graphicsLibrary";
+import { threeDItem } from "@/lib/threeDLibrary";
 import { SHAPE_PRESETS, type ShapePreset } from "@/lib/shapes";
 import { sanitizeSvg } from "@/lib/sanitize";
 import { CHART_THEMES, chartPreset } from "@/lib/chartCatalog";
@@ -32,6 +34,24 @@ export function stickerPayload(s: Sticker): InsertPayload {
   return { kind: "svg", markup: artworkMarkup(s), name: s.name, recolor: false, aspect: s.w / s.h, animation: s.animation };
 }
 
+/** Batch 6B: a library graphic's sanitized markup (null until its pack is loaded). */
+const libCache = new Map<string, string>();
+export function libArtworkMarkup(id: string): string | null {
+  const hit = libCache.get(id);
+  if (hit !== undefined) return hit;
+  const raw = libGraphicMarkup(id);
+  if (!raw) return null;
+  const clean = sanitizeSvg(raw) ?? "";
+  if (clean) libCache.set(id, clean);
+  return clean || null;
+}
+
+export function libGraphicPayload(id: string): InsertPayload | null {
+  const g = libGraphic(id);
+  const markup = libArtworkMarkup(id);
+  return g && markup ? { kind: "svg", markup, name: g.n, recolor: false, aspect: g.w / g.h } : null;
+}
+
 export const presetPayload = (p: ShapePreset): InsertPayload => ({ kind: "shape", shape: p.shape, props: p.props });
 
 export function itemPayload(item: ElementItem): InsertPayload | null {
@@ -48,6 +68,8 @@ export function itemPayload(item: ElementItem): InsertPayload | null {
       const s = STICKERS.find((x) => x.id === item.ref);
       return s ? stickerPayload(s) : null;
     }
+    case "libgraphic":
+      return libGraphicPayload(item.ref);
     case "frame":
       return { kind: "frame", mask: item.ref as FrameMaskKind };
     case "table":
@@ -57,6 +79,10 @@ export function itemPayload(item: ElementItem): InsertPayload | null {
     case "chart": {
       const p = chartPreset(item.ref);
       return p ? { kind: "chart", chartType: p.chartType, preset: p.id, theme: CHART_THEMES[0].id } : null;
+    }
+    case "model3d": {
+      const i = threeDItem(item.ref);
+      return i ? { kind: "image", src: i.src, width: i.w, height: i.h, name: `${i.n} 3D` } : null;
     }
   }
 }

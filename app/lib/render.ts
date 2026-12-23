@@ -112,6 +112,9 @@ export async function embeddedFontCss(pages: Page[]): Promise<string> {
         .then((r) => (r.ok ? r.text() : ""))
         .catch(() => "");
       fontCssCache.set(url, cssP);
+      // Batch 7F: a failed fetch (offline, 5xx) is not remembered, so the next export retries instead of silently using a system font.
+      const mine = cssP;
+      void mine.then((css) => css || (fontCssCache.get(url) === mine && fontCssCache.delete(url)));
     }
     const faces = selectFaces(parseFontFaces(await cssP), uses, codePointsOf(text + " "));
     const urls = new Map<string, string>();

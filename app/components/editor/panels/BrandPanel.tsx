@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ImagePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useBrand } from "@/store/brand";
 import { useEditor } from "@/store/editor";
-import { FONT_CATALOGUE, ensureFontCss, fontStack } from "@/lib/fonts";
+import { FONT_CATALOGUE, allFonts, ensureFontCss, fontCatalogueVersion, fontStack, loadFontManifest, subscribeFontCatalogue } from "@/lib/fonts";
 import { MAX_LOGO_BYTES, type BrandFontRoleT } from "@/lib/brand";
 import { pickFile, readImageFile, readSvgFile } from "@/lib/io";
 import { applyColor, applyFont, selectedText } from "../actions";
@@ -69,9 +69,36 @@ function Colours() {
   );
 }
 
+const NO_UPLOADS: { family: string }[] = [];
+
+/**
+ * Batch 7F: the brand font pickers offer the whole catalogue (uploaded fonts,
+ * the built-ins and the lazily fetched Google Fonts manifest), not only the built-ins.
+ */
+function useBrandFontOptions() {
+  const version = useSyncExternalStore(subscribeFontCatalogue, fontCatalogueVersion, () => 0);
+  const uploads = useEditor((s) => s.doc.fonts ?? NO_UPLOADS);
+  useEffect(() => {
+    void loadFontManifest(); // only when the Brand Kit opens; never at startup
+  }, []);
+  return useMemo(() => {
+    const bundled = new Set(FONT_CATALOGUE.map((f) => f.family));
+    return {
+      uploaded: [...new Set(uploads.map((f) => f.family))].sort(),
+      builtIn: FONT_CATALOGUE.map((f) => f.family),
+      google: allFonts()
+        .filter((f) => !bundled.has(f.family))
+        .map((f) => f.family)
+        .sort((a, b) => a.localeCompare(b)),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, uploads]);
+}
+
 function Fonts() {
   const kit = useBrand((s) => s.activeKit());
   const hasText = useEditor((s) => s.selectedIds.length > 0) && selectedText().length > 0;
+  const options = useBrandFontOptions();
   useEffect(() => {
     for (const r of ["heading", "subheading", "body"] as const) if (kit.fonts[r]) void ensureFontCss(kit.fonts[r]!);
   }, [kit.fonts]);
@@ -96,11 +123,33 @@ function Fonts() {
                 className="h-7 max-w-36 rounded-md border border-neutral-300 px-1 text-xs"
               >
                 <option value="">Not set</option>
-                {FONT_CATALOGUE.map((f) => (
-                  <option key={f.family} value={f.family}>
-                    {f.family}
-                  </option>
-                ))}
+                {/* A saved family that isn't listed (yet) keeps its value instead of showing "Not set". */}
+                {family && ![options.uploaded, options.builtIn, options.google].some((l) => l.includes(family)) && <option value={family}>{family}</option>}
+                {options.uploaded.length > 0 && (
+                  <optgroup label="Uploaded fonts">
+                    {options.uploaded.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Built-in fonts">
+                  {options.builtIn.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </optgroup>
+                {options.google.length > 0 && (
+                  <optgroup label="Google Fonts">
+                    {options.google.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
             {family && (

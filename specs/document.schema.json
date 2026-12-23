@@ -1427,6 +1427,13 @@
                         "highlight",
                         "shadow"
                       ]
+                    },
+                    "originalSrc": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "bgRemoved": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -1646,6 +1653,12 @@
                         "type": "string",
                         "maxLength": 64
                       }
+                    },
+                    "flipX": {
+                      "type": "boolean"
+                    },
+                    "flipY": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

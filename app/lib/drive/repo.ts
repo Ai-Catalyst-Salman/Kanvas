@@ -1,15 +1,19 @@
 import type { EditorDocument } from "../schema";
 import { SCHEMA_VERSION } from "../schema";
 import { parseDocument, serializeDocument } from "../io";
+import { TEMPLATE_FILE_MIME, parseSavedTemplate, serializeSavedTemplate, type SavedTemplate } from "../savedTemplates";
 import { DriveClient, DriveError, qs, type DriveFile } from "./client";
 import {
   DESIGN_MIME,
+  EXPORT_MIME,
   FOLDER_MIME,
   ROOT_FOLDER_NAME,
   SETTINGS_FILES,
   SETTINGS_MIME,
   SYSTEM_FOLDER_NAME,
+  TEMPLATES_FOLDER_NAME,
   UPLOADS_FOLDER_NAME,
+  type DriveExportKind,
   type EaselRole,
   type SettingsKey,
 } from "./config";
@@ -26,6 +30,8 @@ import {
  *         brand-kits.json            easel = settings
  *         recents.json
  *         font-recents.json
+ *         templates/                 easel = templates (Batch 7T, created on the first saved template)
+ *           <title>.easel-template.json   easel = template
  *
  * Easel finds its folders by `appProperties`, never by name alone, so
  * renaming "Easel Designs" in Drive does not break anything. With the
@@ -53,6 +59,9 @@ export interface SaveOptions {
 
 const role = (r: EaselRole) => `appProperties has { key='easel' and value='${r}' }`;
 
+/** PNG or JPEG, from the bytes (Batch 7E thumbnails are JPEG; older callers pass PNG). */
+export const thumbnailMime = (b: Uint8Array): "image/png" | "image/jpeg" => (b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : "image/png");
+
 /** base64url, as Drive's contentHints.thumbnail.image expects. */
 export function base64Url(bytes: Uint8Array): string {
   let bin = "";
@@ -69,7 +78,7 @@ export class DriveRepo {
   // ---------------------------------------------------------------- folders
 
   /** Locate (by appProperties) or create one of Easel's own folders. Cached per session. */
-  private ensure(r: "root" | "uploads" | "system", name: string, parent: () => Promise<string | null>): Promise<string> {
+  private ensure(r: "root" | "uploads" | "system" | "templates", name: string, parent: () => Promise<string | null>): Promise<string> {
     const hit = this.folders.get(r);
     if (hit) return hit;
     const p = (async () => {
@@ -92,6 +101,9 @@ export class DriveRepo {
   }
   ensureSystem() {
     return this.ensure("system", SYSTEM_FOLDER_NAME, () => this.ensureRoot());
+  }
+  ensureTemplates() {
+    return this.ensure("templates", TEMPLATES_FOLDER_NAME, () => this.ensureSystem());
   }
 
   /** Forget cached ids (after sign-out or if a cached folder was trashed). */
@@ -135,6 +147,20 @@ export class DriveRepo {
 
   // ---------------------------------------------------------------- designs
 
+  /**
+   * Batch 7E: save an exported file (PPTX / PDF / PNG …) next to the designs in `Easel Designs/`, with its
+   * real file extension and MIME type, so Drive shows and opens it natively. Never listed as a design.
+   */
+  async saveExport(o: { filename: string; kind: DriveExportKind; content: Blob; parentId?: string; docId?: string }): Promise<DriveFile> {
+    const mime = EXPORT_MIME[o.kind];
+    const ext = `.${o.kind}`;
+    const stem = designName(o.filename.replace(/\.[A-Za-z0-9]{2,5}$/, "")).slice(0, 180);
+    const content = o.content.type === mime ? o.content : new Blob([o.content], { type: mime });
+    const appProperties: Record<string, string> = { easel: "export", kind: o.kind };
+    if (o.docId) appProperties.docId = o.docId.slice(0, 64);
+    return this.client.createFile({ name: `${stem}${ext}`, mimeType: mime, parents: [o.parentId ?? (await this.ensureRoot())], appProperties }, content, mime);
+  }
+
   /** Create or overwrite a design file: content, name, appProperties and thumbnail in one request. */
   async saveDesign(doc: EditorDocument, o: SaveOptions = {}): Promise<DriveFile> {
     const meta: Partial<DriveFile> & { contentHints?: unknown } = {
@@ -149,7 +175,7 @@ export class DriveRepo {
         pages: String(doc.pages.length),
       },
     };
-    if (o.thumbnail?.length) meta.contentHints = { thumbnail: { image: base64Url(o.thumbnail), mimeType: "image/png" } };
+    if (o.thumbnail?.length) meta.contentHints = { thumbnail: { image: base64Url(o.thumbnail), mimeType: thumbnailMime(o.thumbnail) } };
     const body = serializeDocument(doc);
     if (o.fileId) return this.client.updateContent(o.fileId, meta, body, DESIGN_MIME);
     return this.client.createFile({ ...meta, mimeType: DESIGN_MIME, parents: [o.parentId ?? (await this.ensureRoot())] }, body, DESIGN_MIME);
@@ -234,6 +260,41 @@ export class DriveRepo {
       file,
       file.type || "application/octet-stream",
     );
+  }
+
+  // ---------------------------------------------------------------- Batch 7T: saved / brand templates
+
+  /** Saved templates in Drive (newest first). Never creates a folder: none yet = none saved. */
+  async listTemplates(max = 200): Promise<{ file: DriveFile; template: SavedTemplate }[]> {
+    const folders = await this.client.list(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role("templates")}`, { pageSize: 5 });
+    const folder = folders.files?.[0]?.id;
+    if (!folder) return [];
+    const files = await this.client.listAll(`${qs(folder)} in parents and trashed = false and ${role("template")}`, { orderBy: "modifiedTime desc", max });
+    const out: { file: DriveFile; template: SavedTemplate }[] = [];
+    for (const file of files) {
+      try {
+        const t = parseSavedTemplate(await (await this.client.download(file.id)).json());
+        if (t) out.push({ file, template: t });
+      } catch {
+        // A damaged file is skipped, not fatal for the list.
+      }
+    }
+    return out;
+  }
+
+  /** Create (or overwrite, with fileId) one template file. */
+  async saveTemplate(t: SavedTemplate, fileId?: string | null): Promise<DriveFile> {
+    const meta = {
+      name: `${designName(t.title).slice(0, 120)}.easel-template.json`,
+      appProperties: { easel: "template", tplId: t.id, brand: t.brand ? "1" : "0", category: t.category.slice(0, 40), schemaVersion: String(SCHEMA_VERSION) },
+    };
+    const body = serializeSavedTemplate(t);
+    if (fileId) return this.client.updateContent(fileId, meta, body, TEMPLATE_FILE_MIME);
+    return this.client.createFile({ ...meta, mimeType: TEMPLATE_FILE_MIME, parents: [await this.ensureTemplates()] }, body, TEMPLATE_FILE_MIME);
+  }
+
+  deleteTemplate(fileId: string) {
+    return this.client.remove(fileId);
   }
 
   async listMedia(max = 200): Promise<DriveFile[]> {

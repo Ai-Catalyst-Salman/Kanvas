@@ -23,6 +23,7 @@ import { FONT_RECENTS_KEY, mergeFontRecents, parseFontRecents, serializeFontRece
 import { useDrive } from "@/store/drive";
 import { initDrive, watchDocument, watchUserData } from "./drive/driveRuntime";
 import { DriveDialogHost } from "./drive/DriveUI";
+import { SaveTemplateDialogHost } from "./SaveTemplateDialog";
 import { useApp } from "@/store/app";
 import { persistElementsPrefs } from "@/store/elements";
 import { Toaster } from "./Toaster";
@@ -226,6 +227,7 @@ export default function Editor() {
     </div>
     {view === "home" && <HomeDashboard />}
     <DriveDialogHost />
+    <SaveTemplateDialogHost />
     <Toaster />
     </>
   );

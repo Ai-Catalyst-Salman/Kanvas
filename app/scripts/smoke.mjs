@@ -72,6 +72,20 @@ await context.route("https://api.openverse.org/**", (route) => {
 await context.route("https://images.fixture.test/**", (route) => route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/png" }, body: FOX_PNG }));
 await context.route("https://api.iconify.design/**", async (route) => {
   const url = new URL(route.request().url());
+  // Batch 6P: the designer-set search (prefixes=) and the curated 3D / full-colour shelves (other icon sets) have their own fixtures.
+  if (url.pathname === "/search" && url.searchParams.get("prefixes")) {
+    stockHits.designerSearch = (stockHits.designerSearch ?? 0) + 1;
+    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ icons: ["fluent-emoji:sparkles"], total: 1, collections: { "fluent-emoji": { name: "Fluent Emoji", license: { title: "MIT" } } } }) }).catch(() => undefined);
+  }
+  if (/^\/[a-z0-9-]+\.json$/.test(url.pathname) && url.pathname !== "/mdi.json") {
+    const prefix = url.pathname.slice(1, -5);
+    stockHits.designerSets = [...(stockHits.designerSets ?? []), prefix];
+    const multi = '<defs><linearGradient id="g"><stop stop-color="#ffb02e"/><stop offset="1" stop-color="#f8312f"/></linearGradient></defs><path fill="url(#g)" d="M2 2h28v28H2z"/><circle cx="16" cy="16" r="6" fill="#00a6ed" onload="alert(1)"/>';
+    const mono = '<path fill="currentColor" opacity=".5" d="M2 2h20v20H2z"/><path fill="currentColor" d="M6 6h12v12H6z"/>';
+    const body = ["solar", "ph"].includes(prefix) ? mono : multi;
+    const icons = Object.fromEntries((url.searchParams.get("icons") ?? "").split(",").filter(Boolean).map((n) => [n, { body }]));
+    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify({ prefix, width: 32, height: 32, icons }) }).catch(() => undefined);
+  }
   if (url.pathname === "/search") {
     stockHits.iconify++;
     // Like the real service: the 429 page is text/plain without CORS headers.
@@ -94,6 +108,68 @@ await context.route("https://api.iconify.design/**", async (route) => {
   return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "image/svg+xml" }, body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" onload="alert(1)"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' });
 });
 
+// Batch 6P: our own Pixabay routes are mocked in the browser (no real Pixabay call, no key involved). Until the 6P
+// section flips `pxMock.configured`, the server answers "not configured" so the earlier sections keep the Openverse +
+// curated behaviour. The proxy serves fixtures: transparent artwork for illustrations, an opaque framed photo.
+function makeFramedPng(w, h, bg, fg, bgAlpha) {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const inside = x > w * 0.3 && x < w * 0.7 && y > h * 0.25 && y < h * 0.75;
+      raw.set(inside ? [...fg, 255] : [...bg, bgAlpha], y * (w * 4 + 1) + 1 + x * 4);
+    }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+const PX_ART = makeFramedPng(200, 200, [0, 0, 0], [212, 175, 55], 0);
+const PX_PHOTO = makeFramedPng(320, 200, [30, 144, 255], [249, 115, 22], 255);
+const pxMock = { configured: false, searches: [], proxied: [], direct: [] };
+await context.route((u) => u.pathname === "/api/stock/pixabay", (route) => {
+  const sp = new URL(route.request().url()).searchParams;
+  if (sp.get("probe") === "1" || !pxMock.configured) return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ configured: pxMock.configured, hits: [], totalHits: 0 }) });
+  pxMock.searches.push(Object.fromEntries(sp));
+  const kind = sp.get("image_type") === "photo" ? "photo" : "illu";
+  const page = Number(sp.get("page") ?? 1);
+  const per = Number(sp.get("per_page") ?? 24);
+  const seed = [...`${sp.get("q")}|${sp.get("category")}|${sp.get("editors_choice")}`].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 100000;
+  const hits = Array.from({ length: per }, (_, i) => {
+    const id = seed * 1000 + (page - 1) * per + i + 1;
+    return { id, pageURL: `https://pixabay.com/${kind}/fixture-${id}/`, type: kind === "photo" ? "photo" : sp.get("image_type"), tags: `${sp.get("q") || sp.get("category") || "trending"} ${i + 1}, fixture`, previewURL: `https://cdn.pixabay.com/photo/2026/01/01/${kind}-${id}_150.png`, webformatURL: `https://cdn.pixabay.com/photo/2026/01/01/${kind}-${id}_640.png`, largeImageURL: `https://pixabay.com/get/${kind}-${id}_1280.png`, width: kind === "photo" ? 320 : 200, height: 200, user: "Kai", userProfileURL: "https://pixabay.com/users/kai-1/" };
+  });
+  return route.fulfill({ status: 200, contentType: "application/json", headers: { "cache-control": "public, max-age=86400" }, body: JSON.stringify({ configured: true, totalHits: 100, hits }) });
+});
+await context.route((u) => u.pathname === "/api/stock/proxy", (route) => {
+  const target = new URL(route.request().url()).searchParams.get("url") ?? "";
+  pxMock.proxied.push(target);
+  if (!/^https:\/\/(cdn\.)?pixabay\.com\//.test(target)) return route.fulfill({ status: 403, contentType: "application/json", body: '{"error":"host_not_allowed"}' });
+  return route.fulfill({ status: 200, contentType: "image/png", body: /\/photo-\d+/.test(target) ? PX_PHOTO : PX_ART });
+});
+// Nothing may reach Pixabay directly from the browser (no hotlinks, no key).
+await context.route(/^https:\/\/(cdn\.)?pixabay\.com\//, (route) => {
+  pxMock.direct.push(route.request().url());
+  return route.fulfill({ status: 404, body: "" });
+});
+// Batch 6P: the BG Remover runs its deterministic stand-in (no model download in smoke).
+await context.addInitScript(() => {
+  window.__EASEL_BG_REMOVER__ = "mock";
+});
+const imglyHits = [];
+await context.route(/staticimgly\.com|background-removal-data/, (route) => {
+  imglyHits.push(route.request().url());
+  return route.fulfill({ status: 404, body: "" });
+});
+
 // Batch 5: Google Identity Services and the Drive v3 API are routed to an in-memory fake (scripts/fake-drive.mjs).
 // Nothing reaches Google; the app only uses them once a client id is configured (Batch 5 section).
 const drive = createFakeDrive();
@@ -108,7 +184,44 @@ async function routeDrive(ctx) {
 }
 await routeDrive(context);
 
+// Batch 7T: imported Figma templates are served from a fixture built by the real converter (lib/figma/convert.ts) from a
+// synthetic Figma frame, so the run is hermetic whatever the importer has fetched so far (the real index is unit-tested).
+const T7 = await (async () => {
+  const { convertFrame, resolveFigmaFont } = await import(new URL("../lib/figma/convert.ts", import.meta.url).href);
+  const fonts = await import(new URL("../lib/fonts.ts", import.meta.url).href);
+  const cat = { findFont: fonts.findFont, fontStack: fonts.fontStack, nearestWeight: fonts.nearestWeight };
+  const c = (r, g, b) => ({ r, g, b, a: 1 });
+  const txt = (id, s, x, y, w, size, family, color = c(0.1, 0.1, 0.12), align = "CENTER") => ({ id, name: s, type: "TEXT", characters: s, absoluteBoundingBox: { x, y, width: w, height: size * 1.3 }, fills: [{ type: "SOLID", color }], style: { fontFamily: family, fontWeight: 600, fontSize: size, textAlignHorizontal: align, lineHeightPx: size * 1.2 } });
+  let n = 0;
+  const ctx = { image: () => null, render: () => null, font: (f, w, i) => resolveFigmaFont(f, w, i, cat), id: () => `sm_${n++}` };
+  const wedding = convertFrame({ id: "9:1", name: "Fixture Wedding Card", type: "FRAME", absoluteBoundingBox: { x: 0, y: 0, width: 1050, height: 1500 }, fills: [{ type: "SOLID", color: c(0.98, 0.95, 0.9) }], children: [
+    { id: "9:2", name: "Border", type: "RECTANGLE", absoluteBoundingBox: { x: 60, y: 60, width: 930, height: 1380 }, fills: [], strokes: [{ type: "SOLID", color: c(0.75, 0.6, 0.35) }], strokeWeight: 3, cornerRadius: 12 },
+    txt("9:3", "Amelia & Rowan", 125, 520, 800, 96, "Playfair Display"),
+    txt("9:4", "SAVE THE DATE", 225, 380, 600, 36, "Montserrat SemiBold"),
+    { id: "9:5", name: "Seal", type: "ELLIPSE", absoluteBoundingBox: { x: 450, y: 1100, width: 150, height: 150 }, fills: [{ type: "SOLID", color: c(0.75, 0.6, 0.35) }] },
+  ] }, ctx);
+  const slide = (i, title) => convertFrame({ id: `9:${10 + i}`, name: title, type: "FRAME", absoluteBoundingBox: { x: 0, y: 0, width: 1920, height: 1080 }, fills: [{ type: "SOLID", color: c(0.07, 0.07, 0.1) }], children: [
+    txt(`9:${20 + i}`, title, 140, 420, 1200, 110, "Inter", c(1, 1, 1), "LEFT"),
+    { id: `9:${30 + i}`, name: "Accent", type: "RECTANGLE", absoluteBoundingBox: { x: 140, y: 380, width: 160, height: 12 }, fills: [{ type: "SOLID", color: c(0.49, 0.36, 0.99) }] },
+  ] }, ctx);
+  const deck = [slide(1, "Seed Round Pitch"), slide(2, "Traction & Revenue")];
+  const entry = (id, title, category, r, pages) => ({ id, title, category, tags: ["figma", "fixture"], width: r.width, height: r.height, pageCount: pages, thumbUrl: `/templates/assets/smoke/thumbs/${id}.jpg`, packFile: `/templates/packs/${id}.json`, source: { fileKey: "smoke", name: "Smoke fixture", url: "https://www.figma.com/design/smoke" } });
+  const manifest = { version: 1, generated: "smoke", sources: [], templates: [entry("fig-smoke-wedding", "Fixture Wedding Card", "Events & Wedding", wedding, 1), entry("fig-smoke-deck", "Fixture Pitch Deck", "Presentations", deck[0], 2)] };
+  const packs = { "fig-smoke-wedding": { version: 1, id: "fig-smoke-wedding", width: 1050, height: 1500, pages: [wedding.page] }, "fig-smoke-deck": { version: 1, id: "fig-smoke-deck", width: 1920, height: 1080, pages: deck.map((d) => d.page) } };
+  return { manifest, packs, hits: { templates: 0, packs: 0, d3: 0 } };
+})();
+await context.route((u) => u.pathname === "/templates/templates-v1.json", (route) => {
+  T7.hits.templates++;
+  return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(T7.manifest) });
+});
+await context.route((u) => u.pathname.startsWith("/templates/packs/fig-smoke-"), (route) => {
+  T7.hits.packs++;
+  const id = new URL(route.request().url()).pathname.split("/").pop().replace(/\.json$/, "");
+  return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(T7.packs[id]) });
+});
+await context.route((u) => u.pathname.startsWith("/templates/assets/smoke/"), (route) => route.fulfill({ status: 200, contentType: "image/png", body: FOX_PNG }));
 const page = await context.newPage();
+page.on("request", (r) => /\/3d\/3d-v1\.json$/.test(r.url()) && T7.hits.d3++);
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 // Drive error statuses (401 / 403 / 404) are injected on purpose in the Batch 5 section; the browser logs those loads.
@@ -127,6 +240,8 @@ await page.goto(BASE);
 await page.evaluate(() => localStorage.clear());
 await page.reload();
 await page.getByRole("banner").waitFor();
+await page.waitForTimeout(600);
+check("7T startup fetches neither the Templates index nor the 3D index", T7.hits.templates === 0 && T7.hits.packs === 0 && T7.hits.d3 === 0, JSON.stringify(T7.hits));
 
 // Batch 6A / 6R: Elements categories are drill-downs opened from the 3 x 3 "Browse categories" grid of 9 parents;
 // the 5 nested ones (3D, Animations, Sheets, Forms, Mockups) through their parent's "See all <name>".
@@ -302,6 +417,7 @@ await page.getByRole("banner").waitFor();
 check("autosave restores after reload", (await els().count()) === 4);
 
 // Templates + present mode
+check("7T Templates index is fetched only when Templates opens", T7.hits.templates === 0 && T7.hits.packs === 0, JSON.stringify(T7.hits));
 await page.getByRole("tab", { name: "Templates" }).click();
 await page.getByRole("button", { name: "Open template Quarterly Business Review" }).click();
 await page.getByRole("button", { name: "Apply page 1 of Quarterly Business Review" }).click();
@@ -608,10 +724,18 @@ check(
   (await page.getByRole("button", { name: "Open template Luxury Event Pitch Deck" }).count()) === 1 && (await page.getByRole("button", { name: "Open template Modern Resume" }).count()) === 0,
 );
 await page.getByRole("searchbox", { name: "Search templates" }).fill("");
-await page.getByRole("button", { name: "Resumes", exact: true }).click();
-check("C7 category pill filters", (await page.getByRole("button", { name: /^Open template / }).count()) === 1);
+// Batch 7T: Canva-style chips (Resumes, Posters and Flyers fold into Business).
+await page.getByRole("button", { name: "Business", exact: true }).click();
+check("C7 category pill filters", (await page.getByRole("button", { name: /^Open template / }).count()) === 3 && (await page.getByRole("button", { name: "Open template Modern Resume" }).count()) === 1);
 await page.getByRole("button", { name: "All", exact: true }).click();
-check("C7 ten templates listed", (await page.getByRole("button", { name: /^Open template / }).count()) === 10);
+{
+  const BUILTIN = ["Luxury Event Pitch Deck", "Moodboard & Decor Concept", "Corporate Event Proposal", "Grand Opening Social Post", "Save the Date Story", "Jazz Night Poster", "Harvest Market Flyer", "Quarterly Business Review", "Modern Resume", "Classic Wedding Invitation"];
+  let builtins = 0;
+  for (const n of BUILTIN) builtins += await page.getByRole("button", { name: `Open template ${n}`, exact: true }).count();
+  await page.getByRole("button", { name: "Open template Fixture Pitch Deck" }).waitFor({ timeout: 8000 }).catch(() => {});
+  const total = await page.getByRole("button", { name: /^Open template / }).count();
+  check("C7 ten templates listed (+ the imported ones)", builtins === 10 && total === 10 + T7.manifest.templates.length, `${builtins} built-in, ${total} total`);
+}
 await page.getByRole("button", { name: "Open template Luxury Event Pitch Deck" }).click();
 const before = await pageTotal();
 check("C7 preview shows Apply all 5 pages + page grid", (await page.getByRole("button", { name: "Apply all 5 pages" }).count()) === 1 && (await page.getByRole("button", { name: /^Apply page \d of Luxury/ }).count()) === 5);
@@ -2024,16 +2148,28 @@ const n1regions = await nPanel.locator("section[aria-label]").evaluateAll((ns) =
 const n1tiles = await nPanel.locator("[data-recent], [data-starred], [data-graphic], [data-sticker], [data-photo], [data-chart-preset], [data-table], [data-layout]").count();
 check("N1 landing: only Browse categories (no carousels, no Recently used / Starred strips)", n1regions.join(",") === "Browse categories" && n1tiles === 0, `${n1regions.join(",")} tiles=${n1tiles}`);
 
-// N2. Graphics drill-down: 6 categories with SVG previews, See all expands in place, Icons section
+const gWait = async (fn, ms = 8000) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await fn()) return true;
+    await page.waitForTimeout(100);
+  }
+  return false;
+};
+// N2. Graphics drill-down (Batch 6B): 12 library section carousels + Stickers with SVG previews, Icons section
 await nOpen("Graphics");
-const gCats = ["Illustrations", "Badges", "Arrows", "Ribbons", "Dividers", "Decorative"];
+const gSections = ["Featured & Recommended", "Lines & Dividers", "Arrows & Pointers", "Badges & Ribbons", "Abstract & Organic Blobs", "Geometric & Patterns", "Floral & Botanical", "Event & Celebration", "Business & Infographic", "Social & UI Elements", "Hand-drawn & Doodles", "Decorative Borders & Corners + Stickers & Reactions"];
 const gCounts = [];
-for (const n of gCats) gCounts.push(await nRegion(n).locator("[data-graphic] svg").count());
-check("N2 Graphics: 6 categories x 4 SVG previews", gCounts.every((c) => c === 4), gCounts.join(","));
-await nPanel.getByRole("button", { name: "See all badges" }).click();
-check("N2 See all expands a category in place (6 badges)", (await nRegion("Badges").locator("[data-graphic]").count()) === 6);
+for (const n of gSections) {
+  await nRegion(n).scrollIntoViewIfNeeded();
+  const r = nRegion(n).locator("[data-graphic] svg");
+  await gWait(async () => (await r.count()) === 4, 8000);
+  gCounts.push(await r.count());
+}
+check("N2 Graphics: 12 section carousels x 4 SVG previews (packs load lazily)", gCounts.length === 12 && gCounts.every((c) => c === 4), gCounts.join(","));
 await nRegion("Icons").getByRole("button", { name: /icon to the canvas$/ }).first().waitFor({ timeout: 10000 });
 check("N2 Icons section under Graphics", (await nRegion("Icons").getByRole("button", { name: /icon to the canvas$/ }).count()) === 18);
+await nRegion("Badges & Ribbons").scrollIntoViewIfNeeded();
 
 // N3. Insert a graphic (one step) + multi-colour palette tint (one step per colour)
 let c4e = (await savedDoc()).pages[0].elements.length;
@@ -2042,9 +2178,13 @@ let d4e = await savedDoc();
 const badge = d4e.pages[0].elements.at(-1);
 check("N3 graphic inserted as sanitized multi-colour SVG", d4e.pages[0].elements.length === c4e + 1 && badge.type === "svg" && badge.recolor === false && badge.name === "Star badge" && !/on\w+=|<script/i.test(badge.markup));
 const palGroup = page.getByRole("toolbar", { name: "Selection toolbar" }).getByRole("group", { name: "Graphic colours" });
-const swatchCount = await palGroup.locator('input[type="color"]').count();
+const swatchCount = await palGroup.locator("[data-slot-color]").count();
 check("N3 toolbar shows one swatch per palette colour (star badge: blue + yellow)", swatchCount === 2, String(swatchCount));
-await palGroup.locator('input[type="color"]').first().fill("#13a5c8");
+// Batch 6B: each slot opens the shared picker (Document / Brand Kit / Default colours / hex).
+await palGroup.getByRole("button", { name: "Graphic colour 1 of 2", exact: true }).click();
+await page.getByRole("textbox", { name: "Graphic colour 1 hex" }).fill("#13a5c8");
+await page.getByRole("textbox", { name: "Graphic colour 1 hex" }).press("Enter");
+await palGroup.getByRole("button", { name: "Graphic colour 1 of 2", exact: true }).click();
 d4e = await savedDoc();
 const badgeNode = els().last();
 check("N3 palette slot recoloured on canvas", d4e.pages[0].elements.at(-1).colors?.[0] === "#13a5c8" && (await badgeNode.locator('[fill="#13a5c8"]').count()) > 0 && (await badgeNode.locator('[fill="#1d4ed8"]').count()) === 0);
@@ -2082,10 +2222,24 @@ await page.keyboard.press("Escape");
 const nSearch = nPanel.getByRole("searchbox", { name: "Search elements" });
 await nBack();
 await nSearch.fill("arrow");
-check("N6 searching shows result tabs; arrow graphics found instantly",
-  (await nPanel.getByRole("tablist", { name: "Result type" }).count()) === 1 && (await nRegion("Graphics").locator("[data-graphic]").count()) === 6);
+// Batch 6B: the 6 built-in arrows lead, library arrows fill the 8-tile preview once the manifest is in.
+const n6legacy = ["bold-arrow", "curved-arrow", "sketch-arrow", "cycle-arrows", "double-arrow", "chevrons"];
+await gWait(async () => (await nRegion("Graphics").locator("[data-graphic]").count()) === 8, 8000);
+const n6all = await nRegion("Graphics").locator("[data-graphic]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-graphic")));
+check("N6 searching shows result tabs; arrow graphics found instantly (built-in + library)",
+  (await nPanel.getByRole("tablist", { name: "Result type" }).count()) === 1 && n6all.length === 8 && n6legacy.every((id) => n6all.includes(id)), n6all.join(","));
 await nPill("Graphics").click();
-check("N6 Graphics tab: only matching graphics", (await nPanel.locator("[data-graphic]").count()) === 6 && (await nRegion("Arrows").count()) === 1 && (await nRegion("Badges").count()) === 0);
+await gWait(async () => (await nRegion("Graphics library").locator("[data-graphic]").count()) >= 24, 8000);
+const n6lib = await nRegion("Graphics library").locator("[data-graphic]").evaluateAll((ns) => ns.map((n) => n.getAttribute("aria-label")));
+// Expected hits from the served manifest with the catalogue's rule (title, tags or section name contain the term): tags count too,
+// e.g. "Growth chart" draws an arrow and is tagged "arrow".
+const n6man = await (await fetch(`${BASE}/graphics/graphics-v1.json`)).json();
+const n6sec = Object.fromEntries(n6man.sections.map((x) => [x.id, x.label]));
+const n6want = new Set(n6man.items.filter((i) => `${i.n} ${i.t} ${n6sec[i.s]}`.toLowerCase().includes("arrow")).map((i) => `Add ${i.n} graphic to the canvas`));
+const n6total = Number((await nRegion("Graphics library").locator("h3").first().innerText()).match(/·\s*(\d+)/)?.[1] ?? -1);
+check("N6 Graphics tab: only matching graphics (built-in Arrows + every library match, nothing else)",
+  (await nRegion("Arrows").locator("[data-graphic]").count()) === 6 && (await nRegion("Badges").count()) === 0 && n6lib.length >= 24 && n6lib.every((l) => n6want.has(l)) && n6total === n6want.size,
+  `${n6lib.length}/${n6total} of ${n6want.size}: ${n6lib.filter((l) => !n6want.has(l)).slice(0, 3).join(" | ")}`);
 await nSearch.fill("pie");
 await nPill("Charts").click();
 const pieHits = await nPanel.locator("[data-chart-preset]").count();
@@ -2621,7 +2775,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const d0 = designs()[0];
   check("R2 GIS asked with the Workspace hd hint", (await page.evaluate(() => window.__FAKE_GIS__?.lastHd)) === "example.com");
   check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && d0.parents[0] === rootId && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
-  check("R2 Drive file: validated design JSON, schemaVersion 1, PNG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/png;base64,/.test(d0.thumbnailLink ?? ""));
+  // Batch 7E: the Drive thumbnail is a full-size JPEG (it was a 320 px PNG that Drive showed as a tiny image on white).
+  check("R2 Drive file: validated design JSON, schemaVersion 1, JPEG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/jpeg;base64,\/9j\//.test(d0.thumbnailLink ?? ""));
   check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) === undo0 && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
   const st = await page.evaluate(() => ({ local: JSON.stringify(localStorage), session: JSON.stringify(sessionStorage) }));
   check("R2 access token in sessionStorage only (never localStorage)", st.session.includes(FAKE_TOKEN) && !st.local.includes(FAKE_TOKEN));
@@ -3351,7 +3506,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
   };
   await insertFrom("Photos", () => tPanel.getByRole("button", { name: /^Add photo / }).first().click());
-  await insertFrom("Graphics", () => tPanel.locator("[data-graphic]").first().click(), "Arrows");
+  await insertFrom("Graphics", () => tPanel.locator("[data-graphic]").first().click(), "Arrows & Pointers");
   await insertFrom("Tables", () => tPanel.getByRole("button", { name: "Add 3 × 3 table to the canvas" }).click());
   await insertFrom("Charts", () => tPanel.locator('[data-chart-preset="bar"]').first().click());
   await insertFrom("Frames", () => tPanel.getByRole("button", { name: "Add Hexagon frame to the canvas" }).click());
@@ -3362,7 +3517,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // T6. "…" info menu: hover reveals it; viewport-clamped popover; Star syncs to Drive (.easel/); See more like this.
   await openElementCategory("Graphics");
-  const rocketTile = tRegion("Illustrations").locator('[data-tile="graphic:rocket"]');
+  const rocketTile = tRegion("Featured & Recommended").locator('[data-tile="graphic:rocket"]');
   const moreBtn = rocketTile.locator('[data-more="graphic:rocket"]');
   const t6hidden = !(await moreBtn.isVisible());
   await rocketTile.hover();
@@ -3406,11 +3561,15 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // T7. Honest placeholders for 6C–6F categories (no dead clicks), with what exists today.
   const t7 = {};
-  for (const [name, batch] of [["Videos", "6F"], ["3D", "6C"], ["Forms", "6E"], ["Animations", "6C"], ["Audio", "6F"], ["Sheets", "6E"], ["Mockups", "6D"]]) {
+  // Batch 7T: 3D is real now (imported Business 3D Icon Pack), so it shows its pack instead of a placeholder.
+  for (const [name, batch] of [["Videos", "6F"], ["Forms", "6E"], ["Animations", "6C"], ["Audio", "6F"], ["Sheets", "6E"], ["Mockups", "6D"]]) {
     await openElementCategory(name);
     const ph = tPanel.locator("[data-placeholder]");
     t7[name] = (await ph.count()) === 1 && (await ph.innerText()).includes(`Coming in Batch ${batch}`);
   }
+  await openElementCategory("3D");
+  await tPanel.locator("[data-3d-pack]").waitFor({ timeout: 8000 }).catch(() => {});
+  t7.threeD = (await tPanel.locator("[data-placeholder]").count()) === 0 && (await tPanel.locator("[data-3d]").count()) === 6;
   await openElementCategory("Animations");
   t7.animStickers = (await tPanel.locator("[data-sticker]").count()) === 8;
   await openElementCategory("Mockups");
@@ -3418,7 +3577,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await openElementCategory("Videos");
   await tPanel.getByRole("button", { name: "Browse photos" }).click();
   t7.related = (await tPanel.locator('[data-drilldown="photos"]').count()) === 1;
-  check("T7 Videos/3D/Forms/Animations/Audio/Sheets/Mockups: 'Coming in Batch 6x' states, available-now items, working links", Object.values(t7).every(Boolean), JSON.stringify(t7));
+  check("T7 Videos/Forms/Animations/Audio/Sheets/Mockups: 'Coming in Batch 6x' states, available-now items, working links; 3D shows its pack", Object.values(t7).every(Boolean), JSON.stringify(t7));
 
   // T8. Unstar from Graphics' Starred row: hidden again, removal synced (tombstone) to Drive.
   await openElementCategory("Graphics");
@@ -3679,6 +3838,772 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   if (await dlDialog().count()) await page.keyboard.press("Escape");
   await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
   await elementsHome();
+}
+
+// ================= Batch 6B: Elements › Graphics at Canva-Pro depth (library, carousels, See all, multi-colour recolouring, exports) =================
+{
+  const gPanel = page.getByRole("tabpanel", { name: "Elements" });
+  const gRegion = (name) => gPanel.getByRole("region", { name, exact: true });
+  const tb = () => page.getByRole("toolbar", { name: "Selection toolbar" });
+  const bWait = async (fn, ms = 8000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
+  };
+  const elTab = page.getByRole("tab", { name: "Elements" });
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.getByRole("button", { name: "Add page" }).click();
+  await settle();
+  const gPages = (await savedDoc()).pages.length;
+  if ((await elTab.getAttribute("aria-selected")) !== "true") await elTab.click();
+  await openElementCategory("Graphics");
+  const gEls0 = await count();
+
+  // B1. 12 section carousels + Stickers; Next / Previous page; nested 3D + Animations kept; browsing adds nothing.
+  const bSections = await gPanel.locator("[data-graphic-section]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-graphic-section")));
+  const cel = gRegion("Event & Celebration");
+  await cel.scrollIntoViewIfNeeded();
+  await bWait(async () => (await cel.locator("[data-graphic] svg").count()) === 4);
+  const b1first = await cel.locator("[data-graphic]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-graphic")));
+  await cel.getByRole("button", { name: "Next page of Event & Celebration" }).click();
+  const b1second = await cel.locator("[data-graphic]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-graphic")));
+  const b1prev = await cel.getByRole("button", { name: "Previous page of Event & Celebration" }).count();
+  await cel.getByRole("button", { name: "Previous page of Event & Celebration" }).click();
+  check("B1 Graphics: 12 section carousels + Stickers, Next / Previous page, nested 3D + Animations, no canvas change",
+    bSections.length === 13 && bSections[0] === "featured" && bSections.at(-1) === "stickers" && b1first.length === 4 && b1second.length === 4 && !b1second.some((x) => b1first.includes(x)) && b1prev === 1 &&
+      (await gPanel.locator('[data-nested="3d"]').count()) === 1 && (await gPanel.locator('[data-nested="animations"]').count()) === 1 && (await count()) === gEls0,
+    JSON.stringify({ bSections, b1first, b1second }));
+
+  // B2. See all (Hand-drawn & Doodles): sticky Back to Graphics, section + style chips, 24-chunk grid with artwork.
+  await gPanel.getByRole("button", { name: "See all Hand-drawn & Doodles", exact: true }).click();
+  await gPanel.locator('[data-see-all="doodles"]').waitFor();
+  await bWait(async () => (await gPanel.locator("[data-graphic] svg").count()) >= 24);
+  const b2tiles = await gPanel.locator("[data-tile]").count();
+  const b2svg = await gPanel.locator("[data-graphic] svg").count();
+  const b2styles = await gPanel.getByRole("tablist", { name: "Hand-drawn & Doodles styles" }).getByRole("tab").allInnerTexts();
+  const b2sections = await gPanel.getByRole("tablist", { name: "Graphics sections" }).getByRole("tab").count();
+  const b2head = await gPanel.locator("h3").first().innerText();
+  await gPanel.getByRole("tablist", { name: "Hand-drawn & Doodles styles" }).getByRole("tab", { name: "Gradient", exact: true }).click();
+  const b2empty = await gPanel.locator("[data-empty-results]").count();
+  await gPanel.getByRole("tablist", { name: "Hand-drawn & Doodles styles" }).getByRole("tab", { name: "All", exact: true }).click();
+  await gPanel.getByRole("button", { name: "Back to Graphics", exact: true }).click();
+  await gPanel.locator("[data-graphic-section]").first().waitFor();
+  check("B2 See all: Back to Graphics header, 12 section chips, 7 style chips, 24+ tiles in a chunked grid, style chip filters, back",
+    b2head === "Hand-drawn & Doodles" && b2sections === 12 && b2styles.join(",") === "All,Flat,Outline,Duotone,Hand-drawn,Gradient,Minimal" && b2tiles >= 24 && b2tiles <= 30 && b2svg >= 24 && b2empty === 1 &&
+      (await gPanel.locator("[data-graphic-section]").count()) === 13,
+    JSON.stringify({ b2head, b2sections, b2styles, b2tiles, b2svg, b2empty }));
+
+  // B3. Filters popover: Style = Hand-drawn lists only hand-drawn graphics; Clear all restores the carousels.
+  await gPanel.getByRole("button", { name: /^Filters/ }).click();
+  const gPop = page.getByRole("dialog", { name: "Element filters" });
+  await gPop.waitFor();
+  await gPop.getByRole("radiogroup", { name: "Style" }).getByRole("radio", { name: "Hand-drawn" }).click();
+  await page.keyboard.press("Escape");
+  await gPop.waitFor({ state: "detached" });
+  await bWait(async () => (await gPanel.locator("[data-graphic] svg").count()) >= 12);
+  const b3styles = await gPanel.locator("[data-graphic]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-styles") ?? ""));
+  await gPanel.getByRole("button", { name: /^Filters/ }).click();
+  await gPop.getByRole("button", { name: "Clear all" }).click();
+  await page.keyboard.press("Escape");
+  await gPanel.locator("[data-graphic-section]").first().waitFor();
+  check("B3 Hand-drawn filter: only hand-drawn graphics (doodles, sketch arrows); Clear all restores Graphics",
+    b3styles.length >= 12 && b3styles.every((x) => x.split(" ").includes("hand-drawn")) && (await gPanel.locator("[data-graphic-section]").count()) === 13 && (await count()) === gEls0,
+    `${b3styles.length}: ${b3styles.slice(0, 3).join(" | ")}`);
+
+  // B4. Insert a multi-colour library graphic (1 step): sanitized SVG, 4 colour slots + Reset (disabled) + Flip.
+  await cel.scrollIntoViewIfNeeded();
+  await cel.getByRole("button", { name: "Add Mandala – Gold graphic to the canvas", exact: true }).click();
+  await bWait(async () => (await count()) === gEls0 + 1);
+  let bd = await savedDoc();
+  const gEl = bd.pages[gPages - 1].elements.at(-1);
+  const pal = tb().getByRole("group", { name: "Graphic colours" });
+  await pal.waitFor();
+  const b4slots = await pal.locator("[data-slot-color]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-slot-color")));
+  const b4reset = await pal.getByRole("button", { name: "Reset colours" }).isDisabled();
+  check("B4 Mandala inserted as a sanitized multi-colour SVG with 4 slot swatches; Reset disabled",
+    gEl?.type === "svg" && gEl.recolor === false && /^Mandala/.test(gEl.name) && !/on\w+=|<script|href=/i.test(gEl.markup) && b4slots.length === 4 && b4reset,
+    JSON.stringify({ name: gEl?.name, b4slots, b4reset }));
+
+  // B5. Two slot edits (picker hex) = 2 steps; Undo / Redo; Reset colours = 1 step (undo restores); Flip horizontal.
+  const node = els().last();
+  const pick = async (slot, hex) => {
+    const label = `Graphic colour ${slot} of ${b4slots.length}`;
+    await pal.getByRole("button", { name: label, exact: true }).click();
+    const dlg = page.getByRole("dialog", { name: label, exact: true });
+    await dlg.waitFor();
+    const docSwatches = await dlg.getByRole("group", { name: `Graphic colour ${slot}: Default colours` }).count();
+    await dlg.getByRole("textbox", { name: `Graphic colour ${slot} hex` }).fill(hex);
+    await dlg.getByRole("textbox", { name: `Graphic colour ${slot} hex` }).press("Enter");
+    await pal.getByRole("button", { name: label, exact: true }).click();
+    await dlg.waitFor({ state: "detached" });
+    return docSwatches;
+  };
+  const sw1 = await pick(1, "#0a7e3d");
+  const sw2 = await pick(2, "#e0115f");
+  const slotsNow = async () => pal.locator("[data-slot-color]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-slot-color")));
+  const b5edit = await slotsNow();
+  const b5canvas = (await node.locator('[fill="#0a7e3d"]').count()) > 0 && (await node.locator('[fill="#e0115f"]').count()) > 0 && (await node.locator(`[fill="${b4slots[0]}"]`).count()) === 0;
+  await page.evaluate(() => document.activeElement?.blur());
+  await pressUndo();
+  const b5undo = await slotsNow();
+  await page.keyboard.press("Control+Shift+z");
+  const b5redo = await slotsNow();
+  await pressUndo();
+  await pressUndo();
+  const b5undo2 = await slotsNow();
+  await page.keyboard.press("Control+Shift+z");
+  await page.keyboard.press("Control+Shift+z");
+  await pal.getByRole("button", { name: "Reset colours" }).click();
+  const b5reset = await slotsNow();
+  bd = await savedDoc();
+  const b5resetDoc = !bd.pages[gPages - 1].elements.at(-1).colors;
+  await page.evaluate(() => document.activeElement?.blur());
+  await pressUndo();
+  const b5back = await slotsNow();
+  await tb().getByRole("button", { name: "Flip", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Flip horizontal" }).click();
+  await page.keyboard.press("Escape").catch(() => {});
+  bd = await savedDoc();
+  const gNow = bd.pages[gPages - 1].elements.at(-1);
+  check("B5 2 slot edits via the shared picker, Undo / Redo one step each, Reset colours one step (undo restores), Flip horizontal; source markup untouched",
+    sw1 === 1 && sw2 === 1 && b5edit[0] === "#0a7e3d" && b5edit[1] === "#e0115f" && b5canvas &&
+      b5undo[0] === "#0a7e3d" && b5undo[1] === b4slots[1] && b5redo[1] === "#e0115f" && b5undo2.join() === b4slots.join() &&
+      b5reset.join() === b4slots.join() && b5resetDoc && b5back[0] === "#0a7e3d" && b5back[1] === "#e0115f" &&
+      gNow.flipX === true && gNow.markup === gEl.markup && gNow.colors?.[0] === "#0a7e3d",
+    JSON.stringify({ sw1, sw2, b5edit, b5undo, b5redo, b5undo2, b5reset, b5resetDoc, b5back, flipX: gNow.flipX }));
+
+  // B6. Right-click the graphic: Graphic group > Download selection (recoloured PNG).
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  const gb = await node.boundingBox();
+  await page.mouse.click(gb.x + gb.width / 2, gb.y + gb.height / 2, { button: "right" });
+  const gMenu = page.getByRole("menu");
+  const gMenuOpen = await gMenu.waitFor({ timeout: 3000 }).then(() => true).catch(() => false);
+  let gDl = "";
+  if (gMenuOpen && (await gMenu.getByRole("group", { name: "Graphic" }).count())) {
+    const [d] = await Promise.all([page.waitForEvent("download"), gMenu.getByRole("menuitem", { name: "Download selection" }).click()]);
+    gDl = d.suggestedFilename();
+  } else if (gMenuOpen) await page.keyboard.press("Escape");
+  check("B6 right-click a graphic: Graphic group > Download selection saves a PNG", gDl.endsWith(".png"), gDl || "no Graphic group");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+
+  // B7. SVG + PNG export of this page carry the overridden hexes (and the flip), vector + offline.
+  const onlyThisPage = async () => {
+    await dlDialog().getByRole("button", { name: "Select pages" }).click();
+    const all = dlDialog().getByRole("checkbox", { name: /^All pages/ });
+    if (!(await all.isChecked())) await all.check();
+    await all.uncheck();
+    await dlDialog().getByRole("checkbox", { name: `Page ${gPages}`, exact: true }).check();
+    await dlDialog().getByRole("button", { name: "Done" }).click();
+  };
+  await openDownload("SVG");
+  await onlyThisPage();
+  const gSvg = await runDownload();
+  const gSvgText = Buffer.from(gSvg.bytes).toString("utf8");
+  const gv = {
+    file: gSvg.name.endsWith(".svg"),
+    hex1: /#0a7e3d/i.test(gSvgText),
+    hex2: /#e0115f/i.test(gSvgText),
+    original: !new RegExp(b4slots[0], "i").test(gSvgText),
+    flip: /scale\(-1 1\)/.test(gSvgText),
+    vector: !/foreignObject|<script/i.test(gSvgText),
+    offline: !/href="https?:/.test(gSvgText),
+  };
+  check("B7 SVG export: recoloured hexes (both edited slots), original slot colour gone, flip kept; vector, offline", Object.values(gv).every(Boolean), JSON.stringify(gv));
+  await openDownload("PNG");
+  await onlyThisPage();
+  const gPng = await runDownload();
+  const gpx = await page.evaluate(
+    async ({ b64 }) => {
+      const i = new Image();
+      i.src = `data:image/png;base64,${b64}`;
+      await i.decode();
+      const c = document.createElement("canvas");
+      c.width = i.naturalWidth;
+      c.height = i.naturalHeight;
+      const x = c.getContext("2d");
+      x.drawImage(i, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      const hit = (r, g, b) => {
+        let n = 0;
+        for (let k = 0; k < d.length; k += 4) if (Math.abs(d[k] - r) <= 6 && Math.abs(d[k + 1] - g) <= 6 && Math.abs(d[k + 2] - b) <= 6 && d[k + 3] > 240) n++;
+        return n;
+      };
+      return { green: hit(0x0a, 0x7e, 0x3d), pink: hit(0xe0, 0x11, 0x5f) };
+    },
+    { b64: Buffer.from(gPng.bytes).toString("base64") },
+  );
+  check("B7 PNG export draws the recoloured slots (both overridden hexes present as pixels)", gPng.name.endsWith(".png") && gpx.green > 200 && gpx.pink > 200, JSON.stringify(gpx));
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await elementsHome();
+}
+
+// ================= Batch 6P: Pixabay (server proxy) + Iconify 3D / full-colour shelves + lazy BG Remover =================
+{
+  const pPanel = page.getByRole("tabpanel", { name: "Elements" });
+  const tb = () => page.getByRole("toolbar", { name: "Selection toolbar" });
+  const pWait = async (fn, ms = 8000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
+  };
+  const elTab = page.getByRole("tab", { name: "Elements" });
+  const openElements = async () => {
+    if ((await elTab.getAttribute("aria-selected")) !== "true" || !(await pPanel.count())) await elTab.click();
+    await pPanel.waitFor();
+  };
+
+  // P0. The real server routes (no browser mocks): SSRF allowlist + validation, nothing sent upstream.
+  const api = (path) => context.request.get(`${BASE}${path}`);
+  const ssrf = [];
+  for (const u of ["http://169.254.169.254/latest/meta-data", "https://localhost/x.png", "https://evil.com/a.png", "https://cdn.pixabay.com.evil.com/a.png", "file:///etc/passwd"]) ssrf.push((await api(`/api/stock/proxy?url=${encodeURIComponent(u)}`)).status());
+  const probe = await (await api("/api/stock/pixabay?probe=1")).json();
+  const bad = await api("/api/stock/pixabay?q=x&image_type=svg");
+  const badBody = await bad.text();
+  check("P0 server: proxy blocks localhost / metadata / foreign hosts (403); search validates params; key never in a response",
+    ssrf.every((c) => c === 403) && typeof probe.configured === "boolean" && (probe.configured ? bad.status() === 400 : bad.status() === 200) && !/key|GOCSPX/i.test(JSON.stringify(probe) + badBody),
+    JSON.stringify({ ssrf, probe: probe.configured, bad: bad.status() }));
+
+  // Fresh page with Pixabay "configured" (mocked) and the BG Remover stand-in.
+  pxMock.configured = true;
+  await page.reload();
+  await page.getByRole("banner").waitFor();
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.getByRole("button", { name: "Add page" }).click();
+  await settle();
+  await openElements();
+  const allEls = (d) => d.pages.flatMap((pg) => pg.elements);
+  const ids0 = new Set(allEls(await savedDoc()).map((e) => e.id));
+  const newest = async () => allEls(await savedDoc()).filter((e) => !ids0.has(e.id)).at(-1);
+  const byId = async (id) => allEls(await savedDoc()).find((e) => e.id === id);
+  await openElementCategory("Graphics");
+  const els0 = await count();
+
+  // P1. Graphics leads with 9 Pixabay shelves (transparent illustrations, then vectors), the 3 Iconify designer
+  // shelves, "Powered by Pixabay", then the 13 Batch 6B carousels under "Basic Vectors (Offline)".
+  const shelf = (id) => pPanel.locator(`[data-studio-shelf="${id}"]`);
+  await pWait(async () => (await shelf("px-trending").locator("[data-pixabay]").count()) === 4);
+  const p1shelves = await pPanel.locator("[data-studio-shelf]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-studio-shelf")));
+  const p1credit = await pPanel.getByRole("link", { name: "Powered by Pixabay" }).first().getAttribute("href");
+  const p1search = pxMock.searches.find((q) => q.image_type === "illustration");
+  await pPanel.locator("[data-basic-vectors]").scrollIntoViewIfNeeded();
+  check("P1 Graphics: 9 Pixabay shelves + 3 Iconify designer shelves lead; Powered by Pixabay; Basic Vectors (Offline) keeps the 13 6B carousels",
+    p1shelves.slice(0, 12).join(",") === "px-trending,px-watercolor,px-wedding,px-abstract,px-stickers,px-business,px-ornaments,px-doodles,px-icons,ic-3d,ic-colour,ic-duotone" &&
+      p1credit === "https://pixabay.com/" && p1search?.colors === "transparent" && (await pPanel.locator("[data-basic-vectors] [data-graphic-section]").count()) === 13 && (await count()) === els0,
+    JSON.stringify({ p1shelves, p1credit, p1search }));
+  await shelf("px-trending").scrollIntoViewIfNeeded();
+
+  // P2. Iconify designer shelves: batched per prefix (fluent-emoji, noto, streamline-color, …); tiles are sanitized SVG.
+  const ic3d = shelf("ic-3d");
+  await ic3d.scrollIntoViewIfNeeded();
+  await pWait(async () => (await ic3d.locator("[data-iconify]").count()) === 4);
+  await shelf("ic-duotone").scrollIntoViewIfNeeded();
+  await pWait(async () => (await shelf("ic-duotone").locator("[data-iconify]").count()) === 4);
+  const sets = new Set(stockHits.designerSets ?? []);
+  check("P2 Iconify 3D / full-colour / duotone shelves render (fluent-emoji, noto, streamline-color, flat-color-icons, solar requested)",
+    ["fluent-emoji", "noto", "streamline-color", "flat-color-icons", "solar", "ph", "logos"].every((x) => sets.has(x)) && (await ic3d.locator("[data-iconify]").count()) === 4,
+    [...sets].join(","));
+
+  // P3. A Pixabay illustration inserts through the proxy as an embedded transparent PNG (1 step, credit kept, no hotlink).
+  await shelf("px-watercolor").scrollIntoViewIfNeeded();
+  await pWait(async () => (await shelf("px-watercolor").locator("[data-pixabay]").count()) === 4);
+  await shelf("px-watercolor").locator("[data-pixabay]").first().click();
+  await pWait(async () => (await count()) === els0 + 1);
+  const pIllu = await newest();
+  check("P3 Pixabay graphic inserted via /api/stock/proxy as an embedded PNG with credit (no Pixabay URL stored)",
+    pIllu?.type === "image" && pIllu.src.startsWith("data:image/png") && pIllu.credit?.provider === "pixabay" && pIllu.credit?.creator === "Kai" && !/pixabay\.com/.test(pIllu.src) && pxMock.proxied.some((u) => /_1280\.png$/.test(u)),
+    JSON.stringify({ type: pIllu?.type, src: pIllu?.src?.slice(0, 22), credit: pIllu?.credit }));
+  await page.keyboard.press("Control+z");
+  await pWait(async () => (await count()) === els0);
+  check("P3 one undo step removes it", (await count()) === els0 && !(await newest()));
+
+  // P4. An Iconify 3D graphic inserts as a sanitized multi-colour SVG with live slot recolouring.
+  await ic3d.scrollIntoViewIfNeeded();
+  await ic3d.locator("[data-iconify]").first().click();
+  await pWait(async () => (await count()) === els0 + 1);
+  const pSvg = await newest();
+  const pSlots = await tb().getByRole("group", { name: "Graphic colours" }).locator("[data-slot-color]").count();
+  check("P4 Iconify fluent-emoji graphic: sanitized multi-colour SVG, colour slots in the toolbar",
+    pSvg?.type === "svg" && pSvg.recolor === false && !/onload|<script/i.test(pSvg.markup) && pSlots >= 3, JSON.stringify({ type: pSvg?.type, recolor: pSvg?.recolor, pSlots }));
+  await page.keyboard.press("Delete");
+  await pWait(async () => (await count()) === els0);
+
+  // P5. See all (24-chunk grid) + Back to Graphics.
+  await shelf("px-watercolor").scrollIntoViewIfNeeded();
+  await pPanel.getByRole("button", { name: "See all Watercolor & Floral", exact: true }).click();
+  await pWait(async () => (await pPanel.locator('[data-pixabay-grid="graphic"] [data-pixabay]').count()) === 24);
+  const p5tiles = await pPanel.locator('[data-pixabay-grid="graphic"] [data-pixabay]').count();
+  const p5credit = await pPanel.getByRole("link", { name: "Powered by Pixabay" }).count();
+  await pPanel.getByRole("button", { name: "Back to Graphics", exact: true }).click();
+  await shelf("px-trending").waitFor();
+  check("P5 See all Watercolor & Floral: 24 tiles + Powered by Pixabay; Back to Graphics", p5tiles === 24 && p5credit === 1 && (await pPanel.locator("[data-studio-shelf]").count()) === 12, `${p5tiles},${p5credit}`);
+
+  // P6. Photos: 7 Pixabay themed carousels; Editor's choice switches to the filtered grid; Load more pages.
+  await openElementCategory("Photos");
+  await pWait(async () => (await shelf("pp-trending").locator("[data-pixabay]").count()) === 4);
+  const p6shelves = await pPanel.locator("[data-studio-shelf]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-studio-shelf")));
+  const p6credit = await pPanel.getByRole("link", { name: "Powered by Pixabay" }).count();
+  await pPanel.getByRole("button", { name: "Editor's choice" }).click();
+  await pWait(async () => (await pPanel.locator('[data-pixabay-grid="photo"] [data-pixabay]').count()) === 24);
+  await pPanel.getByRole("button", { name: "Load more" }).click();
+  await pWait(async () => (await pPanel.locator('[data-pixabay-grid="photo"] [data-pixabay]').count()) === 48);
+  const p6grid = await pPanel.locator('[data-pixabay-grid="photo"] [data-pixabay]').count();
+  const p6req = pxMock.searches.filter((q) => q.image_type === "photo" && q.editors_choice === "true");
+  await pPanel.getByRole("button", { name: "Editor's choice" }).click();
+  await shelf("pp-trending").waitFor();
+  check("P6 Photos: 7 Pixabay carousels + credit; Editor's choice grid (24) + Load more (48, page 2)",
+    p6shelves.join(",") === "pp-trending,pp-backgrounds,pp-events,pp-nature,pp-business,pp-textures,pp-minimal" && p6credit === 1 && p6grid === 48 && p6req.some((q) => q.page === "2"),
+    JSON.stringify({ p6shelves, p6credit, p6grid, pages: p6req.map((q) => q.page) }));
+
+  // P7. Insert a Pixabay photo (embedded JPEG through the proxy, 1 step), then BG Remover.
+  await shelf("pp-trending").locator("[data-pixabay]").first().click();
+  await pWait(async () => (await count()) === els0 + 1);
+  const photo = await newest();
+  check("P7 Pixabay photo inserted as an embedded JPEG with credit", photo?.type === "image" && photo.src.startsWith("data:image/jpeg") && photo.credit?.provider === "pixabay", photo?.src?.slice(0, 22));
+  const bgBtn = tb().getByRole("button", { name: "BG Remover", exact: true });
+  await bgBtn.click();
+  await tb().getByRole("button", { name: "Restore original", exact: true }).waitFor({ timeout: 15000 });
+  const cut = await byId(photo.id);
+  const alpha = await page.evaluate(async (src) => {
+    const i = new Image();
+    i.src = src;
+    await i.decode();
+    const c = document.createElement("canvas");
+    c.width = i.naturalWidth;
+    c.height = i.naturalHeight;
+    const x = c.getContext("2d");
+    x.drawImage(i, 0, 0);
+    const at = (fx, fy) => x.getImageData(Math.floor(c.width * fx), Math.floor(c.height * fy), 1, 1).data[3];
+    return { corner: at(0.02, 0.02), centre: at(0.5, 0.5) };
+  }, cut.src);
+  check("P8 BG Remover: transparent PNG cutout (corner alpha 0, subject opaque), originalSrc kept, model never downloaded",
+    cut.src.startsWith("data:image/png") && cut.bgRemoved === true && cut.originalSrc === photo.src && alpha.corner === 0 && alpha.centre === 255 && imglyHits.length === 0,
+    JSON.stringify({ alpha, bgRemoved: cut.bgRemoved, imgly: imglyHits.length }));
+
+  // P9. Undo / redo (1 step each way), Restore original (1 step).
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+z");
+  await pWait(async () => (await byId(photo.id)).src === photo.src);
+  const u1 = await byId(photo.id);
+  await page.keyboard.press("Control+y");
+  await pWait(async () => (await byId(photo.id)).bgRemoved === true);
+  const r1 = await byId(photo.id);
+  await page.locator(`[data-element-id="${photo.id}"]`).click();
+  await tb().getByRole("button", { name: "Restore original", exact: true }).click();
+  await pWait(async () => (await byId(photo.id)).src === photo.src);
+  const restored = await byId(photo.id);
+  await page.keyboard.press("Control+z");
+  await pWait(async () => (await byId(photo.id)).bgRemoved === true);
+  const back = await byId(photo.id);
+  check("P9 undo restores the photo, redo the cutout; Restore original (1 step) and its undo",
+    u1.src === photo.src && !u1.bgRemoved && r1.src === cut.src && restored.src === photo.src && !restored.bgRemoved && !restored.originalSrc && back.src === cut.src,
+    JSON.stringify({ u1: u1.src === photo.src, r1: r1.src === cut.src, restored: restored.src === photo.src, back: back.src === cut.src }));
+
+  // P10. Transparent PNG export keeps the cutout's alpha: the removed blue backdrop is gone, the orange subject remains.
+  // (The fixture backdrop is ~5x the subject's area; only JPEG fringe pixels at the subject edge may survive, < 5%.)
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await openDownload("PNG");
+  const tSwitch = dlDialog().getByRole("switch", { name: "Transparent background" });
+  if ((await tSwitch.getAttribute("aria-checked")) !== "true") await tSwitch.click();
+  {
+    // Only the page holding the cutout (same flow as the 6S / 6B sections).
+    const pageNo = (await savedDoc()).pages.findIndex((pg) => pg.elements.some((e) => e.id === photo.id)) + 1;
+    await dlDialog().getByRole("button", { name: "Select pages" }).click();
+    const all = dlDialog().getByRole("checkbox", { name: /^All pages/ });
+    if (!(await all.isChecked())) await all.check();
+    await all.uncheck();
+    await dlDialog().getByRole("checkbox", { name: `Page ${pageNo}`, exact: true }).check();
+    await dlDialog().getByRole("button", { name: "Done" }).click();
+  }
+  const pPng = await runDownload();
+  const px10 = await page.evaluate(
+    async ({ b64 }) => {
+      const i = new Image();
+      i.src = `data:image/png;base64,${b64}`;
+      await i.decode();
+      const c = document.createElement("canvas");
+      c.width = i.naturalWidth;
+      c.height = i.naturalHeight;
+      const x = c.getContext("2d");
+      x.drawImage(i, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      let blue = 0, orange = 0, clear = 0;
+      for (let k = 0; k < d.length; k += 4) {
+        if (d[k + 3] === 0) clear++;
+        else if (d[k + 3] > 240 && Math.abs(d[k] - 30) < 30 && Math.abs(d[k + 1] - 144) < 30 && d[k + 2] > 220) blue++;
+        else if (d[k + 3] > 240 && d[k] > 220 && Math.abs(d[k + 1] - 115) < 30 && d[k + 2] < 60) orange++;
+      }
+      return { blue, orange, clear };
+    },
+    { b64: Buffer.from(pPng.bytes).toString("base64") },
+  );
+  check("P10 transparent PNG export: cutout alpha preserved (no backdrop pixels, subject drawn, clear pixels)", pPng.name.endsWith(".png") && px10.blue * 20 < px10.orange && px10.orange > 500 && px10.clear > 1000, JSON.stringify(px10));
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+
+  // P11. Terms: nothing hotlinked or fetched from Pixabay by the browser; every search went through our route.
+  check("P11 no direct browser requests to pixabay.com / cdn.pixabay.com (search + images via our routes)", pxMock.direct.length === 0 && pxMock.searches.length > 0, pxMock.direct.slice(0, 2).join(" | "));
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await elementsHome();
+}
+
+// ================= Batch 7T: Templates Pro (Figma imports, carousels, See all, decks) + Save as template + Elements › 3D =================
+{
+  const tpl = page.getByRole("tabpanel", { name: "Templates" });
+  const elP = page.getByRole("tabpanel", { name: "Elements" });
+  const w7 = async (fn, ms = 8000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn()) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
+  };
+  const allText = (d) => d.pages.flatMap((pg) => pg.elements).filter((e) => e.type === "text").map((e) => e.html).join(" | ");
+  const hits0 = { ...T7.hits };
+  const openTemplates = async () => {
+    const t = page.getByRole("tab", { name: "Templates" });
+    if ((await t.getAttribute("aria-selected")) !== "true" || !(await tpl.count())) await t.click();
+    await tpl.waitFor();
+  };
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await openTemplates();
+  for (let i = 0; i < 3 && (await tpl.getByRole("button", { name: /^(Go back|Back to Templates)$/ }).count()); i++) await tpl.getByRole("button", { name: /^(Go back|Back to Templates)$/ }).first().click();
+  await tpl.getByRole("button", { name: "All", exact: true }).click();
+  await tpl.getByRole("searchbox", { name: "Search templates" }).fill("");
+
+  // X1. Shelves: Events & Wedding / Social Media / Presentations / Business carousels with Previous / Next / See all; imported cards carry a size badge.
+  await w7(async () => (await tpl.locator("[data-template-shelf]").count()) >= 4);
+  const shelves = await tpl.locator("[data-template-shelf]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-template-shelf")));
+  const nextB = tpl.getByRole("button", { name: "Next Business", exact: true });
+  const scrollOf = () => tpl.locator('[data-template-shelf="Business"] [data-carousel-track]').evaluate((n) => n.scrollLeft).catch(() => -1);
+  const s0 = await scrollOf();
+  await nextB.click();
+  await page.waitForTimeout(600);
+  const s1 = await scrollOf();
+  await tpl.getByRole("button", { name: "Previous Business", exact: true }).click();
+  await page.waitForTimeout(600);
+  const wedCard = tpl.getByRole("group", { name: "Fixture Wedding Card" });
+  const badge = (await wedCard.count()) ? await wedCard.innerText() : "";
+  check("X1 Templates shelves are carousels (Events & Wedding, Social Media, Presentations, Business) with Previous / Next; imported cards show size badges",
+    ["Events & Wedding", "Social Media", "Presentations", "Business"].every((x) => shelves.includes(x)) && (s0 < 0 || s1 > s0) && /1050\s*×\s*1500/.test(badge),
+    JSON.stringify({ shelves, s0, s1, badge: badge.slice(0, 60) }));
+
+  // X2. See all: sticky "Back to Templates" header, the full shelf grid, then back to the carousels.
+  await tpl.getByRole("button", { name: "See all Presentations", exact: true }).click();
+  const back = tpl.getByRole("button", { name: "Back to Templates", exact: true });
+  const sticky = await tpl.locator("[data-template-see-all] > :first-child").evaluate((n) => getComputedStyle(n).position).catch(() => "");
+  const seeAllCards = await tpl.getByRole("button", { name: /^Open template / }).allInnerTexts().then((x) => x.length);
+  const hasDeck = (await tpl.getByRole("button", { name: "Open template Fixture Pitch Deck", exact: true }).count()) === 1;
+  await back.click();
+  check("X2 See all Presentations: sticky Back to Templates + full grid (built-in + imported deck); back returns to carousels",
+    sticky === "sticky" && hasDeck && seeAllCards >= 2 && (await tpl.locator("[data-template-shelf]").count()) >= 4, JSON.stringify({ sticky, seeAllCards, hasDeck }));
+
+  // X3. Search + chip: "pitch" in Presentations finds the imported deck; Use template on a single-page import is 1 undo step.
+  await tpl.getByRole("button", { name: "Presentations", exact: true }).click();
+  await tpl.getByRole("searchbox", { name: "Search templates" }).fill("pitch");
+  const found = (await tpl.getByRole("button", { name: "Open template Fixture Pitch Deck", exact: true }).count()) === 1;
+  await tpl.getByRole("searchbox", { name: "Search templates" }).fill("");
+  await tpl.getByRole("button", { name: "All", exact: true }).click();
+  const pages0 = (await savedDoc()).pages.length;
+  await wedCard.hover();
+  await tpl.getByRole("button", { name: "Use template Fixture Wedding Card", exact: true }).click();
+  const gotWed = await w7(async () => allText(await savedDoc()).includes("Amelia &amp; Rowan"));
+  const d3 = await savedDoc();
+  const wedImg = d3.pages.flatMap((pg) => pg.elements).some((e) => e.type === "text" && e.html.includes("Amelia"));
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await pressUndo();
+  const undone = await w7(async () => !allText(await savedDoc()).includes("Amelia"));
+  check("X3 search+chip finds the imported deck; Use template inserts the Figma-converted design (editable text) as 1 undo step",
+    found && gotWed && wedImg && undone && (await savedDoc()).pages.length === pages0, JSON.stringify({ found, gotWed, wedImg, undone }));
+
+  // X4. Decks: Apply all pages (1 undo step) or a single page.
+  await openTemplates();
+  await tpl.getByRole("button", { name: "Open template Fixture Pitch Deck", exact: true }).click();
+  await tpl.getByRole("button", { name: "Apply all 2 pages" }).waitFor({ timeout: 8000 });
+  await w7(async () => !(await tpl.getByRole("button", { name: "Apply all 2 pages" }).isDisabled()));
+  await tpl.getByRole("button", { name: "Apply all 2 pages" }).click();
+  const allApplied = await w7(async () => { const d = await savedDoc(); return d.pages.length === 2 && allText(d).includes("Seed Round Pitch") && allText(d).includes("Traction"); });
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await pressUndo();
+  const deckUndone = await w7(async () => (await savedDoc()).pages.length === pages0 && !allText(await savedDoc()).includes("Seed Round Pitch"));
+  await openTemplates();
+  await tpl.getByRole("button", { name: "Apply page 2 of Fixture Pitch Deck" }).click();
+  const one = await w7(async () => { const t = allText(await savedDoc()); return t.includes("Traction") && !t.includes("Seed Round Pitch"); });
+  await tpl.getByRole("button", { name: "Go back" }).click();
+  check("X4 deck: Apply all 2 pages (one undo step) and Apply page 2 only", allApplied && deckUndone && one, JSON.stringify({ allApplied, deckUndone, one, pages0 }));
+  check("X4b imported index cached per page load (no refetch across Templates visits); packs fetched on demand, once each",
+    T7.hits.templates - hits0.templates <= 1 && T7.hits.packs - hits0.packs <= 2 && T7.hits.packs >= 2, JSON.stringify({ before: hits0, after: T7.hits }));
+
+  // X5. File › Save as template… → dialog (title, category, Brand toggle) → Brand / Saved tab with Brand badge.
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Save as template…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Save as template" });
+  await dlg.waitFor();
+  await dlg.getByRole("textbox", { name: "Template title" }).fill("Smoke Brand Kit");
+  await dlg.getByRole("combobox", { name: "Category" }).selectOption("Business");
+  await dlg.getByRole("checkbox", { name: "Mark as Brand Template" }).check();
+  await dlg.getByRole("button", { name: "Save template" }).click();
+  const closed = await w7(async () => (await dlg.count()) === 0, 15000);
+  const local = await page.evaluate(() => JSON.parse(localStorage.getItem("easel:templates:v1") ?? '{"items":[]}').items);
+  const savedT = local.find((t) => t.title === "Smoke Brand Kit");
+  await openTemplates();
+  await tpl.getByRole("button", { name: "Brand / Saved", exact: true }).click();
+  const card = tpl.getByRole("group", { name: "Smoke Brand Kit" });
+  await card.waitFor({ timeout: 8000 }).catch(() => {});
+  const cardText = (await card.count()) ? await card.innerText() : "";
+  const driveOk = drive.byRole("template").length === 0 || drive.byRole("template").some((f) => f.name === "Smoke Brand Kit.easel-template.json");
+  check("X5 File › Save as template… saves title/category/Brand + thumbnail + full document; listed under Brand / Saved with a Brand badge",
+    closed && savedT?.brand === true && savedT?.category === "Business" && /^data:image\/jpeg/.test(savedT?.thumb ?? "") && savedT?.doc?.schemaVersion === 1 && cardText.includes("Brand") && driveOk,
+    JSON.stringify({ closed, brand: savedT?.brand, cat: savedT?.category, thumb: (savedT?.thumb ?? "").slice(0, 16), cardText: cardText.slice(0, 40), driveFiles: drive.byRole("template").length }));
+
+  // X6. Use template applies a fresh copy (new ids; editing it never touches the saved template).
+  const before = await savedDoc();
+  const beforeIds = new Set(before.pages.flatMap((pg) => pg.elements).map((e) => e.id));
+  await card.hover();
+  await tpl.getByRole("button", { name: "Use template Smoke Brand Kit", exact: true }).click();
+  const copied = await w7(async () => (await savedDoc()).pages.flatMap((pg) => pg.elements).some((e) => !beforeIds.has(e.id)));
+  const after = await savedDoc();
+  const savedIds = new Set(savedT.doc.pages.flatMap((pg) => pg.elements).map((e) => e.id));
+  const fresh = after.pages.flatMap((pg) => pg.elements).filter((e) => !beforeIds.has(e.id));
+  const untouched = await page.evaluate(() => JSON.parse(localStorage.getItem("easel:templates:v1")).items.find((t) => t.title === "Smoke Brand Kit").doc);
+  check("X6 Use template applies a fresh copy (new element ids, saved template unchanged)",
+    copied && fresh.length > 0 && fresh.every((e) => !savedIds.has(e.id)) && JSON.stringify(untouched) === JSON.stringify(savedT.doc), JSON.stringify({ copied, fresh: fresh.length }));
+  await tpl.getByRole("searchbox", { name: "Search templates" }).fill("nomatch-xyz");
+  const noHit = (await tpl.getByRole("group", { name: "Smoke Brand Kit" }).count()) === 0;
+  await tpl.getByRole("searchbox", { name: "Search templates" }).fill("smoke");
+  const hit = (await tpl.getByRole("group", { name: "Smoke Brand Kit" }).count()) === 1;
+  await tpl.getByRole("searchbox", { name: "Search templates" }).fill("");
+  check("X6b Brand / Saved search", noHit && hit);
+  await tpl.getByRole("button", { name: "All", exact: true }).click();
+
+  // X7. Elements › 3D: the lazy pack, "…" Star / Unstar + See more like this, click-insert as a PNG image (1 undo step).
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.getByRole("tab", { name: "Elements" }).click();
+  await elP.waitFor();
+  const landing = await elP.getByRole("region", { name: "Browse categories" }).getByRole("button").count();
+  await openElementCategory("3D");
+  await elP.locator("[data-3d]").first().waitFor({ timeout: 8000 });
+  const rocketKey = "3d:3d-business-3d-icon-pack-rocket";
+  await elP.getByRole("button", { name: "See all Business 3D Icon Pack", exact: true }).click();
+  const seeAll3d = await w7(async () => (await elP.locator("[data-3d]").count()) === 20);
+  const n0 = await els().count();
+  await elP.getByRole("button", { name: "Add Rocket 3D icon to the canvas", exact: true }).click();
+  const added = await w7(async () => (await els().count()) === n0 + 1);
+  const rocket = (await savedDoc()).pages.flatMap((pg) => pg.elements).find((e) => e.type === "image" && e.src === "/3d/assets/business-3d-icon-pack/rocket.png");
+  const rendered = await w7(() => page.locator('[data-element-id] img[src="/3d/assets/business-3d-icon-pack/rocket.png"]').first().evaluate((i) => i.complete && i.naturalWidth === 512).catch(() => false));
+  await pressUndo();
+  const undo3d = await w7(async () => (await els().count()) === n0);
+  await page.keyboard.press("Control+Shift+z");
+  const redo3d = await w7(async () => (await els().count()) === n0 + 1);
+  await elP.locator(`[data-tile="${rocketKey}"]`).hover();
+  await elP.locator(`[data-more="${rocketKey}"]`).click();
+  const pop = page.getByRole("dialog", { name: "Rocket details" });
+  await pop.getByRole("button", { name: "Star" }).click();
+  const starred = await w7(() => page.evaluate((k) => (localStorage.getItem("easel:element-stars:v1") ?? "").includes(k), rocketKey));
+  await pop.getByRole("button", { name: "Unstar" }).click();
+  await pop.getByRole("button", { name: "See more like this" }).click();
+  const like = await w7(async () => (await elP.locator("[data-3d]").count()) > 0);
+  check("X7 Elements › 3D: See all pack (20), click inserts a 512 px PNG image (1 undo step, redo), Star/Unstar + See more like this",
+    seeAll3d && added && !!rocket && rendered && undo3d && redo3d && starred && like, JSON.stringify({ seeAll3d, added, rocket: !!rocket, rendered, undo3d, redo3d, starred, like }));
+  await elementsHome();
+  check("X7b Elements landing keeps the 3 x 3 categories", landing === 9 && (await elP.getByRole("region", { name: "Browse categories" }).getByRole("button").count()) === 9, String(landing));
+
+  // X8. PNG export of the page with the 3D icon (same-origin static asset, no tainted canvas).
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await openDownload("PNG");
+  {
+    const pageNo = (await savedDoc()).pages.findIndex((pg) => pg.elements.some((e) => e.type === "image" && e.src.startsWith("/3d/assets/"))) + 1;
+    await dlDialog().getByRole("button", { name: "Select pages" }).click();
+    const allBox = dlDialog().getByRole("checkbox", { name: /^All pages/ });
+    if (!(await allBox.isChecked())) await allBox.check();
+    await allBox.uncheck();
+    await dlDialog().getByRole("checkbox", { name: `Page ${pageNo}`, exact: true }).check();
+    await dlDialog().getByRole("button", { name: "Done" }).click();
+  }
+  const png7 = await runDownload();
+  check("X8 PNG export with an imported 3D icon", png7.name.endsWith(".png") && sniff(png7.bytes) === "png" && png7.bytes.length > 2000, `${png7.name} ${png7.bytes.length} B`);
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+}
+
+// ================= Batch 7F: font catalogue recovery guards (full Google Fonts list, browse with nothing selected, Brand Kit) =================
+{
+  const fp = page.locator("#rail-panel");
+  const fWait = async (fn, ms = 10000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn().catch(() => false)) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
+  };
+  const listTotal = () => fp.locator("[data-font-list-total]").first().getAttribute("data-font-list-total").then(Number);
+  const manifestHits = [];
+  const onResp = (r) => r.url().endsWith("/fonts/google-fonts-v1.json") && manifestHits.push(r.status());
+  page.on("response", onResp);
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.getByRole("tab", { name: "Text" }).click();
+  await page.getByRole("button", { name: "Add a heading" }).click();
+  await settle();
+
+  // 7F-1. The drawer lists the whole catalogue (built-ins + Google Fonts manifest, HTTP 200) with live search.
+  await page.getByRole("button", { name: /^Toggle font selector, current font: / }).click();
+  await fp.getByRole("searchbox", { name: "Search fonts" }).waitFor();
+  const full = await fWait(async () => (await listTotal()) >= 1200);
+  const total = await listTotal();
+  const manifestOk = manifestHits.length === 0 ? (await page.evaluate(() => performance.getEntriesByType("resource").some((e) => e.name.endsWith("/fonts/google-fonts-v1.json")))) : manifestHits.every((c) => c === 200 || c === 304);
+  const cats = {};
+  for (const t of ["Sans serif", "Serif", "Display", "Handwriting", "Monospace"]) {
+    await fp.getByRole("tablist", { name: "Font categories" }).getByRole("tab", { name: t, exact: true }).click();
+    cats[t] = await listTotal().catch(() => 0);
+  }
+  await fp.getByRole("tablist", { name: "Font categories" }).getByRole("tab", { name: "All", exact: true }).click();
+  const catSum = Object.values(cats).reduce((a, b) => a + b, 0);
+  check("7F-1 Font drawer: >= 1,200 fonts listed (manifest HTTP 200), five categories add up to the full list", full && manifestOk && catSum === total && Object.values(cats).every((n) => n > 30), JSON.stringify({ total, cats, manifestHits }));
+
+  // 7F-2. Search a Google-only family (not a built-in), apply it: one undo step, the real face loads on the canvas.
+  await fp.getByRole("searchbox", { name: "Search fonts" }).fill("Zilla Slab");
+  await fp.getByRole("button", { name: "Zilla Slab", exact: true }).click();
+  const docFam = async () => (await savedDoc()).pages.flatMap((pg) => pg.elements).filter((e) => e.type === "text").map((e) => e.fontFamily);
+  const applied = await fWait(async () => (await docFam()).some((f) => f.startsWith('"Zilla Slab"')));
+  const faceLoaded = await fWait(() => page.evaluate(() => document.fonts.check('40px "Zilla Slab"') && [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Zilla Slab" && f.status === "loaded")), 15000);
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await pressUndo();
+  const undone = await fWait(async () => !(await docFam()).some((f) => f.startsWith('"Zilla Slab"')));
+  await page.keyboard.press("Control+Shift+z");
+  const redone = await fWait(async () => (await docFam()).some((f) => f.startsWith('"Zilla Slab"')));
+  check("7F-2 search + apply a Google Font (Zilla Slab, not built-in): face loaded, one undo step, redo", applied && faceLoaded && undone && redone, JSON.stringify({ applied, faceLoaded, undone, redone }));
+
+  // 7F-3. Nothing selected (canvas click; Escape would close the drawer itself): the drawer keeps the full catalogue
+  // (it used to collapse to one sentence) and a click adds a text box in that font.
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await fp.getByRole("searchbox", { name: "Search fonts" }).fill("");
+  const browse = await fWait(async () => (await fp.getByRole("searchbox", { name: "Search fonts" }).count()) === 1 && (await listTotal()) >= 1200);
+  const n0 = await els().count();
+  await fp.getByRole("searchbox", { name: "Search fonts" }).fill("Pacifico");
+  await fp.getByRole("button", { name: "Pacifico", exact: true }).click();
+  const added = await fWait(async () => (await els().count()) === n0 + 1 && (await docFam()).some((f) => f.startsWith('"Pacifico"')));
+  await fp.getByRole("searchbox", { name: "Search fonts" }).fill("").catch(() => {});
+  check("7F-3 with nothing selected the drawer still lists >= 1,200 fonts; clicking one adds a text box in it", browse && added, JSON.stringify({ browse, added }));
+
+  // 7F-4. Brand Kit font pickers offer the whole catalogue (built-ins + Google Fonts), not only the built-ins.
+  await page.getByRole("tab", { name: "Brand" }).click();
+  const bsel = page.getByRole("combobox", { name: "Brand heading font" });
+  await bsel.waitFor();
+  const brandAll = await fWait(async () => (await bsel.locator("option").count()) >= 1200);
+  const groups = await bsel.locator("optgroup").evaluateAll((g) => g.map((x) => `${x.label}:${x.children.length}`));
+  const hasGoogle = (await bsel.locator('optgroup[label="Google Fonts"] option[value="Zilla Slab"]').count()) === 1;
+  check("7F-4 Brand Kit font picker lists >= 1,200 fonts (Built-in + Google Fonts groups)", brandAll && hasGoogle, JSON.stringify({ groups, hasGoogle }));
+  page.off("response", onResp);
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+}
+
+// ================= Batch 7E: real .pptx (download + Save to Google Drive), exact slide / image geometry, full-size Drive thumbnail =================
+{
+  const { default: JSZip } = await import("jszip");
+  const EMU = 914400 / 96;
+  const eWait = async (fn, ms = 15000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn().catch(() => false)) return true;
+      await page.waitForTimeout(150);
+    }
+    return false;
+  };
+  const elP = page.getByRole("tabpanel", { name: "Elements" });
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  // A same-origin image with a known editor box (the Business 3D rocket).
+  await page.getByRole("tab", { name: "Elements" }).click();
+  await elP.waitFor();
+  await openElementCategory("3D");
+  await elP.locator("[data-3d]").first().waitFor({ timeout: 8000 });
+  const seeAllPack = elP.getByRole("button", { name: "See all Business 3D Icon Pack", exact: true });
+  if (await seeAllPack.count()) await seeAllPack.click(); // the pack landing shows 6 tiles; Rocket is in the full grid
+  await elP.getByRole("button", { name: "Add Rocket 3D icon to the canvas", exact: true }).first().click();
+  await settle();
+  const d0 = await savedDoc();
+  const pageIdx = d0.pages.findIndex((pg) => pg.elements.some((e) => e.type === "image" && e.src.endsWith("/rocket.png")));
+  const rocket = d0.pages[pageIdx].elements.filter((e) => e.type === "image" && e.src.endsWith("/rocket.png")).at(-1);
+  await elementsHome();
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  const choosePage = async () => {
+    await dlDialog().getByRole("button", { name: "Select pages" }).click();
+    const all = dlDialog().getByRole("checkbox", { name: /^All pages/ });
+    if (!(await all.isChecked())) await all.check();
+    await all.uncheck();
+    await dlDialog().getByRole("checkbox", { name: `Page ${pageIdx + 1}`, exact: true }).check();
+    await dlDialog().getByRole("button", { name: "Done" }).click();
+  };
+  const geometry = async (bytes) => {
+    const zip = await JSZip.loadAsync(bytes);
+    const pres = await zip.file("ppt/presentation.xml").async("string");
+    const slide = await zip.file("ppt/slides/slide1.xml").async("string");
+    const [, cx, cy] = /<p:sldSz cx="(\d+)" cy="(\d+)"/.exec(pres).map(Number);
+    const pics = [...slide.matchAll(/<p:pic>[\s\S]*?<a:off x="(-?\d+)" y="(-?\d+)"\/>\s*<a:ext cx="(\d+)" cy="(\d+)"\/>/g)].map((m) => m.slice(1).map(Number));
+    return { cx, cy, pics };
+  };
+  const want = [rocket.x, rocket.y, rocket.width, rocket.height].map((v) => Math.round(v * EMU));
+  const matches = (g) => g.pics.some((p) => p.every((v, i) => Math.abs(v - want[i]) <= 2 * EMU));
+
+  // E7-1. Local PPTX download: .pptx name, OOXML archive, slide = canvas size, image frame = editor box.
+  await openDownload("PPTX");
+  await choosePage();
+  const pp = await runDownload();
+  const g1 = await geometry(pp.bytes);
+  check("7E-1 PPTX download: .pptx, slide size = canvas (aspect < 0.1 %), image frame = editor box 1:1",
+    pp.name.endsWith(".pptx") && sniff(pp.bytes) === "zip" && Math.abs(g1.cx / g1.cy - d0.size.width / d0.size.height) / (d0.size.width / d0.size.height) < 0.001 && g1.cx === Math.round(d0.size.width * EMU) && matches(g1),
+    JSON.stringify({ name: pp.name, sld: [g1.cx, g1.cy], size: d0.size, want, pics: g1.pics.slice(0, 4) }));
+
+  // E7-2. Save to Google Drive: a real <title>.pptx with the OOXML MIME type, next to the designs, with an Open link.
+  const before = new Set(drive.files.keys());
+  const saveBtn = dlDialog().getByRole("button", { name: "Save to Google Drive" });
+  const btnShown = (await saveBtn.count()) === 1;
+  if (btnShown) await saveBtn.click();
+  const link = dlDialog().getByRole("link", { name: "Open in Google Drive" });
+  const linked = await eWait(async () => (await link.count()) === 1, 60000);
+  const added = [...drive.files.values()].filter((f) => !before.has(f.id) && f.appProperties?.easel === "export");
+  const up = added[0];
+  const href = linked ? await link.getAttribute("href") : "";
+  const g2 = up ? await geometry(up.content) : null;
+  check("7E-2 Save to Google Drive (PPTX): <title>.pptx, application/vnd.openxmlformats-officedocument.presentationml.presentation, in Easel Designs, Open link, same geometry",
+    btnShown && linked && added.length === 1 && up.name.endsWith(".pptx") && up.mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" &&
+      drive.files.get(up.parents[0])?.appProperties?.easel !== undefined && href === `https://drive.google.com/file/d/${up.id}/view` && g2 && matches(g2) && g2.cx === g1.cx,
+    JSON.stringify({ btnShown, linked, n: added.length, name: up?.name, mime: up?.mimeType, href }));
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+
+  // E7-3. The editable design still saves as an Easel project; its Drive thumbnail is a full-size (1600 px) full-bleed JPEG.
+  const jpegSize = (b) => {
+    for (let i = 2; i < b.length - 9; ) {
+      if (b[i] !== 0xff) return null;
+      const m = b[i + 1];
+      const len = (b[i + 2] << 8) | b[i + 3];
+      if (m >= 0xc0 && m <= 0xc3) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8] };
+      i += 2 + len;
+    }
+    return null;
+  };
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: /^Save to Drive/ }).first().click();
+  let thumb = null;
+  const thumbOk = await eWait(async () => {
+    const designs = drive.byRole("design").filter((f) => /^data:image\/jpeg;base64,/.test(f.thumbnailLink ?? ""));
+    const f = designs.sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0];
+    if (!f) return false;
+    thumb = { mime: f.mimeType, size: jpegSize(Buffer.from(f.thumbnailLink.split(",")[1], "base64")) };
+    return !!thumb.size && Math.max(thumb.size.w, thumb.size.h) === 1600;
+  }, 30000);
+  check("7E-3 editable design stays application/vnd.easel.design+json; Drive thumbnail is a 1600 px full-bleed JPEG (was a 320 px PNG)", thumbOk && thumb.mime === "application/vnd.easel.design+json", JSON.stringify(thumb));
+  if ((await page.getByRole("menu").count()) > 0) await page.keyboard.press("Escape");
 }
 
 {

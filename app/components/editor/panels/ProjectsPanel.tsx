@@ -11,6 +11,7 @@ import { relativeTime } from "@/lib/comments";
 import { Menu, cx } from "../ui";
 import { DriveThumb } from "../drive/DriveUI";
 import { deleteForever, duplicateFile, getRepo, newDesign, openDesign, restoreFile, signIn, trashFile } from "../drive/driveRuntime";
+import { openSaveTemplateDialog } from "@/store/savedTemplates";
 
 /**
  * Batch 5: Projects (left rail). Easel's Google Drive folder: designs and
@@ -220,6 +221,7 @@ export function ProjectsPanel() {
                     { label: "Open", onSelect: () => open(f) },
                     { label: "Rename…", onSelect: () => dialog({ kind: "rename", fileId: f.id, name: f.id === openId ? useEditor.getState().doc.title : f.name }) },
                     { label: "Make a copy", onSelect: () => run(duplicateFile(f.id, f.name), setActionError) },
+                    { label: "Save as template…", onSelect: () => openSaveTemplateDialog(f.id === openId ? { name: f.name } : { fileId: f.id, name: f.name }) },
                     { label: "Move to folder…", onSelect: () => dialog({ kind: "move", fileId: f.id, name: f.name, fromFolderId: folderId }) },
                     { label: "Move to trash", onSelect: () => run(trashFile(f.id), setActionError) },
                   ]}

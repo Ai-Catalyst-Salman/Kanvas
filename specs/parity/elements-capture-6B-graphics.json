@@ -1,0 +1,26 @@
+{
+  "$comment": "Batch 6B live REA capture of Canva Elements > Graphics over CDP 127.0.0.1:9222 (structure and generic labels only: no assets, no item titles, no user recents, no screenshots). Clicked only Elements, one 'See all' and 'Go back'; the canvas was not touched.",
+  "capturedAt": "2026-12-22",
+  "drillDown": {
+    "head": ["button 'Go back'", "heading 'Graphics' (level 5)", "searchbox 'Search elements'", "button 'Show filters'"],
+    "sectionPattern": ["section title", "button 'See all'", "carousel of 5 tiles + 'Next page of list'"],
+    "sectionsObserved": ["Recently used", "Recommended for you", "Featured", "Gradient", "Animations", "Social media", "Icons", "(more below the capture window)"],
+    "tile": ["button 'Add <title> graphic to the canvas' (photo-like items: 'Add <title> photo to the canvas')", "button 'Show details popup' (the '...' info menu)"]
+  },
+  "seeAllPattern": {
+    "head": ["button 'Go back'", "heading <section title> (level 5)"],
+    "layout": "grid of the section's items, carousel strips for related groups"
+  },
+  "canvasToolbar": {
+    "captured": false,
+    "reason": "Selecting or inserting a graphic would modify the user's design; the toolbar follows the 6B brief (colour slots, Reset colours, Flip, Border, Opacity, Animate, Position, Lock, Link, Alt text)."
+  },
+  "easelMapping": {
+    "note": "Easel builds the 12 brief sub-categories as carousels after Recently used / Starred; Canva's Animations entry maps to the nested Animations section kept from 6R; Icons maps to live Iconify icons.",
+    "Featured": ["Featured & Recommended"],
+    "Recommended for you": ["Featured & Recommended"],
+    "Gradient": ["Abstract & Organic Blobs", "Style filter: Gradient"],
+    "Social media": ["Social & UI Elements"],
+    "Icons": ["Icons (live Iconify)"]
+  }
+}

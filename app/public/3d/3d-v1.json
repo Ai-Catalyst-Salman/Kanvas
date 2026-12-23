@@ -1,0 +1,199 @@
+{
+ "version": 1,
+ "generated": "2026-12-23",
+ "packs": [
+  {
+   "id": "business-3d-icon-pack",
+   "title": "Business 3D Icon Pack",
+   "category": "Business 3D",
+   "count": 20,
+   "source": {
+    "fileKey": "f26HXiMHYz2uUbMuNnR2ds",
+    "name": "Free Business 3D Icon Pack (Community)",
+    "url": "https://www.figma.com/design/f26HXiMHYz2uUbMuNnR2ds"
+   }
+  }
+ ],
+ "items": [
+  {
+   "id": "3d-business-3d-icon-pack-bill-printers",
+   "n": "Bill Printers",
+   "t": "bill printers 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/bill-printers.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-brief-case-bag",
+   "n": "Brief Case Bag",
+   "t": "brief case bag 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/brief-case-bag.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-calender",
+   "n": "Calender",
+   "t": "calender 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/calender.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-clock",
+   "n": "Clock",
+   "t": "clock 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/clock.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-coin-bag",
+   "n": "Coin Bag",
+   "t": "coin bag 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/coin-bag.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-credit-card",
+   "n": "Credit Card",
+   "t": "credit card 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/credit-card.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-desktop-computer-graph",
+   "n": "Desktop Computer Graph",
+   "t": "desktop computer graph 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/desktop-computer-graph.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-draf-note",
+   "n": "Draf Note",
+   "t": "draf note 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/draf-note.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-folder",
+   "n": "Folder",
+   "t": "folder 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/folder.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-magnifying-glass",
+   "n": "Magnifying Glass",
+   "t": "magnifying glass 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/magnifying-glass.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-mail-bill-payment",
+   "n": "Mail Bill Payment",
+   "t": "mail bill payment 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/mail-bill-payment.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-note-calculator",
+   "n": "Note Calculator",
+   "t": "note calculator 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/note-calculator.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-projector",
+   "n": "Projector",
+   "t": "projector 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/projector.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-rocket",
+   "n": "Rocket",
+   "t": "rocket 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/rocket.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-rolls-of-paper",
+   "n": "Rolls Of Paper",
+   "t": "rolls of paper 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/rolls-of-paper.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-safe-box",
+   "n": "Safe Box",
+   "t": "safe box 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/safe-box.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-money-coin",
+   "n": "Money Coin",
+   "t": "money coin 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/money-coin.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-smartphone",
+   "n": "Smartphone",
+   "t": "smartphone 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/smartphone.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-speaker",
+   "n": "Speaker",
+   "t": "speaker 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/speaker.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  },
+  {
+   "id": "3d-business-3d-icon-pack-target",
+   "n": "Target",
+   "t": "target 3d business icon",
+   "src": "/3d/assets/business-3d-icon-pack/target.png",
+   "w": 512,
+   "h": 512,
+   "pack": "business-3d-icon-pack"
+  }
+ ]
+}

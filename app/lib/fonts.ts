@@ -394,6 +394,15 @@ export function cssUrl(def: FontDef): string {
 
 const cssLoads = new Map<string, Promise<void>>();
 
+/**
+ * A family whose stylesheet failed is retried after this long (or as soon as the
+ * browser reports it is back online), never on every call: text re-renders call
+ * ensureFontCss constantly, and an immediate retry would flood the network.
+ */
+export const FONT_CSS_RETRY_MS = 15_000;
+const cssFailedAt = new Map<string, number>();
+let onlineHooked = false;
+
 /** Inject the family's stylesheet once. Resolves when it has loaded (or failed). */
 export function ensureFontCss(family: string): Promise<void> {
   const def = findFont(family);
@@ -401,13 +410,28 @@ export function ensureFontCss(family: string): Promise<void> {
   const key = def.family;
   const existing = cssLoads.get(key);
   if (existing) return existing;
+  // Batch 7F: a failed stylesheet is not cached forever, but it is retried with a back-off, not on every call.
+  const failed = cssFailedAt.get(key);
+  if (failed !== undefined && Date.now() - failed < FONT_CSS_RETRY_MS) return Promise.resolve();
+  if (!onlineHooked && typeof window !== "undefined") {
+    onlineHooked = true;
+    window.addEventListener("online", () => cssFailedAt.clear());
+  }
   const p = new Promise<void>((resolve) => {
     const link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = cssUrl(def);
     link.dataset.easelFont = def.family;
-    link.onload = () => resolve();
-    link.onerror = () => resolve();
+    link.onload = () => {
+      cssFailedAt.delete(key);
+      resolve();
+    };
+    link.onerror = () => {
+      link.remove();
+      cssFailedAt.set(key, Date.now());
+      if (cssLoads.get(key) === p) cssLoads.delete(key);
+      resolve();
+    };
     document.head.appendChild(link);
   });
   cssLoads.set(key, p);

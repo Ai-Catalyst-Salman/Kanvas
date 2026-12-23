@@ -7,9 +7,10 @@ import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import type { EditorDocument, Page } from "@/lib/schema";
-import { googleConfig, inAllowedDomain } from "@/lib/drive/config";
+import { googleConfig, inAllowedDomain, type DriveExportKind } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, designName } from "@/lib/drive/repo";
+import { templateDrive } from "@/store/savedTemplates";
 import {
   AuthError,
   clearSession,
@@ -61,6 +62,9 @@ const token = () => (session && session.expiresAt > Date.now() ? session.accessT
 function makeRepo() {
   return new DriveRepo(new DriveClient({ token, refresh: silentRefresh }));
 }
+
+// Batch 7T: saved templates sync through the same repository while signed in.
+templateDrive.repo = () => (repo && isSignedIn() ? repo : null);
 
 /** The connected repository (throws `auth` when signed out). */
 export function getRepo(): DriveRepo {
@@ -263,16 +267,27 @@ const hasContent = (doc: EditorDocument) => doc.pages.length > 1 || doc.pages.so
 const THUMB_TIMEOUT_MS = 8000;
 
 /**
- * Drive thumbnail: page 1 at 320 px, rendered like an export. Best effort: a
- * failure or a slow render (huge images) never blocks the save. Replaceable
- * for tests (jsdom has no canvas).
+ * Drive thumbnail: page 1, full bleed (0, 0, width, height, background
+ * included), rendered like an export. Best effort: a failure or a slow render
+ * (huge images) never blocks the save. Replaceable for tests (jsdom has no canvas).
+ *
+ * Batch 7E: Drive cannot preview an Easel project file, so its viewer shows
+ * this image. At 320 px it appeared as a tiny picture in the middle of a white
+ * viewer; it is now 1600 px on the long side (Drive's recommended width), JPEG,
+ * and kept under Drive's 2 MB thumbnail limit.
  */
+export const THUMB_LONG_SIDE = 1600;
+const THUMB_MAX_BYTES = 1_500_000;
 export const thumbnails = {
   async render(doc: EditorDocument): Promise<Uint8Array | null> {
     const { renderPageToCanvas, canvasToBytes } = await import("@/lib/render");
     const { width, height } = doc.size;
-    const canvas = await renderPageToCanvas(doc.pages[0], width, height, { scale: 320 / Math.max(width, height), matte: "#ffffff" });
-    return canvasToBytes(canvas, "image/png");
+    const canvas = await renderPageToCanvas(doc.pages[0], width, height, { scale: Math.min(THUMB_LONG_SIDE / Math.max(width, height), 4), matte: "#ffffff" });
+    for (const q of [0.85, 0.7, 0.5]) {
+      const bytes = await canvasToBytes(canvas, "image/jpeg", q);
+      if (bytes.length <= THUMB_MAX_BYTES) return bytes;
+    }
+    return null;
   },
 };
 
@@ -285,6 +300,16 @@ async function makeThumbnail(doc: EditorDocument): Promise<Uint8Array | null> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Batch 7E: save an exported file (PPTX / PDF / PNG) to Google Drive next to the
+ * designs (`Easel Designs/`, or the open design's folder) with its real extension
+ * and MIME type. The editable Easel project itself keeps saving as before.
+ */
+export async function saveExportToDrive(o: { filename: string; kind: DriveExportKind; content: Blob }): Promise<DriveFile> {
+  const d = useDrive.getState();
+  return getRepo().saveExport({ ...o, parentId: d.folderId ?? d.rootId ?? undefined, docId: useEditor.getState().doc.id });
 }
 
 /** Debounced autosave (called on every document change while signed in). */

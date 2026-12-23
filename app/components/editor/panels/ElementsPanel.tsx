@@ -6,10 +6,14 @@ import { SHAPE_PRESETS, isLinePreset, type ShapePreset } from "@/lib/shapes";
 import { GRAPHICS, STICKERS } from "@/lib/graphics";
 import { activeFilterCount, catalogItem, categoryById, categoryPath, isNested, matchesFilters, matchingCategories, parentOf, searchCatalog } from "@/lib/elements";
 import { useElements } from "@/store/elements";
-import { SearchBox, cx } from "../ui";
+import { probePixabay } from "@/lib/pixabay";
+import { SearchBox, SectionTitle, cx } from "../ui";
 import { GridsSection, TablesSection, gridHits, tableHits } from "./DataElements";
 import { ChartLibraryBody, ChartResults, chartHitCount } from "./ChartLibrary";
-import { GraphicCategories, GraphicGrid, StickerGrid } from "./GraphicsLibrary";
+import { GraphicCategories, StickerGrid } from "./GraphicsLibrary";
+import { CatalogGrid, CatalogTile } from "./elements/CatalogGrid";
+import { useThreeDLibrary } from "./elements/ThreeDTile";
+import { useGraphicsLibrary } from "./elements/LibGraphicTile";
 import { IconGrid, useIconSearch } from "./IconPicker";
 import { PhotoGrid, StockIconResults, usePhotoSearch } from "./StockMedia";
 import { CategoryGrid } from "./elements/CategoryGrid";
@@ -62,6 +66,9 @@ export function ElementsPanel() {
 
   // The drawer opens on the landing view each time (drill-downs do not outlive it).
   useEffect(() => () => useElements.getState().home(), []);
+  // Batch 6P: ask our server (locally, no upstream call) whether Pixabay is configured, so Graphics / Photos
+  // open with their final layout.
+  useEffect(() => void probePixabay(), []);
 
   // Switching pills starts the list at the top (the sticky header stays put).
   const setPill = (p: Pill) => {
@@ -79,7 +86,18 @@ export function ElementsPanel() {
   const keep = useMemo(() => (filterCount ? (key: string) => { const it = catalogItem(key); return !!it && matchesFilters(it, filters); } : undefined), [filterCount, filters]);
 
   // Cross-category catalogue search: titles, tags, categories and collections (+ filters).
-  const hits = useMemo(() => (searching ? searchCatalog({ query, filters }) : []), [searching, query, filters]);
+  // Batch 6B: a search also needs the graphics library manifest (fetched once, lazily).
+  const lib = useGraphicsLibrary(searching).version;
+  // Batch 7T: a landing search also covers the 3D pack.
+  const lib3d = useThreeDLibrary(searching).version;
+  const hits = useMemo(() => {
+    void lib;
+    void lib3d;
+    return searching ? searchCatalog({ query, filters }) : [];
+  }, [searching, query, filters, lib, lib3d]);
+  const threeDHits = useMemo(() => hits.filter((h) => h.kind === "model3d"), [hits]);
+  const allGraphicHits = useMemo(() => hits.filter((h) => h.kind === "graphic" || h.kind === "libgraphic"), [hits]);
+  const libHits = useMemo(() => hits.filter((h) => h.kind === "libgraphic"), [hits]);
   const refsOf = useCallback((kind: string) => hits.filter((h) => h.kind === kind).map((h) => h.ref), [hits]);
   const graphicHits = useMemo(() => byRef(GRAPHICS, refsOf("graphic")), [refsOf]);
   const stickerHits = useMemo(() => byRef(STICKERS, refsOf("sticker")), [refsOf]);
@@ -158,7 +176,7 @@ export function ElementsPanel() {
     const none = (n: number, w: string) => (n ? null : <NoMatch what={w} query={what} />);
     switch (pill) {
       case "all": {
-        const total = graphicHits.length + stickerHits.length + photoCount + shapeHits.length + lineHits.length + frameHits.length + grids + charts + iconCount;
+        const total = graphicHits.length + libHits.length + threeDHits.length + stickerHits.length + photoCount + shapeHits.length + lineHits.length + frameHits.length + grids + charts + iconCount;
         body = (
           <>
             {networkNote}
@@ -175,9 +193,22 @@ export function ElementsPanel() {
                 </div>
               </section>
             )}
-            {graphicHits.length > 0 && (
+            {allGraphicHits.length > 0 && (
               <Titled title="Graphics" onSeeAll={() => setPill("graphics")} seeAllLabel="See all graphics">
-                <GraphicGrid items={graphicHits} limit={8} />
+                <div className="grid grid-cols-4 gap-2">
+                  {allGraphicHits.slice(0, 8).map((i) => (
+                    <CatalogTile key={i.key} item={i} />
+                  ))}
+                </div>
+              </Titled>
+            )}
+            {threeDHits.length > 0 && (
+              <Titled title="3D" onSeeAll={() => openCategory("3d", { query })} seeAllLabel="See all 3D">
+                <div className="grid grid-cols-4 gap-2" data-3d-results={threeDHits.length}>
+                  {threeDHits.slice(0, 4).map((i) => (
+                    <CatalogTile key={i.key} item={i} />
+                  ))}
+                </div>
               </Titled>
             )}
             {stickerHits.length > 0 && (
@@ -218,7 +249,16 @@ export function ElementsPanel() {
         body = (
           <>
             {networkNote}
-            {graphicHits.length ? <GraphicCategories items={graphicHits} /> : <NoMatch what="graphics" query={what} />}
+            {graphicHits.length > 0 && <GraphicCategories items={graphicHits} />}
+            {libHits.length > 0 && (
+              <section aria-label="Graphics library">
+                <SectionTitle>
+                  Graphics library <span className="font-normal text-neutral-500">· {libHits.length}</span>
+                </SectionTitle>
+                <CatalogGrid key={`${query}|${JSON.stringify(filters)}|${libHits.length}`} items={libHits} label="Graphics library results" />
+              </section>
+            )}
+            {!graphicHits.length && !libHits.length && <NoMatch what="graphics" query={what} />}
             {!filterCount && iconsBlock()}
             {!filterCount && query.trim() && <StockIconResults query={query} />}
           </>

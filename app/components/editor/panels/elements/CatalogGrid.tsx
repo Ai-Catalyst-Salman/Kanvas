@@ -12,6 +12,8 @@ import { GraphicTile, StickerTile } from "../GraphicsLibrary";
 import { GridTile, TableTile } from "../DataElements";
 import { ChartTile } from "../ChartLibrary";
 import { FrameTile, PresetTile } from "./tiles";
+import { LibGraphicTile } from "./LibGraphicTile";
+import { ThreeDTile } from "./ThreeDTile";
 
 /** One catalogue item rendered with its existing tile (click to add, drag onto the page, "…" info). */
 export function CatalogTile({ item }: { item: ElementItem }) {
@@ -28,6 +30,10 @@ export function CatalogTile({ item }: { item: ElementItem }) {
       const s = STICKERS.find((x) => x.id === item.ref);
       return s ? <StickerTile s={s} /> : null;
     }
+    case "libgraphic":
+      return <LibGraphicTile id={item.ref} />;
+    case "model3d":
+      return <ThreeDTile id={item.ref} />;
     case "frame": {
       const f = FRAME_MASKS.find((x) => x.mask === item.ref);
       return f ? <FrameTile mask={f.mask} label={f.label} large /> : null;

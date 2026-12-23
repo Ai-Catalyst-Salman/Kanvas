@@ -618,8 +618,13 @@ export function scalePage(p: Page, from: { width: number; height: number }, to: 
  * size, validated with zod (defaults filled) and DOMPurify-sanitized.
  */
 export function materializeTemplate(t: Template, target: { width: number; height: number }): Page[] {
-  return t.build().map((p) => {
-    const parsed = PageSchema.parse(scalePage(p, t, target));
+  return materializePages(t.build(), t, target);
+}
+
+/** Batch 7T: the same for any pages (imported Figma packs, saved templates). */
+export function materializePages(pages: Page[], from: { width: number; height: number }, target: { width: number; height: number }): Page[] {
+  return pages.map((p) => {
+    const parsed = PageSchema.parse(scalePage(p, from, target));
     return { ...parsed, elements: sanitizeElements(parsed.elements) };
   });
 }

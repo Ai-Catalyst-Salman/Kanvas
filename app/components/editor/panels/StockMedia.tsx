@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, ImageOff, Info, Loader2, RotateCw, WifiOff } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { sanitizeSvg } from "@/lib/sanitize";
+import { svgPalette } from "@/lib/svgPalette";
 import { clearStockCooldown, creditLine, fetchIconSvg, isAbortError, resolveStockPhoto, searchIcons, searchPhotos, snapshotImage, supersededReason, tileSources, type StockIcon, type StockPhoto, type StockStatus } from "@/lib/stock";
 import { DND_MIME, type InsertPayload } from "../Stage";
 import { SectionTitle } from "../ui";
@@ -277,10 +278,18 @@ async function iconMarkup(icon: StockIcon): Promise<string | null> {
 
 const svgDataUrl = (markup: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
 
-const iconPayload = (icon: StockIcon, markup: string): InsertPayload => ({ kind: "svg", markup, name: icon.label, recolor: true });
+/** Batch 6P: multi-colour sets (3D / full-colour) insert with their palette (5-slot recolouring); single-colour icons tint. */
+const iconPayload = (icon: StockIcon, markup: string, tint?: string | null): InsertPayload =>
+  svgPalette(markup).length ? { kind: "svg", markup, name: icon.label, recolor: false } : { kind: "svg", markup, name: icon.label, recolor: true, ...(tint ? { color: tint } : {}) };
 
 /** Iconify results for a query (shown after the bundled icon set). */
-export function StockIconResults({ query, limit }: { query: string; limit?: number }) {
+/**
+ * Live Iconify icons (batched: one search + one request per icon set).
+ * Batch 6B: `tint` (the Elements colour filter) previews and inserts the icons
+ * in that colour instead of hiding them (stock icons have no fixed palette).
+ */
+export function StockIconResults({ query, limit, tint, prefixes, title = "More icons (Iconify)", region = "More icons" }: { query: string; limit?: number; tint?: string | null; prefixes?: readonly string[]; title?: string; region?: string }) {
+  const prefixKey = prefixes?.join(",") ?? "";
   const q = useDebounced(query.trim(), 350);
   const [res, setRes] = useState<{ q: string; attempt: number; items: StockIcon[]; status: StockStatus } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -288,25 +297,25 @@ export function StockIconResults({ query, limit }: { query: string; limit?: numb
   useEffect(() => {
     if (!q) return;
     return runStock(
-      (signal) => searchIcons(q, signal),
+      (signal) => searchIcons(q, signal, prefixKey ? { prefixes: prefixKey.split(",") } : undefined),
       (r) => setRes({ q, attempt, items: r.items, status: r.status }),
     );
-  }, [q, attempt]);
+  }, [q, attempt, prefixKey]);
   // Sanitize once per result list (tiles render the sanitized markup as data-URL images: no per-icon requests).
   const tiles = useMemo(() => {
     const items = res?.items ?? [];
     return (limit ? items.slice(0, limit) : items).flatMap((icon) => {
       const m = cachedMarkup(icon);
-      return m ? [{ icon, src: svgDataUrl(m) }] : [];
+      return m ? [{ icon, src: svgDataUrl(tint ? m.replace(/currentColor/g, tint) : m) }] : [];
     });
-  }, [res, limit]);
+  }, [res, limit, tint]);
   if (!q) return null;
   const fresh = res?.q === q ? res : null;
   const list = fresh ? tiles : [];
   const retrying = fresh !== null && fresh.attempt !== attempt;
   return (
-    <section aria-label="More icons">
-      <SectionTitle>More icons (Iconify)</SectionTitle>
+    <section aria-label={region}>
+      <SectionTitle>{title}</SectionTitle>
       {!fresh ? (
         <p className="py-2 text-xs text-neutral-500">Searching open icon sets…</p>
       ) : fresh.status !== "ok" ? (
@@ -320,7 +329,7 @@ export function StockIconResults({ query, limit }: { query: string; limit?: numb
           </span>
           <button
             type="button"
-            aria-label="Retry icon search"
+            aria-label={region === "More icons" ? "Retry icon search" : `Retry ${region.toLowerCase()} search`}
             disabled={retrying}
             onClick={() => {
               clearStockCooldown();
@@ -345,7 +354,7 @@ export function StockIconResults({ query, limit }: { query: string; limit?: numb
               onDragStart={(e) => {
                 const m = svgCache.get(icon.id);
                 if (!m) return e.preventDefault();
-                e.dataTransfer.setData(DND_MIME, JSON.stringify(iconPayload(icon, m)));
+                e.dataTransfer.setData(DND_MIME, JSON.stringify(iconPayload(icon, m, tint)));
                 e.dataTransfer.effectAllowed = "copy";
               }}
               onClick={async () => {
@@ -353,7 +362,7 @@ export function StockIconResults({ query, limit }: { query: string; limit?: numb
                 try {
                   const m = await iconMarkup(icon);
                   if (!m) throw new Error("That icon could not be used.");
-                  void insertAtCenter(iconPayload(icon, m), { key: `iconify:${icon.id}`, label: icon.label });
+                  void insertAtCenter(iconPayload(icon, m, tint), { key: `iconify:${icon.id}`, label: icon.label });
                 } catch (e) {
                   setError((e as Error).message);
                 }

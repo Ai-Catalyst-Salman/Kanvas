@@ -39,7 +39,7 @@ export interface CtxItem {
 }
 
 export interface CtxGroup {
-  id: "edit" | "layer" | "element" | "image" | "shape";
+  id: "edit" | "layer" | "element" | "image" | "shape" | "graphic";
   label: string;
   items: CtxItem[];
 }
@@ -99,6 +99,10 @@ export function contextMenuModel(selection: EditorElement[], o: { canPaste: bool
   // Batch 6S: a single shape or line downloads exactly as drawn (fill, border, rounding, text, ends, line type).
   if (single?.type === "shape") {
     groups.push({ id: "shape", label: isLineLike(single.shape) ? "Line" : "Shape", items: [{ id: "download", label: "Download selection" }] });
+  }
+  // Batch 6B: a graphic downloads as drawn (recoloured, flipped).
+  if (single?.type === "svg") {
+    groups.push({ id: "graphic", label: "Graphic", items: [{ id: "download", label: "Download selection" }] });
   }
   return groups;
 }

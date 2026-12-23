@@ -25,6 +25,7 @@ import { useEditor } from "@/store/editor";
 import { sliderGesture } from "./actions";
 import { alignToPage, enterPan, exitPan, flip, pickAndReplace, removeFrameImage, setFrameZoom, startCrop, type AlignTarget } from "./imageActions";
 import { ColorButton, Divider, IconButton, Popover, SliderField, cx } from "./ui";
+import { BgRemoverButton } from "./BgRemoverButton";
 
 /**
  * Image and frame contextual controls (parity spec batch 3 §1). Order follows
@@ -265,6 +266,7 @@ export function ImageToolbar({ el, update, editOpen }: { el: ImageElement; updat
         <SlidersHorizontal size={14} /> Edit
       </TextButton>
       <ReplaceButton id={el.id} />
+      <BgRemoverButton key={el.id} el={el} />
       <Divider />
       <BorderControls el={el} update={update} />
       <CornerControl el={el} update={update} />

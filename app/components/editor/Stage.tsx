@@ -42,6 +42,8 @@ export type InsertPayload =
       aspect?: number;
       /** Batch 4E-1: stickers insert with an element animation. */
       animation?: AnimationKindName;
+      /** Batch 6B: tint for single-colour icons (the Graphics colour filter). */
+      color?: string;
     }
   | { kind: "image"; src: string; width: number; height: number; name?: string; credit?: MediaCredit }
   | { kind: "frame"; mask: FrameMaskKind }
@@ -99,7 +101,7 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
           return;
         }
       }
-      const el = createSvg(markup, cx, cy, { name: payload.name, strokeWidth: payload.strokeWidth, recolor: payload.recolor, aspect: payload.aspect });
+      const el = createSvg(markup, cx, cy, { name: payload.name, strokeWidth: payload.strokeWidth, recolor: payload.recolor, aspect: payload.aspect, color: payload.color });
       const anim = payload.animation ? ElementAnimationSchema.safeParse({ kind: payload.animation }) : null;
       addElement(anim?.success && anim.data.kind !== "none" ? { ...el, animation: anim.data } : el);
       return;

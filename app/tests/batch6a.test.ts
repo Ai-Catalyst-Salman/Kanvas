@@ -79,7 +79,8 @@ describe("Browse categories registry", () => {
       graphics: "ready:6B",
       photos: "ready:6D",
       videos: "planned:6F",
-      "3d": "planned:6C",
+      // Batch 7T: the imported Business 3D Icon Pack makes 3D browsable.
+      "3d": "ready:6C",
       forms: "planned:6E",
       animations: "planned:6C",
       audio: "planned:6F",
@@ -92,8 +93,8 @@ describe("Browse categories registry", () => {
     });
     for (const c of ELEMENT_CATEGORIES) {
       expect(c.blurb.length).toBeGreaterThan(10);
-      // Batch 6S: Shapes has its full catalogue (nothing left planned); every other category still lists what is coming.
-      if (c.id === "shapes") expect(c.planned).toEqual([]);
+      // Batch 6S / 6B: Shapes and Graphics have their full catalogues (nothing left planned); every other category still lists what is coming.
+      if (c.id === "shapes" || c.id === "graphics") expect(c.planned).toEqual([]);
       else expect(c.planned.length).toBeGreaterThan(0);
       if (c.status === "planned") expect(c.chips).toEqual([]);
       expect(new Set(c.chips.map((x) => x.id)).size).toBe(c.chips.length);

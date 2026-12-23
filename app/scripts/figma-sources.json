@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "sources": [
+    { "fileKey": "f26HXiMHYz2uUbMuNnR2ds", "target": "elements_3d", "category": "Business 3D", "title": "Business 3D Icon Pack", "maxItems": 48 },
+    { "fileKey": "hbS6JolgiQvslkLZWY6Qyz", "target": "templates_single", "category": "Events & Wedding", "title": "Wedding Invitation Kit", "maxItems": 24 },
+    { "fileKey": "ofDlduUPN4NXZ1UPnoDfOn", "target": "templates_single", "category": "Social Media", "title": "Instagram Posts Bundle", "maxItems": 30 },
+    { "fileKey": "tIWVA6E1AXmtZaVYUDQ2pM", "target": "templates_deck", "category": "Presentations", "title": "Funded Pitch Decks", "maxDecks": 6, "maxSlidesPerDeck": 10 }
+  ]
+}

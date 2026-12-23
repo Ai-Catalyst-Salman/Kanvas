@@ -1,6 +1,7 @@
 import type { ChartElement, EditorElement, ElementType, FrameElement, GridElement, ImageElement, PathElement, ShapeElement, ShapeText, SvgElement, TableElement, TextElement } from "./schema";
 import { isLineLike, lineCaps, roundingPatch, roundingPct } from "./shapes";
 import { defaultShapeText } from "./shapeStyle";
+import { hasColorOverrides } from "./svgPalette";
 
 /**
  * Copy style / format painter (batch 4A parity §7). A style is a snapshot of
@@ -27,7 +28,8 @@ export interface CopiedStyle {
     lineType?: ShapeElement["lineType"];
   };
   image?: Pick<ImageElement, "adjust" | "filter"> & Partial<Pick<ImageElement, "filterIntensity" | "duotone" | "borderWidth" | "borderColor" | "borderStyle" | "cornerRadius">>;
-  svg?: Pick<SvgElement, "color" | "strokeWidth">;
+  /** Batch 6B: graphics also carry their colour-slot overrides, flip and animation. */
+  svg?: Pick<SvgElement, "color" | "strokeWidth"> & Partial<Pick<SvgElement, "colors" | "flipX" | "flipY" | "animation">>;
   path?: Pick<PathElement, "stroke" | "strokeWidth" | "strokeOpacity">;
   table?: Pick<TableElement, "borders" | "padding" | "fontFamily" | "fontSize" | "color" | "align" | "valign">;
   grid?: Pick<GridElement, "gap" | "cornerRadius" | "slotColor">;
@@ -97,7 +99,9 @@ export function extractStyle(el: EditorElement): CopiedStyle {
       if (el.image) style.image = { adjust: clone(el.image.adjust), filter: el.image.filter, filterIntensity: el.image.filterIntensity, duotone: clone(el.image.duotone) };
       break;
     case "svg":
-      style.svg = { color: el.color, strokeWidth: el.strokeWidth };
+      style.svg = { color: el.color, strokeWidth: el.strokeWidth, flipX: !!el.flipX, flipY: !!el.flipY };
+      if (hasColorOverrides(el.markup, el.colors)) style.svg.colors = [...el.colors!];
+      if (el.animation) style.svg.animation = clone(el.animation);
       break;
     case "path":
       style.path = { stroke: el.stroke, strokeWidth: el.strokeWidth, strokeOpacity: el.strokeOpacity };
@@ -188,8 +192,12 @@ export function stylePatch(style: CopiedStyle, target: EditorElement): Partial<E
       if (style.image && target.image) patch.image = { ...target.image, adjust: clone(style.image.adjust), filter: style.image.filter, filterIntensity: style.image.filterIntensity, duotone: clone(style.image.duotone) } satisfies FrameElement["image"];
       break;
     case "svg":
-      if (style.svg) Object.assign(patch, style.svg);
-      else if (c && target.recolor) patch.color = c;
+      if (style.svg) {
+        const { colors, animation, ...rest } = style.svg;
+        Object.assign(patch, rest);
+        if (colors) patch.colors = [...colors];
+        if (animation) patch.animation = clone(animation);
+      } else if (c && target.recolor) patch.color = c;
       break;
     case "path":
       if (style.path) Object.assign(patch, style.path);

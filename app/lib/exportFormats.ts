@@ -334,6 +334,9 @@ function tableOptions(el: TableElement) {
 
 /** Pad (px) around rasterized elements so effects and strokes are not clipped. */
 export function rasterPad(el: EditorElement): number {
+  // Batch 7E: an image renders entirely inside its box (clipped container, inside border), so its PPTX
+  // picture frame is exactly x / y / width / height (only a shadow can reach outside it).
+  if (el.type === "image") return shadowExtent(el);
   return Math.round(Math.min(120, Math.max(8, Math.max(el.width, el.height) * 0.12))) + shadowExtent(el);
 }
 
