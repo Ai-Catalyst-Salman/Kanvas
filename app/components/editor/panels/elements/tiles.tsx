@@ -9,6 +9,8 @@ import { ShapeThumb } from "../../ShapeGraphic";
 import { type ShapePreset } from "@/lib/shapes";
 import { createFrame } from "@/lib/factory";
 import { chartPreset } from "@/lib/chartCatalog";
+import { chartPresetsPack, framePacks } from "@/lib/lazyPacks";
+import { PackFrameThumb } from "./PackTiles";
 import { sanitizeSvg } from "@/lib/sanitize";
 import type { InsertPayload } from "../../Stage";
 import { SectionTitle, cx } from "../../ui";
@@ -130,12 +132,18 @@ export function RecentThumb({ payload, label }: { payload: InsertPayload; label:
   switch (payload.kind) {
     case "shape":
       return <ShapeThumb shape={payload.shape} props={payload.props} size={36} />;
-    case "frame":
+    case "frame": {
+      // Batch 11: pack frames / mockups (thumbnail once the pack is in memory, else the label).
+      if (payload.mask === "custom") {
+        const fr = payload.shapeId ? framePacks.get()?.byId.get(payload.shapeId) : undefined;
+        return fr ? <PackFrameThumb fr={fr} box={38} /> : <span className="line-clamp-2 px-1 text-center text-[10px] leading-tight text-neutral-600">{label}</span>;
+      }
       return <FrameThumb mask={payload.mask} box={38} />;
+    }
     case "svg":
       return <RecentSvg markup={payload.markup} />;
     case "chart": {
-      const preset = payload.preset ? chartPreset(payload.preset) : undefined;
+      const preset = payload.preset ? (chartPreset(payload.preset) ?? chartPresetsPack.get()?.packChartPreset(payload.preset)) : undefined;
       return preset ? <ChartThumb preset={preset} theme={payload.theme} w={48} h={34} /> : <span className="text-[10px]">{label}</span>;
     }
     default:

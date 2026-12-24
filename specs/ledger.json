@@ -3207,6 +3207,36 @@
         "node scripts/drawer-jitter.mjs http://localhost:3101 (199 STABLE, CLS 0)",
         "node scripts/smoke.mjs http://localhost:3101 (543/543, 0 console errors, 0 CSP violations page + workers, 0 unhandled rejections; real self-hosted OCR). Two earlier runs were cut short by headless-Chrome renderer OOM on a 7.9 GB host with ~1 GB free (0 failed checks before the crash)"
       ]
+    },
+    "B10": {
+      "title": "Batch 10: 3D, Sheets and Forms promoted to top-level Elements modules (12 parents, 3 × 4); real Tables (29 presets), Sheets (10 presets, bounded recursive-descent formula engine, no eval), visual / printable Forms (9 presets, 11 field types, schema JSON); CSV formula-injection guard; Grab Text low-confidence filter; export parity with computed values",
+      "completed": "2026-12-24",
+      "spec": "specs/parity/batch10-modules-3d-sheets-forms.md",
+      "verification": [
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run (634/634: + 42 in tests/batch10-modules-3d-sheets-forms.test.ts; obsolete hierarchy / table-cap expectations updated in batch4b, batch6a, batch6B-graphics, batch6R)",
+        "mutation check: removing #CYCLE! detection, the OCR low-confidence filter or CSV escaping each fails the batch10 suite (all 3 killed, sources restored)",
+        "npm run schema (fixed: resolve hook for extensionless TS imports) regenerates specs/document.schema.json with the form element and number formats; schemaVersion 1",
+        "npx next build: startup 565.1 KB raw / 174.7 KB gz (B9 565.0 / 174.6); presets, formula engine, form code only in lazy chunks; 0 secrets / Supabase",
+        "next start -p 3101 (fresh, after stopping a stale 3101 server): CSP without 'unsafe-eval', COOP same-origin-allow-popups, nosniff, DENY, Referrer/Permissions-Policy, no X-Powered-By on /, /login, /api/stock/pixabay, /ocr/*",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (214 STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 (550/550, B10-1 … B10-7; 0 console errors, 0 CSP violations, 0 unhandled rejections). First run 547/550: F1, X7b (obsolete 9-tile / 7-table counts) and B9-12 (expected every OCR line converted; real tesseract's '® |' line is now unticked by design) updated, regression test added, re-run clean"
+      ]
+    },
+    "B11": {
+      "title": "Batch 11: Animations promoted to a top-level Elements parent (13 parents; Mockups stays in Frames); shared motion engine with 54 animations, 16 page combos and 16 transitions (incl. Lift, Match & Move), hover-only previews, reduced-motion Present and settled-state exports; 220 procedural 3D graphics in 7 lazy packs with one-click tint; 36 chart types with ₹ formatting, Brand Kit palette and safe CSV import/export; 141 frames (A–Z / 0–9) + 24 mockups; 78 grid layouts with one-step grid operations",
+      "completed": "2026-12-24",
+      "spec": "specs/parity/batch11-anim-3d-charts-frames-grids.md",
+      "verification": [
+        "npm run schema (schemaVersion 1; additive optional fields only)",
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run (701/701: + 25 in tests/batch11-anim-3d-charts-frames-grids.test.ts); mutation check 3/3 killed",
+        "next build: startup 8 chunks 565.2 KB raw / 174.7 KB gz; every Batch 11 catalogue in its own lazy chunk; 0 secret / Supabase hits",
+        "next start -p 3101: CSP 'wasm-unsafe-eval' only (no 'unsafe-eval'), nosniff, DENY on /, /login, /api/stock/pixabay, /ocr/*",
+        "scripts/drawer-jitter.mjs: 243 STABLE, CLS 0",
+        "scripts/smoke.mjs: 557/557, 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "server stopped, 0 orphan processes, D:\\rea-tmp empty, 0 mojibake"
+      ]
     }
   }
 }

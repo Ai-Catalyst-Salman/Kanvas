@@ -1,8 +1,9 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { ArrowLeft, ChevronLeft, FolderOpen, LayoutGrid, LayoutTemplate, Palette, Shapes, Sparkles, Type, Upload, Wrench } from "lucide-react";
-import { useEditor, type RailTab } from "@/store/editor";
+import { useEditor, getActivePage, type RailTab } from "@/store/editor";
 import { cx } from "./ui";
 import { ElementsPanel } from "./panels/ElementsPanel";
 import { TextPanel } from "./panels/TextPanel";
@@ -21,7 +22,11 @@ import { AnimatePanel } from "./panels/AnimatePanel";
 import { TransitionsPanel } from "./panels/TransitionsPanel";
 import { ProjectsPanel } from "./panels/ProjectsPanel";
 
-const SIDE_TITLES = { effects: "Effects", font: "Font", image: "Edit image", crop: "Crop", notes: "Notes", shadow: "Shadows", chart: "Chart", animate: "Animate", transition: "Transitions" } as const;
+const SIDE_TITLES = { effects: "Effects", font: "Font", image: "Edit image", crop: "Crop", notes: "Notes", shadow: "Shadows", chart: "Chart", animate: "Animate", transition: "Transitions", table: "Table design", form: "Form builder" } as const;
+
+// Batch 10: the Table / Sheet design panel and the form builder are their own chunks.
+const TableDesignPanel = dynamic(() => import("./panels/TableDesignPanel"), { ssr: false, loading: () => <div className="h-40" aria-busy /> });
+const FormPanel = dynamic(() => import("./panels/FormPanel"), { ssr: false, loading: () => <div className="h-40" aria-busy /> });
 
 const TABS: { id: RailTab; label: string; Icon: React.ComponentType<{ size?: number }> }[] = [
   { id: "ai", label: "AI", Icon: Sparkles },
@@ -103,7 +108,8 @@ export function LeftRail() {
   const selectedChartKey = useEditor((s) => (s.sidePanel === "chart" ? (s.selectedIds[0] ?? "none") : "none"));
   const active = TABS.find((t) => t.id === railTab)!;
   const hasSelection = useEditor((s) => s.selectedIds.length > 0);
-  const title = sidePanel === "animate" && !hasSelection ? "Page Animations" : sidePanel ? SIDE_TITLES[sidePanel] : active.label;
+  const isSheet = useEditor((s) => s.sidePanel === "table" && s.selectedIds.length === 1 && getActivePage().elements.some((e) => e.id === s.selectedIds[0] && e.type === "table" && !!e.sheet));
+  const title = sidePanel === "animate" && !hasSelection ? "Page Animations" : isSheet ? "Sheet" : sidePanel ? SIDE_TITLES[sidePanel] : active.label;
   const wide = !sidePanel && railTab === "brand";
   const mid = !sidePanel && railTab === "templates";
 
@@ -151,7 +157,7 @@ export function LeftRail() {
           // Width switches in one step (never animated: animating width reflows the
           // stage every frame). The scrolling body below carries the containment;
           // the frame itself must not, or the Collapse tab loses its z-order over the stage.
-          className={cx("relative flex flex-col", wide ? "w-[560px]" : mid || sidePanel === "image" || sidePanel === "crop" || sidePanel === "chart" || sidePanel === "animate" || sidePanel === "transition" ? "w-[340px]" : "w-[300px]")}
+          className={cx("relative flex flex-col", wide ? "w-[560px]" : mid || sidePanel === "image" || sidePanel === "crop" || sidePanel === "chart" || sidePanel === "animate" || sidePanel === "transition" || sidePanel === "table" || sidePanel === "form" ? "w-[340px]" : "w-[300px]")}
         >
           <DrawerContent>
           <div className="flex h-12 shrink-0 items-center gap-2 px-4">
@@ -186,6 +192,10 @@ export function LeftRail() {
               <AnimatePanel />
             ) : sidePanel === "transition" ? (
               <TransitionsPanel />
+            ) : sidePanel === "table" ? (
+              <TableDesignPanel />
+            ) : sidePanel === "form" ? (
+              <FormPanel />
             ) : (
               <PanelBody tab={railTab} />
             )}

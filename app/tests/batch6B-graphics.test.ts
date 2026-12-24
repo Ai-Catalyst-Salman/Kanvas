@@ -214,9 +214,9 @@ describe("Graphics drawer: carousels, See all, filters (0 undo steps)", () => {
     await act(async () => useElements.getState().openCategory("graphics"));
     await settle();
     expect(v.qa("[data-graphic-section]").map((n) => n.getAttribute("data-graphic-section"))).toEqual([...GRAPHIC_SECTIONS.map((s) => s.id), "stickers"]);
-    // Nested 3D / Animations sections (6R) are still there.
-    expect(v.q('[data-nested="3d"]')).not.toBeNull();
-    expect(v.q('[data-nested="animations"]')).not.toBeNull();
+    // Batch 10 / 11 made 3D and Animations top-level sections (no nested card left in Graphics).
+    expect(v.q('[data-nested="3d"]')).toBeNull();
+    expect(v.q('[data-nested="animations"]')).toBeNull();
     const cel = v.q('[data-graphic-section="celebration"]')!;
     const first = [...cel.querySelectorAll("[data-graphic]")].map((n) => n.getAttribute("data-graphic"));
     expect(first).toHaveLength(4);

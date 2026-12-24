@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Page, PageTransition } from "@/lib/schema";
 import { transitionBetween, transitionMotion } from "@/lib/animation";
 import { PageView } from "./PageView";
-import { cancelAll, layerFinder, playPhase, prefersReducedMotion, settled } from "./animationPlayer";
+import { cancelAll, layerFinder, playMatchMove, playPhase, prefersReducedMotion, settled } from "./animationPlayer";
 
 interface View {
   /** Outgoing page during a transition. */
@@ -102,6 +102,10 @@ export function SlidePlayer({ pages, index, width, height, animate = true }: { p
     const outNode = view.from !== null ? layerOf(view.from) : null;
     if (outNode && m.outgoing) trans.push(outNode.animate(m.outgoing, { ...opts, fill: "forwards" }));
     if (band.current && m.band) trans.push(band.current.animate(m.band, { ...opts, fill: "both" }));
+    // Batch 11: Match & Move glides the elements both pages share; the outgoing layer stays under the cross-fade.
+    if (view.transition!.kind === "match-move" && view.from !== null && pagesRef.current[view.from]) {
+      trans.push(...playMatchMove(pagesRef.current[view.from], page, outNode, inNode, m.duration, m.easing));
+    }
     const enters = playPhase(page, "enter", layerFinder(inNode), m.duration);
     runs.current = [...trans, ...enters];
     void settled(trans).then(() => {

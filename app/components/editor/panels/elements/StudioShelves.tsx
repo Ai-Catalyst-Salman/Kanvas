@@ -421,6 +421,15 @@ function IconShelfAll({ shelf }: { shelf: IconShelf }) {
   );
 }
 
+/** Batch 10: the Iconify 3D designer set, shown inside the standalone Elements › 3D section too. */
+const GLOSSY = () => ICON_SHELVES.find((s) => s.id === "ic-3d")!;
+export function Glossy3DRow({ onSeeAll }: { onSeeAll: () => void }) {
+  return <IconShelfRow shelf={GLOSSY()} onSeeAll={onSeeAll} />;
+}
+export function Glossy3DAll() {
+  return <IconShelfAll shelf={GLOSSY()} />;
+}
+
 // ---------------------------------------------------------------- Graphics + Photos homes
 
 function SeeAllView({ title, back, onBack, children }: { title: string; back: string; onBack: () => void; children: React.ReactNode }) {

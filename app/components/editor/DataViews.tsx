@@ -6,7 +6,8 @@ import { ImageIcon } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import type { ChartElement, GridElement, TableElement } from "@/lib/schema";
 import { borderSegments, cellBoxes, edgeDash, expandRange, setCellText, stepCell, addRow, rowsOf, resizeTrack, trackOffsets } from "@/lib/table";
-import { gridLabel, roundedRectPath, slotBoxes, slotRadius, spacingName } from "@/lib/grid";
+import { colName, sheetDisplay } from "@/lib/sheetFormula";
+import { gridLabel, slotBoxes, slotClipPath, spacingName } from "@/lib/grid";
 import { chartScene, chartSummary, type Paint } from "@/lib/chart";
 import { coverPlacement, imageCssFilter } from "@/lib/imageFilters";
 import { isActiveDuotone } from "@/lib/duotone";
@@ -28,19 +29,26 @@ export function TableView({ el, interactive }: { el: TableElement; interactive: 
   const segs = useMemo(() => borderSegments(el), [el]);
   const range = sel ? expandRange(el, sel) : null;
   const selected = useEditor((s) => interactive && s.selectedIds.length === 1 && s.selectedIds[0] === el.id);
+  // Batch 10: Sheets (and formatted cells) show computed, formatted values; the stored text keeps the formula.
+  const display = useMemo(() => (el.sheet || el.cells.some((r) => r.some((c) => c.format)) ? sheetDisplay(el.cells) : null), [el.cells, el.sheet]);
+  const vjust = (v: TableElement["valign"]) => (v === "top" ? "flex-start" : v === "bottom" ? "flex-end" : "center");
   return (
-    <div className="relative h-full w-full" role="table" aria-label={el.name ?? "Table"} style={{ fontFamily: el.fontFamily, fontSize: el.fontSize, color: el.color }}>
+    <div className="relative h-full w-full" role="table" aria-label={el.name ?? (el.sheet ? "Sheet" : "Table")} data-sheet={el.sheet ? "" : undefined} style={{ fontFamily: el.fontFamily, fontSize: el.fontSize, color: el.color }}>
+      {selected && el.sheet?.showHeaders && <SheetHeaders el={el} />}
       {boxes.map((b) => {
         const cell = el.cells[b.r]?.[b.c];
         if (!cell) return null;
         const align = cell.align ?? el.align;
         const editing = edit && edit.r === b.r && edit.c === b.c;
+        const shown = display ? display[b.r][b.c] : cell.text;
         return (
           <div
             key={`${b.r}-${b.c}`}
             role="cell"
             data-cell={`${b.r},${b.c}`}
-            aria-label={cell.text ? undefined : "Empty"}
+            data-formula={el.sheet && cell.text.startsWith("=") ? "" : undefined}
+            data-sheet-error={display && shown.startsWith("#") && /^#(DIV\/0!|CYCLE!|REF!|NAME\?|VALUE!|ERR!)$/.test(shown) ? "" : undefined}
+            aria-label={shown ? undefined : "Empty"}
             className="absolute overflow-hidden"
             style={{
               left: b.x,
@@ -51,8 +59,10 @@ export function TableView({ el, interactive }: { el: TableElement; interactive: 
               padding: el.padding,
               display: "flex",
               flexDirection: "column",
-              justifyContent: el.valign === "top" ? "flex-start" : el.valign === "bottom" ? "flex-end" : "center",
+              justifyContent: vjust(cell.valign ?? el.valign),
               textAlign: align,
+              fontSize: cell.fontSize,
+              fontFamily: cell.fontFamily,
               fontWeight: cell.bold ? 700 : 400,
               fontStyle: cell.italic ? "italic" : "normal",
               color: cell.color ?? el.color,
@@ -61,7 +71,7 @@ export function TableView({ el, interactive }: { el: TableElement; interactive: 
               overflowWrap: "anywhere",
             }}
           >
-            {editing ? <CellEditor el={el} r={b.r} c={b.c} /> : cell.text}
+            {editing ? <CellEditor el={el} r={b.r} c={b.c} /> : shown}
           </div>
         );
       })}
@@ -100,6 +110,30 @@ export function TableView({ el, interactive }: { el: TableElement; interactive: 
           })()}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Batch 10: A / B / C and 1 / 2 / 3 headers around a selected Sheet (editor
+ * only: drawn outside the element box and never part of an export).
+ */
+function SheetHeaders({ el }: { el: TableElement }) {
+  const xs = trackOffsets(el.colWidths, el.width);
+  const ys = trackOffsets(el.rowHeights, el.height);
+  const cls = "absolute flex items-center justify-center bg-neutral-100 text-[11px] font-medium text-neutral-500 border border-neutral-200";
+  return (
+    <div aria-hidden data-sheet-headers="" className="pointer-events-none" style={{ fontFamily: "Inter, system-ui, sans-serif" }}>
+      {el.colWidths.map((_, c) => (
+        <div key={`c${c}`} className={cls} style={{ left: xs[c], top: -20, width: xs[c + 1] - xs[c], height: 18 }}>
+          {colName(c)}
+        </div>
+      ))}
+      {el.rowHeights.map((_, r) => (
+        <div key={`r${r}`} className={cls} style={{ left: -30, top: ys[r], width: 28, height: ys[r + 1] - ys[r] }}>
+          {r + 1}
+        </div>
+      ))}
     </div>
   );
 }
@@ -232,11 +266,13 @@ export function PhotoGridView({ el, interactive }: { el: GridElement; interactiv
         <defs>
           {boxes.map((b, i) => (
             <clipPath key={i} id={`${uid}-s${i}`} clipPathUnits="userSpaceOnUse">
-              <path d={roundedRectPath(b, slotRadius(el, b))} />
+              <path d={slotClipPath(el, i, b)} />
             </clipPath>
           ))}
           {el.slots.map((s, i) => (s && isActiveDuotone(s.duotone) ? <DuotoneFilter key={`d${i}`} d={s.duotone} /> : null))}
         </defs>
+        {/* Batch 11: the gap / padding colour (absent = transparent gaps, as before). */}
+        {el.gapColor && el.gapColor !== "transparent" && <rect x={0} y={0} width={el.width} height={el.height} fill={el.gapColor} data-grid-gap-color="" />}
         {boxes.map((b, i) => {
           const img = el.slots[i];
           const place = img ? coverPlacement(img.naturalWidth, img.naturalHeight, b, img.scale, img.focusX, img.focusY) : null;
@@ -262,7 +298,7 @@ export function PhotoGridView({ el, interactive }: { el: GridElement; interactiv
                   </>
                 )}
               </g>
-              {slotSel === i && <path d={roundedRectPath(b, slotRadius(el, b))} fill="none" stroke="#7c3aed" strokeWidth={3} vectorEffect="non-scaling-stroke" data-slot-selected />}
+              {slotSel === i && <path d={slotClipPath(el, i, b)} fill="none" stroke="#7c3aed" strokeWidth={3} vectorEffect="non-scaling-stroke" data-slot-selected />}
             </g>
           );
         })}

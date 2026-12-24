@@ -54,7 +54,10 @@ export function createDocument(width = 1920, height = 1080): EditorDocument {
   };
 }
 
-const base = (x: number, y: number, width: number, height: number) => ({
+/** Shared element fields (Batch 10 exports it for the Tables / Sheets / Forms catalogues). */
+export const elementBase = (x: number, y: number, width: number, height: number) => base(x, y, width, height);
+function base(x: number, y: number, width: number, height: number) {
+  return {
   id: newId("el"),
   x,
   y,
@@ -65,7 +68,8 @@ const base = (x: number, y: number, width: number, height: number) => ({
   locked: false,
   lockAspect: false,
   shadow: { ...NO_SHADOW },
-});
+  };
+}
 
 export type TextPreset = "heading" | "subheading" | "body" | "textbox";
 

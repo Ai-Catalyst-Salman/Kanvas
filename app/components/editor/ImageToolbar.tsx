@@ -313,7 +313,8 @@ export function ImageToolbar({ el, update, editOpen }: { el: ImageElement; updat
 export function FrameToolbar({ el, update, editOpen }: { el: FrameElement; update: Update; editOpen: boolean }) {
   const s = useEditor.getState;
   const panning = useEditor((st) => st.panId === el.id);
-  const device = el.mask === "polaroid" || el.mask === "laptop" || el.mask === "phone";
+  const device = el.mask === "polaroid" || el.mask === "laptop" || el.mask === "phone" || (el.mask === "custom" && !!el.frameChrome);
+  const custom = el.mask === "custom";
   return (
     <>
       {el.image && (
@@ -354,6 +355,23 @@ export function FrameToolbar({ el, update, editOpen }: { el: FrameElement; updat
         <ColorButton label={el.mask === "polaroid" ? "Paper colour" : "Device colour"} value={el.chrome} onChange={(v) => update({ chrome: v } as Partial<EditorElement>, "chrome")} />
       ) : (
         !el.image && <ColorButton label="Placeholder colour" value={el.placeholder} onChange={(v) => update({ placeholder: v } as Partial<EditorElement>, "placeholder")} />
+      )}
+      {custom && (
+        // Batch 11: pack frames / mockups: outline and silhouette shadow (each one undo step; sliders coalesce).
+        <>
+          <Popover label="Frame border" trigger={<span className="text-xs">Border</span>} panelClassName="w-64">
+            <div className="space-y-3">
+              <SliderField label="Border width" value={el.frameStrokeWidth ?? 0} min={0} max={40} onChange={(v) => update({ frameStrokeWidth: v } as Partial<EditorElement>, "frameStroke")} onGesture={sliderGesture} />
+              <div className="flex items-center justify-between text-xs text-neutral-600">
+                <span>Border colour</span>
+                <ColorButton label="Frame border colour" value={el.frameStrokeColor ?? "#111827"} onChange={(v) => update({ frameStrokeColor: v, ...(el.frameStrokeWidth ? {} : { frameStrokeWidth: 4 }) } as Partial<EditorElement>, "frameStrokeColor")} />
+              </div>
+            </div>
+          </Popover>
+          <TextButton label={el.frameShadow ? "Remove frame shadow" : "Add frame shadow"} active={!!el.frameShadow} onClick={() => update({ frameShadow: !el.frameShadow } as Partial<EditorElement>)}>
+            Shadow
+          </TextButton>
+        </>
       )}
       <TransparencyControl el={el} update={update} />
       <PositionControl />

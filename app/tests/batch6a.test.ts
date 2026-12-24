@@ -81,20 +81,22 @@ describe("Browse categories registry", () => {
       videos: "planned:6F",
       // Batch 7T: the imported Business 3D Icon Pack makes 3D browsable.
       "3d": "ready:6C",
-      forms: "planned:6E",
-      animations: "planned:6C",
+      // Batch 10: Sheets and Forms are real modules now.
+      forms: "ready:6E",
+      // Batch 11: Animations is a top-level section and Mockups (inside Frames) is browsable.
+      animations: "ready:6C",
       audio: "planned:6F",
-      sheets: "planned:6E",
+      sheets: "ready:6E",
       tables: "ready:6E",
       charts: "ready:6E",
       frames: "ready:6D",
       grids: "ready:6D",
-      mockups: "planned:6D",
+      mockups: "ready:6D",
     });
     for (const c of ELEMENT_CATEGORIES) {
       expect(c.blurb.length).toBeGreaterThan(10);
-      // Batch 6S / 6B: Shapes and Graphics have their full catalogues (nothing left planned); every other category still lists what is coming.
-      if (c.id === "shapes" || c.id === "graphics") expect(c.planned).toEqual([]);
+      // Batch 6S / 6B / 10: Shapes, Graphics, 3D, Tables, Sheets and Forms have their full catalogues (nothing left planned).
+      if (["shapes", "graphics", "3d", "tables", "sheets", "forms", "animations", "mockups", "charts", "frames", "grids"].includes(c.id)) expect(c.planned).toEqual([]);
       else expect(c.planned.length).toBeGreaterThan(0);
       if (c.status === "planned") expect(c.chips).toEqual([]);
       expect(new Set(c.chips.map((x) => x.id)).size).toBe(c.chips.length);
@@ -112,7 +114,8 @@ describe("Browse categories registry", () => {
     expect(new Set(cat.map((i) => i.key)).size).toBe(cat.length);
     expect(catalogItem("shape:square")).toMatchObject({ kind: "shape", category: "shapes", collection: "Basic Geometric", chip: "basic-shapes", label: "Square" });
     expect(catalogItem("sticker:pop-heart")).toMatchObject({ category: "graphics", chip: "stickers", motion: "animated", label: "Pop heart sticker" });
-    expect(catalogItem("frame:laptop")).toMatchObject({ category: "frames", chip: "devices", orientation: "horizontal" });
+    // Batch 11: device frames moved to Frames' Mockups chip.
+    expect(catalogItem("frame:laptop")).toMatchObject({ category: "frames", chip: "mockups", orientation: "horizontal" });
     expect(catalogItem("chart:pie:classic")).toMatchObject({ category: "charts", chip: "pie", label: "Pie chart" });
     expect(catalogItem("grid:2-cols")?.label).toBe("Grid, 2 cells");
     // Every item's chip exists in its category, and every item has an insert payload.
@@ -148,7 +151,7 @@ describe("search and filters", () => {
     expect(lines.length).toBe(SHAPE_PRESETS.filter((p) => p.section === "Lines & Connectors").length);
     expect(lines.every((i) => i.variant === "line")).toBe(true);
     expect(searchCatalog({ category: "graphics", chip: "stickers" })).toHaveLength(STICKERS.length);
-    expect(searchCatalog({ category: "frames", chip: "devices" }).map((i) => i.ref)).toEqual(["laptop", "phone"]);
+    expect(searchCatalog({ category: "frames", chip: "mockups" }).map((i) => i.ref)).toEqual(["laptop", "phone"]);
     expect(searchCatalog({ category: "graphics", chip: "all" }).length).toBe(GRAPHICS.length + STICKERS.length);
   });
 
@@ -349,7 +352,8 @@ describe("info popover and See more like this", () => {
     const root = createRoot(host);
     await act(async () => root.render(createElement("div", null, createElement(CategoryGrid), createElement(InfoTile, { itemKey: "graphic:rocket" }, createElement("button", null, "rocket")), createElement(ElementInfoPopover))));
     const tiles = [...host.querySelectorAll<HTMLButtonElement>("[data-category]")];
-    expect(tiles.map((b) => b.getAttribute("aria-label"))).toEqual(["Shapes", "Graphics", "Photos", "Videos", "Audio", "Tables", "Charts", "Frames", "Grids"]);
+    // Batch 10 / 11: 3D, Animations, Sheets and Forms are top-level tiles (13).
+    expect(tiles.map((b) => b.getAttribute("aria-label"))).toEqual(["Shapes", "Graphics", "Photos", "Videos", "Audio", "3D", "Animations", "Tables", "Sheets", "Forms", "Charts", "Frames", "Grids"]);
     expect(tiles.every((b) => b.querySelector("svg[data-category-icon]"))).toBe(true);
 
     const more = host.querySelector<HTMLButtonElement>('[data-more="graphic:rocket"]')!;
@@ -369,7 +373,7 @@ describe("info popover and See more like this", () => {
     expect(useElements.getState().nav).toMatchObject({ category: "graphics", like: "graphic:rocket" });
     expect(useElements.getState().info).toBeNull();
     // Category tiles open drill-downs.
-    await act(async () => tiles[5].click());
+    await act(async () => tiles[7].click());
     expect(useElements.getState().nav).toEqual({ category: "tables", chip: "all", query: "", like: null });
     // Browsing, starring and navigating are never undo steps.
     expect(steps()).toBe(before);

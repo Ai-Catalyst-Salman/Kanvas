@@ -45,6 +45,23 @@ export const CHART_TYPES: { type: ChartTypeName; label: string; category: ChartC
   { type: "histogram", label: "Histogram", category: "other" },
   { type: "funnel", label: "Funnel", category: "other" },
   { type: "radar", label: "Radar", category: "other" },
+  // Batch 11
+  { type: "bar-100", label: "100% stacked bar", category: "bar" },
+  { type: "lollipop", label: "Lollipop", category: "bar" },
+  { type: "line-step", label: "Step line", category: "line" },
+  { type: "combo", label: "Bar + line combo", category: "line" },
+  { type: "polar", label: "Polar / rose", category: "pie" },
+  { type: "donut-nested", label: "Nested donut", category: "pie" },
+  { type: "gauge", label: "Speedometer", category: "infographic" },
+  { type: "pictogram", label: "Pictogram 10 × 10", category: "infographic" },
+  { type: "waterfall", label: "Waterfall", category: "other" },
+  { type: "slope", label: "Slope", category: "other" },
+  { type: "heatmap", label: "Heatmap", category: "other" },
+  { type: "kpi", label: "KPI + sparkline", category: "infographic" },
+  { type: "stat-row", label: "3-stat row", category: "infographic" },
+  { type: "bullet", label: "Bullet", category: "infographic" },
+  { type: "timeline", label: "Milestone timeline", category: "infographic" },
+  { type: "split-share", label: "Split share card", category: "infographic" },
 ];
 
 export const chartTypeInfo = (t: ChartTypeName) => CHART_TYPES.find((x) => x.type === t) ?? CHART_TYPES[0];
@@ -81,13 +98,29 @@ export const SAMPLE_MULTI: ChartData = {
 export const isPieLike = (t: ChartTypeName) => t === "pie" || t === "donut" || t === "semi-donut";
 /** Types whose marks are coloured per row (slice colours) rather than per series. */
 export const isRowColored = (t: ChartTypeName) =>
-  isPieLike(t) || t === "treemap" || t === "packed-circles" || t === "funnel" || t === "radial-progress";
+  isPieLike(t) ||
+  t === "treemap" ||
+  t === "packed-circles" ||
+  t === "funnel" ||
+  t === "radial-progress" ||
+  t === "polar" ||
+  t === "donut-nested" ||
+  t === "stat-row" ||
+  t === "timeline" ||
+  t === "split-share" ||
+  t === "slope";
 /** Types with a value axis + category axis. */
 export const isCartesian = (t: ChartTypeName) =>
-  t.startsWith("bar") || t === "line" || t.startsWith("area") || t === "histogram";
+  t.startsWith("bar") || t === "line" || t.startsWith("area") || t === "histogram" || t === "lollipop" || t === "line-step" || t === "combo" || t === "waterfall";
 /** Types that read only the first series. */
 export const usesFirstSeriesOnly = (t: ChartTypeName) =>
-  isPieLike(t) || t === "treemap" || t === "packed-circles" || t === "funnel" || t === "histogram" || t.includes("progress");
+  isPieLike(t) ||
+  t === "treemap" ||
+  t === "packed-circles" ||
+  t === "funnel" ||
+  t === "histogram" ||
+  t.includes("progress") ||
+  ["polar", "gauge", "pictogram", "waterfall", "kpi", "stat-row", "timeline", "split-share"].includes(t);
 
 /** What the data columns mean for a type (shown above the data grid). */
 export function dataHint(t: ChartTypeName): string | null {
@@ -140,11 +173,56 @@ export function formatNumber(v: number): string {
   return `${r < 0 ? "-" : ""}${grouped}${d ? `.${d}` : ""}`;
 }
 
+/** Batch 11: 12,34,567.89 (Indian lakh / crore grouping) for the integer part. */
+export function indianGroup(intDigits: string): string {
+  if (intDigits.length <= 3) return intDigits;
+  const last = intDigits.slice(-3);
+  const rest = intDigits.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  return `${rest},${last}`;
+}
+
+/**
+ * Batch 11: a value in the chart's number format. Plain = formatNumber;
+ * ₹ = Indian grouping with 2 decimals (₹1,25,000.00); $ = 2 decimals;
+ * % = value with a percent sign; compact = 1.2K / 3.4M / 5.6B.
+ */
+export function formatChartValue(v: number, format: ChartElement["numberFormat"] = "plain"): string {
+  if (!Number.isFinite(v)) return "";
+  const neg = v < 0 ? "-" : "";
+  const a = Math.abs(v);
+  switch (format) {
+    case "currency_inr": {
+      const [i, d] = a.toFixed(2).split(".");
+      return `${neg}₹${indianGroup(i)}.${d}`;
+    }
+    case "currency_usd": {
+      const [i, d] = a.toFixed(2).split(".");
+      return `${neg}$${i.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${d}`;
+    }
+    case "percent":
+      return `${formatNumber(v)}%`;
+    case "compact": {
+      const units: [number, string][] = [
+        [1e9, "B"],
+        [1e6, "M"],
+        [1e3, "K"],
+      ];
+      for (const [n, u] of units) if (a >= n) return `${neg}${formatNumber(Math.round((a / n) * 10) / 10)}${u}`;
+      return formatNumber(v);
+    }
+    default:
+      return formatNumber(v);
+  }
+}
+
+/** A value formatted for this chart. */
+const fmt = (el: Pick<ChartElement, "numberFormat">, v: number) => formatChartValue(v, el.numberFormat);
+
 /** Parse a cell: "1,234.5", " 12 ", "45%", "$3" → number; blank → null; other text → NaN. */
 export function parseNumber(raw: string): number | null {
   const s = raw.trim();
   if (!s) return null;
-  const cleaned = s.replace(/[,\s]/g, "").replace(/^[$€£¥]/, "").replace(/%$/, "");
+  const cleaned = s.replace(/[,\s]/g, "").replace(/^[$€£¥₹]/, "").replace(/%$/, "");
   if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(cleaned)) return NaN;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : NaN;
@@ -397,6 +475,7 @@ export function legendItems(el: ChartElement): { label: string; color: string }[
   if (isRowColored(t)) return el.data.rows.map((r, i) => ({ label: r.label, color: sliceColor(el, i) }));
   if (t === "scatter" || t === "bubble") return [{ label: el.data.series[1]?.name ?? el.data.series[0].name, color: el.data.series[0].color }];
   if (t === "progress-ring" || t === "progress-bar" || t === "histogram") return [];
+  if (["gauge", "pictogram", "kpi", "stat-row", "timeline", "split-share", "waterfall"].includes(t)) return [];
   return el.data.series.map((s) => ({ label: s.name, color: s.color }));
 }
 
@@ -411,12 +490,31 @@ export function chartScene(el: ChartElement): ChartScene {
   const pad = Math.max(4, fs * 0.5);
   let top = pad;
   let bottom = H - pad;
+  let right = W;
   if (el.title.trim()) {
     prims.push({ k: "text", x: W / 2, y: top, text: el.title.trim(), size: fs * 1.25, anchor: "middle", weight: 700, fill: tc, baseline: "hanging" });
     top += fs * 1.25 * 1.5;
   }
-  const items = el.legend ? legendItems(el) : [];
-  if (items.length) {
+  // Batch 11: subtitle under the title.
+  if (el.subtitle?.trim()) {
+    prims.push({ k: "text", x: W / 2, y: top, text: el.subtitle.trim(), size: fs * 0.9, anchor: "middle", fill: tc, baseline: "hanging" });
+    top += fs * 0.9 * 1.5;
+  }
+  const pos = el.legendPos ?? "bottom";
+  const items = el.legend && pos !== "none" ? legendItems(el) : [];
+  if (items.length && pos === "right") {
+    // Batch 11: one entry per line in a right-hand column.
+    const sw = fs * 0.75;
+    const colW = Math.min(W * 0.4, sw + fs * 0.4 + Math.max(...items.map((it) => safeWidth(it.label, fs))) + pad);
+    right = W - colW;
+    const lh = fs * 1.5;
+    const y0 = (top + bottom) / 2 - (items.length * lh) / 2;
+    items.forEach((it, i) => {
+      const cy = y0 + i * lh + lh / 2;
+      prims.push({ k: "rect", x: r2(right + pad / 2), y: r2(cy - sw / 2), w: sw, h: sw, fill: it.color, rx: sw * 0.2 });
+      prims.push({ k: "text", x: r2(right + pad / 2 + sw + fs * 0.4), y: r2(cy), text: it.label, size: fs, anchor: "start", fill: tc, baseline: "middle" });
+    });
+  } else if (items.length) {
     const sw = fs * 0.75;
     const lines: { label: string; color: string; w: number }[][] = [[]];
     let lineW = 0;
@@ -430,20 +528,23 @@ export function chartScene(el: ChartElement): ChartScene {
       lineW += w;
     }
     const lh = fs * 1.5;
-    bottom -= lines.length * lh;
+    const atTop = pos === "top";
+    const origin = atTop ? top : bottom - lines.length * lh;
+    if (atTop) top += lines.length * lh + fs * 0.4;
+    else bottom -= lines.length * lh;
     lines.forEach((line, li) => {
       const total = line.reduce((a, b) => a + b.w, 0) - fs;
       let x = (W - total) / 2;
-      const cy = bottom + li * lh + lh / 2 + fs * 0.2;
+      const cy = origin + li * lh + lh / 2 + fs * 0.2;
       for (const it of line) {
         prims.push({ k: "rect", x: r2(x), y: r2(cy - sw / 2), w: sw, h: sw, fill: it.color, rx: sw * 0.2 });
         prims.push({ k: "text", x: r2(x + sw + fs * 0.4), y: r2(cy), text: it.label, size: fs, anchor: "start", fill: tc, baseline: "middle" });
         x += it.w;
       }
     });
-    bottom -= fs * 0.4;
+    if (!atTop) bottom -= fs * 0.4;
   }
-  const f: Frame = { W, H, fs, tc, pad, top, bottom, prims, paint: el.fillStyle };
+  const f: Frame = { W: right, H, fs, tc, pad, top, bottom, prims, paint: el.fillStyle };
   const t = el.chartType;
   if (isPieLike(t)) radialScene(el, f);
   else if (t === "scatter" || t === "bubble") scatterScene(el, f);
@@ -453,6 +554,17 @@ export function chartScene(el: ChartElement): ChartScene {
   else if (t === "progress-bar") progressBarScene(el, f);
   else if (t === "funnel") funnelScene(el, f);
   else if (t === "radar") radarScene(el, f);
+  else if (t === "polar") polarScene(el, f);
+  else if (t === "donut-nested") nestedDonutScene(el, f);
+  else if (t === "gauge") gaugeScene(el, f);
+  else if (t === "pictogram") pictogramScene(el, f);
+  else if (t === "slope") slopeScene(el, f);
+  else if (t === "heatmap") heatmapScene(el, f);
+  else if (t === "kpi") kpiScene(el, f);
+  else if (t === "stat-row") statRowScene(el, f);
+  else if (t === "bullet") bulletScene(el, f);
+  else if (t === "timeline") timelineScene(el, f);
+  else if (t === "split-share") splitShareScene(el, f);
   else cartesianScene(el, f);
   return { width: W, height: H, prims };
 }
@@ -545,6 +657,11 @@ function radialScene(el: ChartElement, f: Frame) {
     }
     a += sweep;
   });
+  if (!semi && inner > 0 && el.centerLabel?.trim()) {
+    // Batch 11: donut centre KPI.
+    const big = Math.max(fs, Math.min(inner * 0.5, safeWidth(el.centerLabel, 1) ? (inner * 1.6) / safeWidth(el.centerLabel, 1) : fs));
+    prims.push({ k: "text", x: r2(cx), y: r2(cy), text: el.centerLabel.trim(), size: r2(big), anchor: "middle", weight: 700, fill: tc, baseline: "middle" });
+  }
   if (semi) {
     // Gauge read-out: the first row's share, centred in the arc.
     const pct = `${Math.round((vals[0] / total) * 100)}%`;
@@ -560,12 +677,38 @@ function cartesianScene(el: ChartElement, f: Frame) {
   const { W, fs, tc, pad, prims } = f;
   let { top, bottom } = f;
   const t = el.chartType;
-  const rows = el.data.rows;
-  const series = t === "histogram" ? el.data.series.slice(0, 1) : el.data.series;
+  const rows0 = el.data.rows;
+  const series = t === "histogram" || t === "waterfall" ? el.data.series.slice(0, 1) : el.data.series;
   const horizontal = t === "bar-horizontal" || t === "bar-horizontal-stacked";
-  const stacked = t === "bar-stacked" || t === "bar-horizontal-stacked" || t === "area-stacked";
+  const stacked = t === "bar-stacked" || t === "bar-horizontal-stacked" || t === "area-stacked" || t === "bar-100";
+  // Batch 11: 100% stacked → each row's positive values as shares of the row total.
+  if (t === "bar-100") {
+    el = {
+      ...el,
+      numberFormat: "percent",
+      data: {
+        ...el.data,
+        rows: el.data.rows.map((r) => {
+          const tot = series.reduce((a, _, k) => a + Math.max(0, num(r.values[k]) ?? 0), 0);
+          return { ...r, values: r.values.map((v) => (tot > 0 ? Math.round(((Math.max(0, num(v) ?? 0)) / tot) * 10000) / 100 : 0)) };
+        }),
+      },
+    };
+  }
+  // Batch 11: waterfall → floating bars between running totals.
+  const running: [number, number][] = [];
+  if (t === "waterfall") {
+    let acc = 0;
+    for (const r of el.data.rows) {
+      const v = num(r.values[0]) ?? 0;
+      running.push([acc, acc + v]);
+      acc += v;
+    }
+  }
+  const rows = el.data.rows;
+  void rows0;
   const n = Math.max(1, rows.length);
-  const vals = rows.flatMap((r) => series.map((_, k) => num(r.values[k])).filter((v): v is number => v !== null));
+  const vals = t === "waterfall" ? running.flat() : rows.flatMap((r) => series.map((_, k) => num(r.values[k])).filter((v): v is number => v !== null));
   let lo = Math.min(0, ...vals);
   let hi = Math.max(0, ...vals);
   if (stacked) {
@@ -575,7 +718,7 @@ function cartesianScene(el: ChartElement, f: Frame) {
   const ticks = niceTicks(lo, hi, 5);
   const t0 = ticks[0];
   const t1 = ticks[ticks.length - 1];
-  const tickLabels = ticks.map(formatNumber);
+  const tickLabels = ticks.map((v) => fmt(el, v));
   const catLabels = rows.map((r) => r.label);
 
   let left = pad;
@@ -584,7 +727,7 @@ function cartesianScene(el: ChartElement, f: Frame) {
     if (el.xLabels) left += Math.max(0, ...catLabels.map((s) => safeWidth(s, fs))) + fs * 0.6;
     if (el.yLabels) bottom -= fs * 1.6;
     right -= textWidth(tickLabels[tickLabels.length - 1], fs) / 2;
-    if (el.dataLabels) right -= textWidth(formatNumber(hi), fs) + fs * 0.4;
+    if (el.dataLabels) right -= textWidth(fmt(el, hi), fs) + fs * 0.4;
   } else {
     if (el.yLabels) left += Math.max(...tickLabels.map((s) => textWidth(s, fs))) + fs * 0.6;
     if (el.xLabels) bottom -= fs * 1.6;
@@ -616,12 +759,34 @@ function cartesianScene(el: ChartElement, f: Frame) {
     });
 
   const zero = val(clamp(0, t0, t1));
-  const sw = Math.max(1.5, fs * 0.18);
+  const sw = el.strokeWidth ? el.strokeWidth : Math.max(1.5, fs * 0.18);
+  const total = (k: number) => rows.reduce((a, r) => a + Math.abs(num(r.values[k]) ?? 0), 0) || 1;
+  const label = (v: number, k: number) => (el.dataLabelMode === "percent" ? `${Math.round((Math.abs(v) / total(k)) * 100)}%` : fmt(el, v));
+
+  // Batch 11: waterfall bars (rise = first series colour, fall = red, labels show the step).
+  if (t === "waterfall") {
+    const inner = band * (1 - el.spacing / 100);
+    running.forEach(([a0, a1], i) => {
+      const off = bandStart(i) + (band - inner) / 2;
+      const ya = val(a0);
+      const yb = val(a1);
+      prims.push({ k: "path", d: barPath(off, Math.min(ya, yb), inner, Math.max(1, Math.abs(yb - ya)), (el.rounded / 100) * (inner / 4), false, false), fill: a1 >= a0 ? series[0].color : "#ef4444", paint: f.paint });
+      if (i < running.length - 1) prims.push({ k: "line", x1: r2(off + inner), y1: r2(yb), x2: r2(off + band), y2: r2(yb), stroke: AXIS, sw: 1, dash: "3 3" });
+      if (el.dataLabels) prims.push({ k: "text", x: r2(off + inner / 2), y: r2(Math.min(ya, yb) - fs * 0.35), text: label(a1 - a0, 0), size: fs, anchor: "middle", fill: tc });
+    });
+    return;
+  }
+
+  // Batch 11: bar + line combo: the first series as bars, the others as lines.
+  const lineSeries = t === "combo" ? series.slice(1) : series;
+  const barSeries = t === "combo" ? series.slice(0, 1) : series;
   const markerR = Math.max(2, fs * 0.25);
 
-  if (t === "line" || t === "area" || t === "area-stacked") {
+  if (t === "line" || t === "area" || t === "area-stacked" || t === "line-step" || t === "combo") {
+    if (t === "combo") comboBars(barSeries);
     const cum = rows.map(() => 0);
-    series.forEach((s, k) => {
+    lineSeries.forEach((s, k0) => {
+      const k = t === "combo" ? k0 + 1 : k0;
       const pts: [number, number][] = [];
       const base: [number, number][] = [];
       const at: (number | null)[] = [];
@@ -639,7 +804,10 @@ function cartesianScene(el: ChartElement, f: Frame) {
         } else at.push(null);
       });
       if (!pts.length) return;
-      const line = polyline(pts, el.smooth);
+      const line =
+        t === "line-step"
+          ? pts.map((p, i) => (i ? `H${r2((pts[i - 1][0] + p[0]) / 2)}V${r2(p[1])}H${r2(p[0])}` : `M${r2(p[0])},${r2(p[1])}`)).join("")
+          : polyline(pts, el.smooth);
       if ((t === "area" || t === "area-stacked") && pts.length > 1) {
         const close =
           t === "area-stacked"
@@ -653,16 +821,29 @@ function cartesianScene(el: ChartElement, f: Frame) {
         rows.forEach((r, i) => {
           const v = num(r.values[k]);
           const y = at[i];
-          if (v !== null && y !== null) prims.push({ k: "text", x: r2(bandStart(i) + band / 2), y: r2(y - fs * 0.7), text: formatNumber(v), size: fs, anchor: "middle", fill: tc });
+          if (v !== null && y !== null) prims.push({ k: "text", x: r2(bandStart(i) + band / 2), y: r2(y - fs * 0.7), text: label(v, k), size: fs, anchor: "middle", fill: tc });
         });
     });
     return;
+  }
+
+  function comboBars(list: typeof series) {
+    const inner = band * (1 - el.spacing / 100);
+    rows.forEach((r, i) => {
+      const v = num(r.values[0]);
+      if (v === null || v === 0) return;
+      const a = val(0);
+      const b = val(v);
+      const off = bandStart(i) + (band - inner) / 2;
+      prims.push({ k: "path", d: barPath(off, Math.min(a, b), inner, Math.abs(b - a), (el.rounded / 100) * (inner / 2), false, v < 0), fill: list[0].color, paint: f.paint });
+    });
   }
 
   // Bars (grouped, stacked, horizontal, histogram)
   const gap = t === "histogram" ? Math.min(el.spacing, 4) : el.spacing;
   const inner = band * (1 - gap / 100);
   const groups = stacked || t === "histogram" ? 1 : series.length;
+  const labelOf = label;
   const thick = inner / Math.max(1, groups);
   rows.forEach((r, i) => {
     let posAcc = 0;
@@ -681,10 +862,18 @@ function cartesianScene(el: ChartElement, f: Frame) {
       const off = bandStart(i) + (band - inner) / 2 + (groups > 1 ? k * thick : 0);
       const isTop = !stacked || series.slice(k + 1).every((_, j) => (num(r.values[k + 1 + j]) ?? 0) * Math.sign(v) <= 0);
       const radius = isTop ? (el.rounded / 100) * (thick / 2) : 0;
+      if (t === "lollipop") {
+        // Batch 11: a thin stem with a dot at the value.
+        const cxp = off + thick / 2;
+        prims.push({ k: "line", x1: r2(cxp), y1: r2(a), x2: r2(cxp), y2: r2(b), stroke: s.color, sw: Math.max(2, Math.min(thick * 0.12, fs * 0.25)) });
+        prims.push(point(el, cxp, b, Math.max(3, Math.min(thick * 0.35, fs * 0.6)), s.color));
+        if (el.dataLabels) prims.push({ k: "text", x: r2(cxp), y: r2(Math.min(a, b) - fs * 0.9), text: label(v, k), size: fs, anchor: "middle", fill: tc });
+        return;
+      }
       const d = horizontal ? barPath(Math.min(a, b), off, Math.abs(b - a), thick, radius, true, v < 0) : barPath(off, Math.min(a, b), thick, Math.abs(b - a), radius, false, v < 0);
       prims.push({ k: "path", d, fill: s.color, paint: f.paint });
       if (el.dataLabels && (!stacked || isTop)) {
-        const label = formatNumber(stacked ? end : v);
+        const label = t === "bar-100" ? fmt(el, v) : stacked ? fmt(el, end) : labelOf(v, k);
         if (horizontal) prims.push({ k: "text", x: r2(Math.max(a, b) + fs * 0.4), y: r2(off + thick / 2), text: label, size: fs, anchor: "start", fill: tc, baseline: "middle" });
         else prims.push({ k: "text", x: r2(off + thick / 2), y: r2(Math.min(a, b) - fs * 0.35), text: label, size: fs, anchor: "middle", fill: tc });
       }
@@ -964,7 +1153,7 @@ function funnelScene(el: ChartElement, f: Frame) {
     const y = top + i * (h + gap);
     const d = `M${r2(cx - wTop / 2)},${r2(y)}H${r2(cx + wTop / 2)}L${r2(cx + wBot / 2)},${r2(y + h)}H${r2(cx - wBot / 2)}Z`;
     prims.push({ k: "path", d, fill: sliceColor(el, i), paint: f.paint });
-    const text = [el.xLabels ? row.label : "", el.dataLabels ? formatNumber(vals[i]) : ""].filter(Boolean).join(" · ");
+    const text = [el.xLabels ? row.label : "", el.dataLabels ? fmt(el, vals[i]) : ""].filter(Boolean).join(" · ");
     if (!text) return;
     // Shrink to fit the stage; if it still cannot fit, put the label beside the stage.
     const room = Math.min(wTop, wBot) - fs * 0.6;
@@ -1003,7 +1192,7 @@ function radarScene(el: ChartElement, f: Frame) {
       prims.push({ k: "text", x: r2(cx + c * (R + fs * 0.6)), y: r2(cy + Math.sin(ang(i)) * (R + fs * 0.6)), text: r.label, size: fs, anchor, fill: tc, baseline: "middle" });
     }
   });
-  if (el.yLabels) ticks.slice(1).forEach((tk) => prims.push({ k: "text", x: r2(cx + fs * 0.3), y: r2(cy - (tk / tmax) * R), text: formatNumber(tk), size: fs * 0.8, anchor: "start", fill: AXIS, baseline: "middle" }));
+  if (el.yLabels) ticks.slice(1).forEach((tk) => prims.push({ k: "text", x: r2(cx + fs * 0.3), y: r2(cy - (tk / tmax) * R), text: fmt(el, tk), size: fs * 0.8, anchor: "start", fill: AXIS, baseline: "middle" }));
   const sw = Math.max(1.5, fs * 0.16);
   el.data.series.forEach((s, k) => {
     const pts = rows.map((r, i) => at(i, Math.max(0, num(r.values[k]) ?? 0)));
@@ -1014,7 +1203,307 @@ function radarScene(el: ChartElement, f: Frame) {
     if (el.dataLabels)
       rows.forEach((r, i) => {
         const v = num(r.values[k]);
-        if (v !== null) prims.push({ k: "text", x: r2(pts[i][0]), y: r2(pts[i][1] - fs * 0.6), text: formatNumber(v), size: fs * 0.8, anchor: "middle", fill: tc });
+        if (v !== null) prims.push({ k: "text", x: r2(pts[i][0]), y: r2(pts[i][1] - fs * 0.6), text: fmt(el, v), size: fs * 0.8, anchor: "middle", fill: tc });
       });
   });
+}
+
+// ---------------------------------------------------------------- Batch 11: more chart types
+
+/** Polar / rose: equal angles, radius by value (area-true: √). */
+function polarScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows;
+  const vals = rows.map((r) => Math.max(0, num(r.values[0]) ?? 0));
+  const max = Math.max(1e-9, ...vals);
+  const labels = el.xLabels ? fs * 1.6 : 0;
+  const R = Math.max(4, Math.min(W - pad * 2, bottom - top) / 2 - labels);
+  const cx = W / 2;
+  const cy = (top + bottom) / 2;
+  const n = Math.max(1, rows.length);
+  const stroke = el.background !== "transparent" ? el.background : "#ffffff";
+  if (el.gridlines) [0.5, 1].forEach((k) => prims.push({ k: "circle", cx: r2(cx), cy: r2(cy), r: r2(R * k), fill: "none", stroke: GRID, sw: 1 }));
+  rows.forEach((row, i) => {
+    const a0 = -Math.PI / 2 + (i / n) * Math.PI * 2;
+    const a1 = a0 + (Math.PI * 2) / n;
+    const rr = R * Math.sqrt(vals[i] / max);
+    if (rr > 0.5) prims.push({ k: "path", d: arcPath(cx, cy, rr, 0, a0, a1), fill: sliceColor(el, i), stroke, sw: 1, paint: f.paint });
+    const mid = (a0 + a1) / 2;
+    if (el.xLabels) prims.push({ k: "text", x: r2(cx + Math.cos(mid) * (R + fs * 0.9)), y: r2(cy + Math.sin(mid) * (R + fs * 0.9)), text: row.label, size: fs * 0.9, anchor: "middle", fill: tc, baseline: "middle" });
+    if (el.dataLabels && rr > fs) prims.push({ k: "text", x: r2(cx + Math.cos(mid) * rr * 0.65), y: r2(cy + Math.sin(mid) * rr * 0.65), text: fmt(el, vals[i]), size: fs * 0.8, anchor: "middle", fill: "#ffffff", baseline: "middle" });
+  });
+}
+
+/** Nested donut: series 1 outside, series 2 inside (rows = slices). */
+function nestedDonutScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows;
+  const R = Math.max(8, Math.min(W - pad * 2, bottom - top) / 2);
+  const cx = W / 2;
+  const cy = (top + bottom) / 2;
+  const hole = (R * el.donutHole) / 100;
+  const ring = (R - hole) / 2;
+  const stroke = el.background !== "transparent" ? el.background : "#ffffff";
+  const rings = Math.min(2, el.data.series.length);
+  for (let k = 0; k < rings; k++) {
+    const vals = rows.map((r) => Math.max(0, num(r.values[k]) ?? 0));
+    const tot = vals.reduce((a, b) => a + b, 0);
+    const outer = R - k * ring;
+    const inner = outer - ring + Math.max(1, ring * 0.06);
+    if (tot <= 0) {
+      prims.push({ k: "path", d: arcPath(cx, cy, outer, inner, 0, Math.PI * 2), fill: GRID });
+      continue;
+    }
+    let a = -Math.PI / 2;
+    vals.forEach((v, i) => {
+      if (v <= 0) return;
+      const sw = (v / tot) * Math.PI * 2;
+      prims.push({ k: "path", d: arcPath(cx, cy, outer, inner, a, a + sw), fill: sliceColor(el, i), opacity: k ? 0.72 : 1, stroke, sw: 1, paint: f.paint });
+      a += sw;
+    });
+  }
+  const text = el.centerLabel?.trim() || el.data.series[0]?.name || "";
+  if (text) prims.push({ k: "text", x: r2(cx), y: r2(cy), text, size: r2(Math.max(fs * 0.8, Math.min(hole * 0.45, (hole * 1.6) / Math.max(1, safeWidth(text, 1))))), anchor: "middle", weight: 700, fill: tc, baseline: "middle" });
+}
+
+/** Speedometer: half dial, value arc against progressMax, needle and read-out. */
+function gaugeScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const row = el.data.rows[0];
+  const pct = progressPct(row?.values[0], el.progressMax);
+  const readout = fs * 2.6;
+  const R = Math.max(8, Math.min((W - pad * 2) / 2, bottom - top - readout));
+  const cx = W / 2;
+  const cy = top + R + fs * 0.2;
+  const thick = el.strokeWidth || Math.max(4, R * (1 - el.donutHole / 100) * 0.8);
+  const rr = R - thick / 2;
+  prims.push({ k: "path", d: strokeArc(cx, cy, rr, Math.PI, Math.PI * 2), stroke: TRACK, sw: r2(thick), cap: "butt" });
+  if (pct > 0) prims.push({ k: "path", d: strokeArc(cx, cy, rr, Math.PI, Math.PI + pct * Math.PI), stroke: row?.color ?? el.data.series[0].color, sw: r2(thick), cap: "butt" });
+  const a = Math.PI + pct * Math.PI;
+  const nl = rr - thick * 0.2;
+  prims.push({ k: "line", x1: r2(cx), y1: r2(cy), x2: r2(cx + Math.cos(a) * nl), y2: r2(cy + Math.sin(a) * nl), stroke: tc, sw: Math.max(2, fs * 0.18) });
+  prims.push({ k: "circle", cx: r2(cx), cy: r2(cy), r: r2(Math.max(3, fs * 0.35)), fill: tc });
+  const text = el.centerLabel?.trim() || (el.numberFormat && el.numberFormat !== "plain" ? fmt(el, num(row?.values[0]) ?? 0) : `${Math.round(pct * 100)}%`);
+  prims.push({ k: "text", x: r2(cx), y: r2(cy + fs * 0.6), text, size: r2(fs * 1.4), anchor: "middle", weight: 700, fill: tc, baseline: "hanging" });
+  if (el.xLabels && row?.label) prims.push({ k: "text", x: r2(cx), y: r2(cy + fs * 2.2), text: row.label, size: fs * 0.85, anchor: "middle", fill: tc, baseline: "hanging" });
+}
+
+/** Pictogram: 10 × 10 dots, the first row's share of progressMax filled. */
+function pictogramScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const row = el.data.rows[0];
+  const filled = Math.round(progressPct(row?.values[0], el.progressMax) * 100);
+  const caption = el.xLabels || el.dataLabels ? fs * 1.6 : 0;
+  const size = Math.max(10, Math.min(W - pad * 2, bottom - top - caption));
+  const cell = size / 10;
+  const x0 = (W - size) / 2;
+  const y0 = top;
+  const on = row?.color ?? el.data.series[0].color;
+  for (let i = 0; i < 100; i++) {
+    const cxp = x0 + (i % 10) * cell + cell / 2;
+    const cyp = y0 + Math.floor(i / 10) * cell + cell / 2;
+    prims.push({ k: "circle", cx: r2(cxp), cy: r2(cyp), r: r2(cell * 0.36), fill: i < filled ? on : TRACK });
+  }
+  const text = [el.dataLabels ? `${filled}%` : "", el.xLabels ? row?.label ?? "" : ""].filter(Boolean).join(" ");
+  if (text) prims.push({ k: "text", x: r2(W / 2), y: r2(y0 + size + fs * 0.4), text, size: fs, anchor: "middle", weight: 600, fill: tc, baseline: "hanging" });
+}
+
+/** Slope: each row a line from its first value (left) to its second (right). */
+function slopeScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, prims } = f;
+  let { top, bottom } = f;
+  const rows = el.data.rows;
+  top += fs * 1.6;
+  bottom -= fs * 0.6;
+  const vals = rows.flatMap((r) => [num(r.values[0]), num(r.values[1])]).filter((v): v is number => v !== null);
+  const lo = Math.min(...vals, 0);
+  const hi = Math.max(...vals, 1);
+  const y = (v: number) => bottom - ((v - lo) / (hi - lo || 1)) * (bottom - top);
+  const lw = Math.max(...rows.map((r) => safeWidth(`${r.label} ${fmt(el, num(r.values[0]) ?? 0)}`, fs * 0.85)), fs * 3);
+  const xl = pad + Math.min(lw, W * 0.32);
+  const rw = Math.max(...rows.map((r) => safeWidth(fmt(el, num(r.values[1]) ?? 0), fs * 0.85)), fs * 2);
+  const xr = W - pad - Math.min(rw, W * 0.25);
+  [el.data.series[0]?.name ?? "Before", el.data.series[1]?.name ?? "After"].forEach((name, i) =>
+    prims.push({ k: "text", x: r2(i ? xr : xl), y: r2(f.top), text: name, size: fs * 0.9, anchor: "middle", weight: 700, fill: tc, baseline: "hanging" }),
+  );
+  prims.push({ k: "line", x1: r2(xl), y1: r2(top), x2: r2(xl), y2: r2(bottom), stroke: GRID, sw: 1 });
+  prims.push({ k: "line", x1: r2(xr), y1: r2(top), x2: r2(xr), y2: r2(bottom), stroke: GRID, sw: 1 });
+  rows.forEach((r, i) => {
+    const a = num(r.values[0]);
+    const b = num(r.values[1]);
+    if (a === null || b === null) return;
+    const c = sliceColor(el, i);
+    prims.push({ k: "line", x1: r2(xl), y1: r2(y(a)), x2: r2(xr), y2: r2(y(b)), stroke: c, sw: el.strokeWidth || Math.max(2, fs * 0.16) });
+    prims.push(point(el, xl, y(a), Math.max(3, fs * 0.28), c));
+    prims.push(point(el, xr, y(b), Math.max(3, fs * 0.28), c));
+    prims.push({ k: "text", x: r2(xl - fs * 0.5), y: r2(y(a)), text: `${el.xLabels ? `${r.label} ` : ""}${fmt(el, a)}`, size: fs * 0.85, anchor: "end", fill: tc, baseline: "middle" });
+    prims.push({ k: "text", x: r2(xr + fs * 0.5), y: r2(y(b)), text: fmt(el, b), size: fs * 0.85, anchor: "start", fill: tc, baseline: "middle" });
+  });
+}
+
+/** Heatmap: rows × series cells shaded by value (first series colour). */
+function heatmapScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows;
+  const series = el.data.series;
+  const lw = el.xLabels ? Math.min(W * 0.3, Math.max(...rows.map((r) => safeWidth(r.label, fs * 0.85))) + fs * 0.5) : 0;
+  const head = el.yLabels ? fs * 1.5 : 0;
+  const x0 = pad + lw;
+  const y0 = top + head;
+  const cw = (W - pad - x0) / Math.max(1, series.length);
+  const ch = (bottom - y0) / Math.max(1, rows.length);
+  const vals = rows.flatMap((r) => series.map((_, k) => num(r.values[k]) ?? 0));
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const base = series[0]?.color ?? CHART_PALETTE[0];
+  if (el.yLabels) series.forEach((s, k) => prims.push({ k: "text", x: r2(x0 + k * cw + cw / 2), y: r2(top), text: s.name, size: fs * 0.85, anchor: "middle", fill: tc, baseline: "hanging" }));
+  rows.forEach((r, i) => {
+    if (el.xLabels) prims.push({ k: "text", x: r2(x0 - fs * 0.4), y: r2(y0 + i * ch + ch / 2), text: r.label, size: fs * 0.85, anchor: "end", fill: tc, baseline: "middle" });
+    series.forEach((_, k) => {
+      const v = num(r.values[k]) ?? 0;
+      const t = hi > lo ? (v - lo) / (hi - lo) : 1;
+      const gap = Math.max(1, Math.min(cw, ch) * (el.spacing / 400));
+      prims.push({ k: "rect", x: r2(x0 + k * cw + gap / 2), y: r2(y0 + i * ch + gap / 2), w: r2(cw - gap), h: r2(ch - gap), fill: base, opacity: r2(0.12 + 0.88 * t), rx: r2((el.rounded / 100) * Math.min(cw, ch) * 0.3) });
+      if (el.dataLabels) prims.push({ k: "text", x: r2(x0 + k * cw + cw / 2), y: r2(y0 + i * ch + ch / 2), text: fmt(el, v), size: r2(Math.min(fs * 0.8, ch * 0.45)), anchor: "middle", fill: t > 0.55 ? "#ffffff" : tc, baseline: "middle" });
+    });
+  });
+}
+
+/** Big KPI (last row's value) with its label and a sparkline of every row. */
+function kpiScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows;
+  const vals = rows.map((r) => num(r.values[0]) ?? 0);
+  const last = vals[vals.length - 1] ?? 0;
+  const prev = vals.length > 1 ? vals[vals.length - 2] : last;
+  const color = el.data.series[0]?.color ?? CHART_PALETTE[0];
+  const text = el.centerLabel?.trim() || fmt(el, last);
+  const big = Math.max(fs, Math.min((bottom - top) * 0.32, ((W - pad * 2) * 0.95) / Math.max(1, safeWidth(text, 1))));
+  prims.push({ k: "text", x: r2(pad), y: r2(top), text, size: r2(big), anchor: "start", weight: 800, fill: tc, baseline: "hanging" });
+  const delta = prev ? ((last - prev) / Math.abs(prev)) * 100 : 0;
+  const caption = `${el.data.series[0]?.name ?? ""}${prev ? `  ${delta >= 0 ? "▲" : "▼"} ${formatNumber(Math.abs(Math.round(delta * 10) / 10))}%` : ""}`.trim();
+  if (caption) prims.push({ k: "text", x: r2(pad), y: r2(top + big * 1.15), text: caption, size: fs * 0.9, anchor: "start", weight: 600, fill: delta >= 0 ? "#059669" : "#dc2626", baseline: "hanging" });
+  const sy0 = top + big * 1.15 + fs * 1.6;
+  const sy1 = bottom;
+  if (vals.length > 1 && sy1 - sy0 > 6) {
+    const lo = Math.min(...vals);
+    const hi = Math.max(...vals);
+    const pts: [number, number][] = vals.map((v, i) => [pad + (i / (vals.length - 1)) * (W - pad * 2), sy1 - ((v - lo) / (hi - lo || 1)) * (sy1 - sy0)]);
+    const line = polyline(pts, true);
+    prims.push({ k: "path", d: `${line}L${r2(W - pad)},${r2(sy1)}L${r2(pad)},${r2(sy1)}Z`, fill: color, opacity: 0.15 });
+    prims.push({ k: "path", d: line, stroke: color, sw: el.strokeWidth || Math.max(2, fs * 0.16), cap: "round" });
+    prims.push(point(el, pts[pts.length - 1][0], pts[pts.length - 1][1], Math.max(3, fs * 0.28), color));
+  }
+}
+
+/** Three stats side by side: value, label, colour bar. */
+function statRowScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows.slice(0, 4);
+  const n = Math.max(1, rows.length);
+  const cw = (W - pad * 2) / n;
+  rows.forEach((r, i) => {
+    const x = pad + i * cw;
+    const text = fmt(el, num(r.values[0]) ?? 0);
+    const big = Math.max(fs, Math.min((bottom - top) * 0.42, (cw * 0.9) / Math.max(1, safeWidth(text, 1))));
+    prims.push({ k: "rect", x: r2(x + cw * 0.08), y: r2(top), w: r2(cw * 0.84), h: r2(Math.max(3, fs * 0.3)), fill: sliceColor(el, i), rx: 2 });
+    prims.push({ k: "text", x: r2(x + cw / 2), y: r2(top + fs * 0.9), text, size: r2(big), anchor: "middle", weight: 800, fill: tc, baseline: "hanging" });
+    if (el.xLabels) prims.push({ k: "text", x: r2(x + cw / 2), y: r2(top + fs * 1.1 + big * 1.1), text: r.label, size: r2(Math.min(fs, (cw * 0.95) / Math.max(1, safeWidth(r.label, 1)))), anchor: "middle", fill: tc, baseline: "hanging" });
+  });
+}
+
+/** Bullet: per row a track to progressMax, the value bar and a target tick (second series). */
+function bulletScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows;
+  const n = Math.max(1, rows.length);
+  const lw = el.xLabels ? Math.min(W * 0.32, Math.max(...rows.map((r) => safeWidth(r.label, fs))) + fs * 0.6) : 0;
+  const x0 = pad + lw;
+  const vw = el.dataLabels ? Math.max(...rows.map((r) => safeWidth(fmt(el, num(r.values[0]) ?? 0), fs))) + fs * 0.6 : 0;
+  const w = Math.max(10, W - pad - vw - x0);
+  const slot = (bottom - top) / n;
+  const h = Math.max(4, Math.min(slot * 0.6, fs * 1.8));
+  rows.forEach((r, i) => {
+    const y = top + i * slot + (slot - h) / 2;
+    const v = num(r.values[0]) ?? 0;
+    const target = num(r.values[1]);
+    prims.push({ k: "rect", x: r2(x0), y: r2(y), w: r2(w), h: r2(h), fill: TRACK, rx: 2 });
+    prims.push({ k: "rect", x: r2(x0), y: r2(y + h * 0.25), w: r2(w * progressPct(v, el.progressMax)), h: r2(h * 0.5), fill: el.data.series[0].color, rx: 2, paint: f.paint });
+    if (target !== null) {
+      const tx = x0 + w * progressPct(target, el.progressMax);
+      prims.push({ k: "line", x1: r2(tx), y1: r2(y - h * 0.1), x2: r2(tx), y2: r2(y + h * 1.1), stroke: tc, sw: Math.max(2, fs * 0.15) });
+    }
+    if (el.xLabels) prims.push({ k: "text", x: r2(x0 - fs * 0.5), y: r2(y + h / 2), text: r.label, size: fs, anchor: "end", fill: tc, baseline: "middle" });
+    if (el.dataLabels) prims.push({ k: "text", x: r2(x0 + w + fs * 0.4), y: r2(y + h / 2), text: fmt(el, v), size: fs, anchor: "start", fill: tc, baseline: "middle" });
+  });
+}
+
+/** Milestone timeline: a rail with one dot per row, labels alternating above / below. */
+function timelineScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows;
+  const n = Math.max(1, rows.length);
+  const cy = (top + bottom) / 2;
+  const x0 = pad + fs;
+  const x1 = W - pad - fs;
+  prims.push({ k: "line", x1: r2(x0), y1: r2(cy), x2: r2(x1), y2: r2(cy), stroke: AXIS, sw: Math.max(2, fs * 0.15) });
+  const step = n > 1 ? (x1 - x0) / (n - 1) : 0;
+  rows.forEach((r, i) => {
+    const x = n > 1 ? x0 + i * step : (x0 + x1) / 2;
+    const up = i % 2 === 0;
+    const c = sliceColor(el, i);
+    prims.push({ k: "circle", cx: r2(x), cy: r2(cy), r: r2(Math.max(4, fs * 0.45)), fill: c, stroke: "#ffffff", sw: 2 });
+    const size = Math.min(fs, (Math.max(step, fs * 4) * 0.95) / Math.max(1, safeWidth(r.label, 1)));
+    if (el.xLabels) prims.push({ k: "text", x: r2(x), y: r2(up ? cy - fs * 1.1 : cy + fs * 1.1), text: r.label, size: r2(size), anchor: "middle", weight: 700, fill: tc, baseline: up ? "auto" : "hanging" });
+    const v = num(r.values[0]);
+    if (el.dataLabels && v !== null) prims.push({ k: "text", x: r2(x), y: r2(up ? cy - fs * 2.4 : cy + fs * 2.4), text: fmt(el, v), size: r2(fs * 0.85), anchor: "middle", fill: tc, baseline: up ? "auto" : "hanging" });
+  });
+}
+
+/** Split share card: two shares as one bar with big percentages above each part. */
+function splitShareScene(el: ChartElement, f: Frame) {
+  const { W, fs, tc, pad, top, bottom, prims } = f;
+  const rows = el.data.rows.slice(0, 2);
+  const vals = rows.map((r) => Math.max(0, num(r.values[0]) ?? 0));
+  const tot = vals.reduce((a, b) => a + b, 0) || 1;
+  const w = W - pad * 2;
+  const barH = Math.max(8, Math.min((bottom - top) * 0.28, fs * 2.4));
+  const by = bottom - barH;
+  const share = vals[0] / tot;
+  const big = Math.max(fs, Math.min((by - top) * 0.55, fs * 3));
+  prims.push({ k: "rect", x: r2(pad), y: r2(by), w: r2(w), h: r2(barH), fill: sliceColor(el, 1), rx: r2(barH / 2) });
+  prims.push({ k: "rect", x: r2(pad), y: r2(by), w: r2(Math.max(barH, w * share)), h: r2(barH), fill: sliceColor(el, 0), rx: r2(barH / 2), paint: f.paint });
+  rows.forEach((r, i) => {
+    const pct = `${Math.round((vals[i] / tot) * 100)}%`;
+    const x = i ? W - pad : pad;
+    const anchor = i ? "end" : "start";
+    prims.push({ k: "text", x: r2(x), y: r2(top), text: pct, size: r2(big), anchor, weight: 800, fill: sliceColor(el, i), baseline: "hanging" });
+    if (el.xLabels) prims.push({ k: "text", x: r2(x), y: r2(top + big * 1.1), text: r.label, size: fs, anchor, fill: tc, baseline: "hanging" });
+  });
+}
+
+// ---------------------------------------------------------------- Batch 11: safe CSV in / out
+
+/** Largest CSV / TSV accepted by the chart data editor (bytes, UTF-16 code units). */
+export const CHART_CSV_MAX_BYTES = 512 * 1024;
+/** Characters that make spreadsheet apps evaluate a cell (CSV / DDE injection). */
+const CSV_INJECTION = /^[=+\-@\t\r]/;
+
+/** Plain text for import: null when over the cap; control characters (except tab / newline) removed. */
+export function chartCsvText(text: string): string | null {
+  if (text.length > CHART_CSV_MAX_BYTES) return null;
+  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+}
+
+/** A text cell for export: a leading ' neutralizes =, +, -, @, tab and CR; then RFC 4180 quoting. */
+export function csvTextCell(s: string): string {
+  const v = CSV_INJECTION.test(s) ? `'${s}` : s;
+  return /[",\n\r]/.test(v) || v !== v.trim() ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+/** Chart data as CSV: labels and names guarded, numbers written plainly (they re-import exactly). */
+export function chartDataToCsv(d: ChartData): string {
+  const head = [d.labelHeader, ...d.series.map((s) => s.name)].map(csvTextCell).join(",");
+  const body = d.rows.map((r) => [csvTextCell(r.label), ...d.series.map((_, k) => (typeof r.values[k] === "number" && Number.isFinite(r.values[k]) ? String(r.values[k]) : ""))].join(","));
+  return [head, ...body].join("\r\n");
 }

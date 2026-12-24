@@ -7,7 +7,9 @@ import { ANIMATION_SPEED_MAX, ANIMATION_SPEED_MIN } from "@/lib/schema";
 import { useActivePage, useEditor } from "@/store/editor";
 import {
   ANIMATIONS,
+  ANIMATION_CHIPS,
   DIRECTION_LABELS,
+  EASINGS,
   PAGE_GENERAL_KINDS,
   PAGE_PRESETS,
   SPEED_PRESETS,
@@ -22,6 +24,8 @@ import { sliderGesture } from "../actions";
 import { SliderField, cx } from "../ui";
 import { playStagePage, previewLoop, stopStagePlayback } from "../animationPlayer";
 import {
+  applyAnimationToPage,
+  applyPageCombo,
   applyPageStyle,
   applyStyleToAllPages,
   removeAllAnimations,
@@ -101,7 +105,7 @@ function PlayPageButton({ page }: { page: Page }) {
 
 // ---------------------------------------------------------------- tiles
 
-interface TileDef {
+export interface TileDef {
   id: string;
   label: string;
   /** Animation used for the tile glyph and the canvas preview. */
@@ -127,7 +131,7 @@ function TileRows({ items, active, inset, tile }: { items: TileDef[]; active: st
 
 const GLYPH_EL = { type: "shape" as const, width: 30, height: 30, rotation: 0, opacity: 1 };
 
-function Tile({ def, on, onClick, onPreview }: { def: TileDef; on: boolean; onClick: () => void; onPreview: (on: boolean) => void }) {
+export function Tile({ def, on, onClick, onPreview }: { def: TileDef; on: boolean; onClick: () => void; onPreview: (on: boolean) => void }) {
   const glyph = useRef<HTMLSpanElement>(null);
   const loop = useRef<Animation | null>(null);
   const start = () => {
@@ -232,8 +236,8 @@ function ElementAnimations({ els }: { els: EditorElement[] }) {
   };
   useEffect(() => () => stopRef.current?.(), []);
 
-  const defs = (group: "text" | "general"): TileDef[] =>
-    ANIMATIONS.filter((a) => a.group === group).map((a) => ({
+  const defs = (chip: (typeof ANIMATION_CHIPS)[number]["id"]): TileDef[] =>
+    ANIMATIONS.filter((a) => a.chip === chip).map((a) => ({
       id: a.kind,
       label: a.label,
       text: a.group === "text",
@@ -256,17 +260,37 @@ function ElementAnimations({ els }: { els: EditorElement[] }) {
 
   return (
     <>
-      {allText && (
-        <section aria-label="Text animations" className="space-y-2">
-          <h3 className="text-xs font-semibold text-neutral-600">Text</h3>
-          <TileRows items={defs("text")} active={anim?.kind ?? null} inset={inset} tile={tile} />
+      {/* Batch 11: the shared catalogue by chip (Elements › Animations shows the same presets). */}
+      {ANIMATION_CHIPS.filter((c) => c.id !== "text" || allText).map((c) => (
+        <section key={c.id} aria-label={`${c.label} animations`} className="space-y-2" data-animate-chip={c.id}>
+          <h3 className="text-xs font-semibold text-neutral-600">{c.label}</h3>
+          <TileRows items={defs(c.id)} active={anim?.kind ?? null} inset={inset} tile={tile} />
         </section>
-      )}
-      <section aria-label="General animations" className="space-y-2">
-        <h3 className="text-xs font-semibold text-neutral-600">General</h3>
-        <TileRows items={defs("general")} active={anim?.kind ?? null} inset={inset} tile={tile} />
-      </section>
+      ))}
       <Footer>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={!anim}
+            onClick={() => {
+              if (!anim) return;
+              preview(null);
+              const stop = previewLoop(els, anim);
+              window.setTimeout(stop, Math.max(600, Math.round(anim.speed * 1000) + 500));
+            }}
+            className="h-9 rounded-md border border-neutral-300 text-xs font-medium hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Replay preview
+          </button>
+          <button
+            type="button"
+            disabled={!anim}
+            onClick={() => anim && anim.kind !== "none" && applyAnimationToPage(anim.kind)}
+            className="h-9 rounded-md border border-neutral-300 text-xs font-medium hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Apply to all elements
+          </button>
+        </div>
         <button
           type="button"
           disabled={!anim}
@@ -280,12 +304,19 @@ function ElementAnimations({ els }: { els: EditorElement[] }) {
   );
 }
 
-function ElementOptions({ ids, anim }: { ids: string[]; anim: ElementAnimation }) {
+export function ElementOptions({ ids, anim }: { ids: string[]; anim: ElementAnimation }) {
   const dirs = animationInfo(anim.kind)?.directions ?? [];
+  const textOnly = useActivePage().elements.filter((e) => ids.includes(e.id)).every((e) => e.type === "text");
   const preset = SPEED_PRESETS.find((p) => Math.abs(p.value - anim.speed) < 0.001)?.id ?? "custom";
   return (
     <Inset label={`${animationInfo(anim.kind)?.label ?? "Animation"} options`}>
-      <Segmented label="Animate" value={anim.trigger} options={TRIGGERS} onChange={(trigger) => updateElementAnimation(ids, { trigger })} />
+      <Segmented
+        label="Animate"
+        value={anim.trigger}
+        // "Emphasis" is the trigger of emphasis kinds; entrances / exits keep the Batch 4C choices.
+        options={anim.trigger === "emphasis" || animationInfo(anim.kind)?.trigger === "emphasis" ? TRIGGERS : TRIGGERS.filter((t) => t.id !== "emphasis")}
+        onChange={(trigger) => updateElementAnimation(ids, { trigger })}
+      />
       <div className="space-y-2">
         <Segmented
           label="Speed"
@@ -344,6 +375,31 @@ function ElementOptions({ ids, anim }: { ids: string[]; anim: ElementAnimation }
         />
       </label>
       <SwitchRow label="Reverse exit animation" on={anim.reverseExit} onChange={(reverseExit) => updateElementAnimation(ids, { reverseExit })} />
+      {/* Batch 11 */}
+      <Segmented label="Easing" value={anim.easing ?? "smooth"} options={EASINGS.map((e) => ({ id: e.id, label: e.label }))} onChange={(easing) => updateElementAnimation(ids, { easing })} />
+      <SliderField
+        label="Intensity"
+        min={0}
+        max={100}
+        step={5}
+        value={Math.round((anim.intensity ?? 1) * 100)}
+        onGesture={sliderGesture}
+        onChange={(v) => updateElementAnimation(ids, { intensity: Math.round(v) / 100 }, "intensity")}
+      />
+      {textOnly && (
+        <Segmented
+          label="Animate by"
+          value={anim.textMode ?? "element"}
+          options={[
+            { id: "element", label: "Element" },
+            { id: "line", label: "Line" },
+            { id: "word", label: "Word" },
+            { id: "character", label: "Character" },
+          ]}
+          onChange={(textMode) => updateElementAnimation(ids, { textMode })}
+        />
+      )}
+      {anim.trigger === "emphasis" && <SwitchRow label="Loop in Present" on={!!anim.loop} onChange={(loop) => updateElementAnimation(ids, { loop })} />}
     </Inset>
   );
 }
@@ -392,7 +448,9 @@ function PageAnimations({ page }: { page: Page }) {
       on={style === d.id}
       onClick={() => {
         preview(null);
-        applyPageStyle(d.id as PageAnimationStyleName);
+        // Batch 11: featured presets are page combinations (animations + matching transition); general kinds animate only.
+        if (PAGE_PRESETS.some((p) => p.id === d.id)) applyPageCombo(d.id as PageAnimationStyleName);
+        else applyPageStyle(d.id as PageAnimationStyleName);
       }}
       onPreview={(on) => preview(on ? (d.id as PageAnimationStyleName) : null)}
     />
@@ -427,7 +485,7 @@ function PageAnimations({ page }: { page: Page }) {
         <button
           type="button"
           disabled={!style}
-          onClick={applyStyleToAllPages}
+          onClick={() => style && (PAGE_PRESETS.some((p) => p.id === style) ? applyPageCombo(style, true) : applyStyleToAllPages())}
           className="h-9 w-full rounded-md bg-violet-600 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Apply to all pages

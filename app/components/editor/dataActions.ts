@@ -155,6 +155,45 @@ export function setSlotZoom(id: string, index: number, scale: number, opts?: { c
   );
 }
 
+// ---------------------------------------------------------------- Batch 11: grid ops (each one undo step)
+
+function editGrid(id: string, fn: (g: GridElement) => Partial<GridElement> | null) {
+  useEditor.getState().updateElements([id], (e) => (e.type === "grid" ? (fn(e) ?? {}) : {}));
+}
+
+/** Swap two slots' pictures. */
+export function swapSlots(id: string, a: number, b: number) {
+  editGrid(id, (g) => {
+    if (a === b || a < 0 || b < 0 || a >= g.cells.length || b >= g.cells.length) return null;
+    const slots = Array.from({ length: g.cells.length }, (_, i) => g.slots[i] ?? null);
+    [slots[a], slots[b]] = [slots[b], slots[a]];
+    return { slots };
+  });
+}
+
+/** Shuffle the filled pictures across the slots (deterministic when `rand` is given). */
+export function shuffleSlots(id: string, rand: () => number = Math.random) {
+  editGrid(id, (g) => {
+    const slots = Array.from({ length: g.cells.length }, (_, i) => g.slots[i] ?? null);
+    if (slots.filter(Boolean).length < 2) return null;
+    for (let i = slots.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [slots[i], slots[j]] = [slots[j], slots[i]];
+    }
+    return { slots };
+  });
+}
+
+/** Reset every slot's pan / zoom to the centred cover fit. */
+export function resetSlotCrops(id: string) {
+  editGrid(id, (g) => (g.slots.some((s) => s && (s.scale !== 1 || s.focusX !== 0.5 || s.focusY !== 0.5)) ? { slots: g.slots.map((s) => (s ? { ...s, scale: 1, focusX: 0.5, focusY: 0.5 } : s)) } : null));
+}
+
+/** Empty every slot. */
+export function clearAllSlots(id: string) {
+  editGrid(id, (g) => (g.slots.some(Boolean) ? { slots: g.slots.map(() => null) } : null));
+}
+
 // ---------------------------------------------------------------- charts
 
 export const getChart = (id: string) => {

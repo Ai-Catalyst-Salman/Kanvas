@@ -1,14 +1,15 @@
 "use client";
 
+import { FormView } from "./FormView";
 import { safeLinkUrl } from "@/lib/security";
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type { EditorElement, FrameElement, ImageElement, PathElement, ShapeElement, SvgElement, TextElement } from "@/lib/schema";
 import { coverPlacement, croppedImageRect, imageCssFilter, isFullCrop } from "@/lib/imageFilters";
 import { isActiveDuotone } from "@/lib/duotone";
 import { DuotoneDefs, DuotoneFilter } from "./DuotoneFilter";
-import { frameLayout } from "@/lib/frames";
+import { frameLayoutFor } from "@/lib/frames";
 import { htmlToPlainText, sanitizeHtml, sanitizeSvg } from "@/lib/sanitize";
-import { applySvgPalette, flipSvgMarkup } from "@/lib/svgPalette";
+import { applySvgPalette, colorKey, flipSvgMarkup, scopeSvgIds } from "@/lib/svgPalette";
 import { useEditor } from "@/store/editor";
 import { isLineLike, linePath, textBoxOf } from "@/lib/shapes";
 import { defaultShapeText } from "@/lib/shapeStyle";
@@ -81,6 +82,7 @@ export const ElementView = memo(function ElementView({ el, interactive, editing 
         {el.type === "table" && <TableView el={el} interactive={interactive} />}
         {el.type === "grid" && <PhotoGridView el={el} interactive={interactive} />}
         {el.type === "chart" && <ChartView el={el} />}
+        {el.type === "form" && <FormView el={el} />}
       </ShadowWrap>
     </div>
   );
@@ -424,7 +426,9 @@ export function renderedSvgMarkup(markup: string, colors: readonly string[] | un
   const key = `${flipX ? 1 : 0}${flipY ? 1 : 0}|${colors?.join(",") ?? ""}|${markup}`;
   let out = svgCache.get(key);
   if (out === undefined) {
-    out = sanitizeSvg(flipSvgMarkup(applySvgPalette(markup, colors), flipX, flipY)) ?? "";
+    // Batch 11: recoloured copies get their own gradient / clip ids, so two tints of one graphic never share a <defs> entry.
+    const recoloured = colors?.length ? scopeSvgIds(applySvgPalette(markup, colors), colorKey(colors)) : markup;
+    out = sanitizeSvg(flipSvgMarkup(recoloured, flipX, flipY)) ?? "";
     if (svgCache.size >= 300) svgCache.delete(svgCache.keys().next().value!);
     svgCache.set(key, out);
   }
@@ -552,7 +556,8 @@ function FramePlaceholder({ hole, tint }: { hole: { x: number; y: number; width:
 /** Frame (mask): SVG clipPath hole, optional device/paper chrome, image or placeholder. */
 export function FrameGraphic({ el, panning = false }: { el: FrameElement; panning?: boolean }) {
   const cid = useId();
-  const L = useMemo(() => frameLayout(el.mask, el.width, el.height), [el.mask, el.width, el.height]);
+  const L = useMemo(() => frameLayoutFor(el), [el]);
+  const stroke = el.frameStrokeWidth && el.frameStrokeWidth > 0 ? el.frameStrokeWidth : 0;
   const img = el.image;
   const place = img ? coverPlacement(img.naturalWidth, img.naturalHeight, L.hole, img.scale, img.focusX, img.focusY) : null;
   const filter = img ? imageCssFilter(img, Math.min(L.hole.width, L.hole.height)) : undefined;
@@ -575,6 +580,8 @@ export function FrameGraphic({ el, panning = false }: { el: FrameElement; pannin
         </clipPath>
         {img && isActiveDuotone(img.duotone) && <DuotoneFilter d={img.duotone} />}
       </defs>
+      {/* Batch 11: soft silhouette shadow (an offset copy, exact in every export). */}
+      {el.frameShadow && <path d={L.clip} fill="#000000" opacity={0.18} transform={`translate(${Math.min(el.width, el.height) * 0.025} ${Math.min(el.width, el.height) * 0.035})`} data-frame-shadow="" />}
       {L.under.map((p, i) => (
         <path key={`u${i}`} d={p.d} fill={paint(p.fill)} opacity={p.opacity} />
       ))}
@@ -583,6 +590,7 @@ export function FrameGraphic({ el, panning = false }: { el: FrameElement; pannin
       {L.over.map((p, i) => (
         <path key={`o${i}`} d={p.d} fill={paint(p.fill)} opacity={p.opacity} />
       ))}
+      {stroke > 0 && <path d={L.clip} fill="none" stroke={el.frameStrokeColor ?? "#111827"} strokeWidth={stroke} strokeLinejoin="round" data-frame-stroke="" />}
     </svg>
   );
 }

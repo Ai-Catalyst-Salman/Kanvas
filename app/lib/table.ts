@@ -1,5 +1,6 @@
 import type { TableBorders, TableCell, TableEdge, TableElement, TableMerge } from "./schema";
 import { TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./schema";
+import { remapFormula, shiftGrid } from "./sheetFormula";
 
 /**
  * Pure table model operations (batch 4B parity §1). Every function returns a
@@ -120,14 +121,26 @@ function shiftMerges(merges: TableMerge[], axis: "r" | "c", at: number, delta: 1
 
 // ---------------------------------------------------------------- rows / columns
 
+/** Batch 10: tables cap at 50 × 20 (paste / CSV too), Sheets at 100 × 26 (the schema's bounds). */
+export const TABLE_ROW_CAP = 50;
+export const TABLE_COL_CAP = 20;
+export const maxRows = (t: Pick<TableElement, "sheet">) => (t.sheet ? TABLE_MAX_ROWS : TABLE_ROW_CAP);
+export const maxCols = (t: Pick<TableElement, "sheet">) => (t.sheet ? TABLE_MAX_COLS : TABLE_COL_CAP);
+/** In a Sheet, row / column edits keep formulas pointing at the same cells (like a spreadsheet). */
+const sheetShift = (t: TableElement, cells: TableCell[][], axis: "row" | "col", at: number, delta: 1 | -1) => (t.sheet ? shiftGrid(cells, axis, at, delta) : cells);
+const sheetRemap = (t: TableElement, cells: TableCell[][], axis: "row" | "col", order: number[]) =>
+  t.sheet ? cells.map((row) => row.map((c) => (c.text.startsWith("=") ? { ...c, text: remapFormula(c.text, axis, order) } : c))) : cells;
+const swapOrder = (n: number, a: number, b: number) => Array.from({ length: n }, (_, i) => (i === a ? b : i === b ? a : i));
+
 /** Insert a row at index `at` (0..rows). New rows copy fills of the neighbour; height is the average row. */
 export function addRow(t: TableElement, at: number): TablePatch | null {
   const rows = rowsOf(t);
-  if (rows >= TABLE_MAX_ROWS) return null;
+  if (rows >= maxRows(t)) return null;
   at = Math.max(0, Math.min(rows, at));
   const ref = t.cells[Math.min(at, rows - 1)];
-  const newRow = ref.map((c) => ({ ...emptyCell(), fill: c.fill, color: c.color, bold: c.bold, italic: c.italic, align: c.align }));
-  const cells = [...t.cells.slice(0, at), newRow, ...t.cells.slice(at)];
+  const newRow = ref.map((c) => ({ ...emptyCell(), fill: c.fill, color: c.color, bold: c.bold, italic: c.italic, align: c.align, format: c.format }));
+  const shifted = sheetShift(t, t.cells, "row", at, 1);
+  const cells = [...shifted.slice(0, at), newRow, ...shifted.slice(at)];
   const share = 1 / rows;
   const rowHeights = normalize([...t.rowHeights.slice(0, at), share, ...t.rowHeights.slice(at)]);
   return { cells, rowHeights, merges: shiftMerges(t.merges, "r", at, 1), height: Math.round(t.height * (1 + share) * 100) / 100 };
@@ -138,7 +151,7 @@ export function deleteRow(t: TableElement, at: number): TablePatch | null {
   if (rows <= 1 || at < 0 || at >= rows) return null;
   const removed = t.rowHeights[at];
   return {
-    cells: t.cells.filter((_, i) => i !== at),
+    cells: sheetShift(t, t.cells, "row", at, -1).filter((_, i) => i !== at),
     rowHeights: normalize(t.rowHeights.filter((_, i) => i !== at)),
     merges: shiftMerges(t.merges, "r", at, -1),
     height: Math.max(8, Math.round(t.height * (1 - removed) * 100) / 100),
@@ -147,12 +160,12 @@ export function deleteRow(t: TableElement, at: number): TablePatch | null {
 
 export function addColumn(t: TableElement, at: number): TablePatch | null {
   const cols = colsOf(t);
-  if (cols >= TABLE_MAX_COLS) return null;
+  if (cols >= maxCols(t)) return null;
   at = Math.max(0, Math.min(cols, at));
   const src = Math.min(at, cols - 1);
-  const cells = t.cells.map((row) => {
+  const cells = sheetShift(t, t.cells, "col", at, 1).map((row) => {
     const ref = row[src];
-    return [...row.slice(0, at), { ...emptyCell(), fill: ref.fill, color: ref.color, bold: ref.bold, italic: ref.italic, align: ref.align }, ...row.slice(at)];
+    return [...row.slice(0, at), { ...emptyCell(), fill: ref.fill, color: ref.color, bold: ref.bold, italic: ref.italic, align: ref.align, format: ref.format }, ...row.slice(at)];
   });
   const share = 1 / cols;
   const colWidths = normalize([...t.colWidths.slice(0, at), share, ...t.colWidths.slice(at)]);
@@ -164,7 +177,7 @@ export function deleteColumn(t: TableElement, at: number): TablePatch | null {
   if (cols <= 1 || at < 0 || at >= cols) return null;
   const removed = t.colWidths[at];
   return {
-    cells: t.cells.map((row) => row.filter((_, j) => j !== at)),
+    cells: sheetShift(t, t.cells, "col", at, -1).map((row) => row.filter((_, j) => j !== at)),
     colWidths: normalize(t.colWidths.filter((_, j) => j !== at)),
     merges: shiftMerges(t.merges, "c", at, -1),
     width: Math.max(8, Math.round(t.width * (1 - removed) * 100) / 100),
@@ -186,7 +199,7 @@ function crossesMerge(t: TableElement, axis: "r" | "c", a: number, b: number) {
 export function moveRow(t: TableElement, from: number, delta: -1 | 1): TablePatch | null {
   const to = from + delta;
   if (to < 0 || to >= rowsOf(t) || crossesMerge(t, "r", from, to)) return null;
-  const cells = [...t.cells];
+  const cells = [...sheetRemap(t, t.cells, "row", swapOrder(rowsOf(t), from, to))];
   [cells[from], cells[to]] = [cells[to], cells[from]];
   const rowHeights = [...t.rowHeights];
   [rowHeights[from], rowHeights[to]] = [rowHeights[to], rowHeights[from]];
@@ -197,7 +210,7 @@ export function moveRow(t: TableElement, from: number, delta: -1 | 1): TablePatc
 export function moveColumn(t: TableElement, from: number, delta: -1 | 1): TablePatch | null {
   const to = from + delta;
   if (to < 0 || to >= colsOf(t) || crossesMerge(t, "c", from, to)) return null;
-  const cells = t.cells.map((row) => {
+  const cells = sheetRemap(t, t.cells, "col", swapOrder(colsOf(t), from, to)).map((row) => {
     const r = [...row];
     [r[from], r[to]] = [r[to], r[from]];
     return r;

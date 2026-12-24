@@ -1,4 +1,4 @@
-import type { FrameMaskKind } from "./schema";
+import type { FrameChrome, FrameElement, FrameMaskKind } from "./schema";
 import { polygonPoints, starPoints } from "./shapes";
 import type { Rect } from "./imageFilters";
 
@@ -61,10 +61,81 @@ function ellipsePath(cx: number, cy: number, rx: number, ry: number): string {
   return `M${r2(cx - rx)} ${r2(cy)} A${r2(rx)} ${r2(ry)} 0 1 0 ${r2(cx + rx)} ${r2(cy)} A${r2(rx)} ${r2(ry)} 0 1 0 ${r2(cx - rx)} ${r2(cy)} Z`;
 }
 
-export function frameLayout(mask: FrameMaskKind, w: number, h: number): FrameLayout {
+/** Arguments each path command takes (relative and absolute alike). */
+const ARGS: Record<string, number> = { m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0 };
+
+/**
+ * Batch 11: scale path data drawn in a 0..100 box to the element box. Every
+ * command is handled (x / y arguments scale, arc radii scale, flags and
+ * rotation stay), so the same stored silhouette renders crisply at any size.
+ * Returns null for malformed data.
+ */
+export function scalePath(d: string, sx: number, sy: number): string | null {
+  const tokens = d.match(/[MLHVCSQTAZmlhvcsqtaz]|-?(?:\d+\.?\d*|\.\d+)/g);
+  if (!tokens || !/^[Mm]$/.test(tokens[0])) return null;
+  const out: string[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const cmd = tokens[i++];
+    if (!/^[A-Za-z]$/.test(cmd)) return null;
+    const n = ARGS[cmd.toLowerCase()];
+    out.push(cmd);
+    if (n === 0) continue;
+    let first = true;
+    while (first || (i < tokens.length && !/^[A-Za-z]$/.test(tokens[i]))) {
+      first = false;
+      const args = tokens.slice(i, i + n).map(Number);
+      if (args.length < n || args.some((v) => !Number.isFinite(v))) return null;
+      i += n;
+      const lc = cmd.toLowerCase();
+      const scaled =
+        lc === "h"
+          ? [args[0] * sx]
+          : lc === "v"
+            ? [args[0] * sy]
+            : lc === "a"
+              ? [args[0] * sx, args[1] * sy, args[2], args[3], args[4], args[5] * sx, args[6] * sy]
+              : args.map((v, k) => v * (k % 2 === 0 ? sx : sy));
+      out.push(scaled.map((v, k) => (lc === "a" && (k === 2 || k === 3 || k === 4) ? String(v) : String(r2(v)))).join(" "));
+    }
+  }
+  return out.join(" ");
+}
+
+/** Batch 11: stored geometry of a catalogue silhouette or mockup (mask "custom"). */
+export interface CustomFrame {
+  path?: string;
+  chrome?: FrameChrome;
+}
+
+function customLayout(w: number, h: number, custom: CustomFrame | undefined): FrameLayout {
+  const sx = w / 100;
+  const sy = h / 100;
+  const full: Rect = { x: 0, y: 0, width: w, height: h };
+  const ch = custom?.chrome;
+  if (ch) {
+    const hole = { x: ch.hole.x * sx, y: ch.hole.y * sy, width: Math.max(1, ch.hole.w * sx), height: Math.max(1, ch.hole.h * sy) };
+    const scaled = (ps: FrameChrome["under"]) => ps.flatMap((p) => {
+      const d = scalePath(p.d, sx, sy);
+      return d ? [{ d, fill: p.fill, opacity: p.opacity }] : [];
+    });
+    const clip = (custom?.path && scalePath(custom.path, sx, sy)) || roundedRectPath(hole.x, hole.y, hole.width, hole.height, 0);
+    return { hole, clip, under: scaled(ch.under), over: scaled(ch.over) };
+  }
+  const clip = custom?.path ? scalePath(custom.path, sx, sy) : null;
+  return { hole: full, clip: clip ?? roundedRectPath(0, 0, w, h, 0), under: [], over: [] };
+}
+
+/** A frame element's layout (built-in masks, or the silhouette / chrome it carries). */
+export const frameLayoutFor = (el: Pick<FrameElement, "mask" | "width" | "height" | "framePath" | "frameChrome">) =>
+  frameLayout(el.mask, el.width, el.height, el.mask === "custom" ? { path: el.framePath, chrome: el.frameChrome } : undefined);
+
+export function frameLayout(mask: FrameMaskKind, w: number, h: number, custom?: CustomFrame): FrameLayout {
   const full: Rect = { x: 0, y: 0, width: w, height: h };
   const m = Math.min(w, h);
   switch (mask) {
+    case "custom":
+      return customLayout(w, h, custom);
     case "circle":
       return { hole: full, clip: ellipsePath(w / 2, h / 2, w / 2, h / 2), under: [], over: [] };
     case "rounded":

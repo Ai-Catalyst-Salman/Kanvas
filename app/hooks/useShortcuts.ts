@@ -11,7 +11,8 @@ import { stageApi } from "@/components/editor/stageApi";
 import { openCommentComposer } from "@/components/editor/ProButtons";
 import { editorKeysBlocked } from "@/store/app";
 import { clearSlot, startCellEdit } from "@/components/editor/dataActions";
-import { colsOf, expandRange, rowsOf, stepCell, mergeCovering } from "@/lib/table";
+import { colsOf, expandRange, rowsOf, stepCell, mergeCovering, maxCols, maxRows } from "@/lib/table";
+import { PASTE_MAX_BYTES, parseGrid, pasteGrid } from "@/lib/tableKit";
 import { saveWithFeedback } from "@/components/editor/drive/driveRuntime";
 
 /** Keys while table cells are selected (not editing). Returns true when handled. */
@@ -280,6 +281,17 @@ export function useShortcuts() {
       if (els && els.length) {
         s.pasteElements(els);
         return;
+      }
+      // Batch 10: TSV / CSV from Excel or Google Sheets into the selected cells (plain text, capped).
+      if (text.trim() && s.cellSel) {
+        const t = getActivePage().elements.find((x) => x.id === s.cellSel!.id);
+        if (t?.type === "table" && !t.locked) {
+          const parsed = parseGrid(text, { rows: maxRows(t), cols: maxCols(t), bytes: PASTE_MAX_BYTES });
+          const { r0, c0, r1, c1 } = s.cellSel.range;
+          const patch = parsed && pasteGrid(t, Math.min(r0, r1), Math.min(c0, c1), parsed.grid);
+          if (patch) s.updateElements([t.id], patch);
+          return;
+        }
       }
       if (text.trim()) {
         const [cx, cy] = center();

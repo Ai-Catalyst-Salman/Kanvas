@@ -9,7 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "schema": "node scripts/export-schema.mts",
+    "schema": "node --import ./scripts/register-ts-resolve.mjs scripts/export-schema.mts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

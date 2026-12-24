@@ -122,3 +122,33 @@ export function flipSvgMarkup(markup: string, flipX?: boolean, flipY?: boolean):
 export function effectivePalette(markup: string, colors: readonly string[] | undefined): string[] {
   return svgPalette(markup).map((c, i) => (isHexColor(colors?.[i]) ? normalizeHex(colors![i]) : c));
 }
+
+// ---------------------------------------------------------------- Batch 11: id scoping
+
+/** Short stable key for a colour list (FNV-1a, base 36). */
+export function colorKey(colors: readonly string[]): string {
+  let h = 0x811c9dc5;
+  for (const ch of colors.join(",")) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(36);
+}
+
+/**
+ * Suffix every id in the markup (and its url(#…) / href="#…" references) so
+ * two differently-coloured copies of one graphic on a page never resolve each
+ * other's gradients. Ids are matched exactly; nothing else changes.
+ */
+export function scopeSvgIds(markup: string, suffix: string): string {
+  const ids = new Set<string>();
+  for (const m of markup.matchAll(/\sid="([^"]+)"/g)) ids.add(m[1]);
+  if (!ids.size || !/^[a-z0-9]+$/i.test(suffix)) return markup;
+  const re = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  let out = markup;
+  for (const id of ids) {
+    const s = `${id}-${suffix}`;
+    out = out
+      .replace(new RegExp(`(\\sid=")${re(id)}"`, "g"), `$1${s}"`)
+      .replace(new RegExp(`url\\(#${re(id)}\\)`, "g"), `url(#${s})`)
+      .replace(new RegExp(`((?:xlink:)?href=")#${re(id)}"`, "g"), `$1#${s}"`);
+  }
+  return out;
+}

@@ -21,7 +21,7 @@ function describe(el: EditorElement | undefined): string {
     const t = htmlToPlainText(el.html).trim();
     return t ? `“${t.length > 28 ? t.slice(0, 28) + "…" : t}”` : "Text";
   }
-  const names: Record<Exclude<EditorElement["type"], "text">, string> = { shape: "Shape", image: "Image", svg: "Graphic", path: "Drawing", frame: "Frame", table: "Table", grid: "Photo grid", chart: "Chart" };
+  const names: Record<Exclude<EditorElement["type"], "text">, string> = { shape: "Shape", image: "Image", svg: "Graphic", path: "Drawing", frame: "Frame", table: "Table", grid: "Photo grid", chart: "Chart", form: "Form" };
   return el.name ?? names[el.type];
 }
 

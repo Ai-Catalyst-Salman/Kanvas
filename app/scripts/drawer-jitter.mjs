@@ -106,10 +106,11 @@ const steps = [
   ["open Uploads", () => tab("Uploads").click()],
   ["collapse button", () => page.getByRole("button", { name: "Collapse" }).click()],
   ["open Elements again", () => tab("Elements").click()],
-  // Batch 6R: every parent drill-down, every nested "See all", the filter popover and each back transition.
-  ...["Shapes", "Graphics", "Photos", "Videos", "Audio", "Tables", "Charts", "Frames", "Grids"].flatMap((name) => [
+  // Batch 6R / 10 / 11: every parent drill-down of the 13-tile landing (3D, Animations, Sheets, Forms top-level), the nested
+  // "See all Mockups" (Frames), each back transition.
+  ...["Shapes", "Graphics", "Photos", "Videos", "Audio", "3D", "Animations", "Tables", "Sheets", "Forms", "Charts", "Frames", "Grids"].flatMap((name) => [
     [`open ${name}`, () => elTile(name).click()],
-    ...({ Graphics: ["3D", "Animations"], Tables: ["Sheets", "Forms"], Frames: ["Mockups"] }[name] ?? []).flatMap((kid) => [
+    ...({ Frames: ["Mockups"] }[name] ?? []).flatMap((kid) => [
       [`${name} > See all ${kid}`, () => elPanel().getByRole("button", { name: `See all ${kid}`, exact: true }).click()],
       [`back ${kid} -> ${name}`, () => elPanel().getByRole("button", { name: `Back to ${name}` }).click()],
     ]),
@@ -156,13 +157,47 @@ const steps = [
   ["back Photos (6P)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
   ["filters open", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
   ["filters close", () => elPanel().getByRole("button", { name: /^Filters/ }).click()],
-  // Batch 7T: Elements › 3D (lazy pack index, reserved tiles), its "See all" grid and back.
-  ["open Graphics (7T)", () => elTile("Graphics").click()],
-  ["Graphics > See all 3D (7T)", () => elPanel().getByRole("button", { name: "See all 3D", exact: true }).click()],
+  // Batch 7T / 10: Elements › 3D is top-level (lazy pack index, reserved tiles): its "See all" grids, chips and back.
+  ["open 3D (B10)", () => elTile("3D").click()],
   ["3D See all Business 3D Icon Pack", () => elPanel().getByRole("button", { name: "See all Business 3D Icon Pack", exact: true }).click()],
   ["3D chip All", () => elPanel().getByRole("tablist", { name: "3D collections" }).getByRole("tab", { name: "All", exact: true }).click()],
-  ["back 3D -> Graphics (7T)", () => elPanel().getByRole("button", { name: "Back to Graphics", exact: true }).click()],
-  ["back Graphics (7T)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  ["3D See all 3D Glossy Graphics", () => elPanel().getByRole("button", { name: "See all 3D Glossy Graphics", exact: true }).click()],
+  ["3D chip All (glossy)", () => elPanel().getByRole("tablist", { name: "3D collections" }).getByRole("tab", { name: "All", exact: true }).click()],
+  ["back 3D (B10)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  // Batch 10: Tables / Sheets / Forms catalogues (reserved-height sections) and their chips.
+  ...[["Tables", ["Corporate & Pricing", "Invoices & Budgets", "All"]], ["Sheets", ["Finance", "Trackers", "All"]], ["Forms", ["Events", "Feedback", "All"]]].flatMap(([name, chips]) => [
+    [`open ${name} (B10)`, () => elTile(name).click()],
+    ...chips.map((c) => [`${name} chip ${c}`, () => elPanel().getByRole("tablist", { name: `${name} collections` }).getByRole("tab", { name: c, exact: true }).click()]),
+    [`back ${name} (B10)`, () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  ]),
+  // Batch 11: Animations chips, 3D procedural packs + search "Load more", Charts chips, Frames A–Z / 0–9 / Mockups, Grids chips.
+  ...[
+    ["Animations", ["Page Combos", "Basic", "Text", "Emphasis", "Transitions", "All"]],
+    ["Charts", ["Bar & Column", "KPI & Infographic", "All"]],
+    ["Frames", ["Letters A–Z", "Numbers 0–9", "Mockups", "All"]],
+    ["Grids", ["2 photos", "Editorial", "All"]],
+  ].flatMap(([name, chips]) => [
+    [`open ${name} (B11)`, () => elTile(name).click()],
+    [null, () => page.waitForTimeout(400)], // lazy catalogue chunk lands (reserved rows meanwhile)
+    ...chips.map((c) => [`${name} chip ${c} (B11)`, () => elPanel().getByRole("tablist", { name: `${name} collections` }).getByRole("tab", { name: c, exact: true }).click()]),
+    [`back ${name} (B11)`, () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
+  ]),
+  ["open 3D (B11)", () => elTile("3D").click()],
+  [null, () => elPanel().locator("[data-3d-procedural]").first().waitFor({ timeout: 15000 })],
+  ["3D chip Shapes & Solids (B11)", () => elPanel().getByRole("tablist", { name: "3D collections" }).getByRole("tab", { name: "Shapes & Solids", exact: true }).click()],
+  ["3D chip All (B11)", () => elPanel().getByRole("tablist", { name: "3D collections" }).getByRole("tab", { name: "All", exact: true }).click()],
+  [null, async () => {
+    await elPanel().getByRole("searchbox", { name: "Search 3d" }).focus();
+    await page.keyboard.type("3d");
+    await elPanel().locator("[data-load-more]").waitFor({ timeout: 8000 });
+  }],
+  ["3D Load more (B11)", () => elPanel().locator("[data-load-more]").click()],
+  [null, async () => {
+    await elPanel().getByRole("searchbox", { name: "Search 3d" }).focus();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Backspace");
+  }],
+  ["back 3D (B11)", () => elPanel().getByRole("button", { name: "Back to all elements" }).click()],
   // Batch 7T: Templates carousels (Next / Previous), "See all" with its sticky back header, chips and the Saved tab.
   ["switch -> Templates (7T)", () => tab("Templates").click()],
   ["Templates next Business", () => tplPanel().getByRole("button", { name: "Next Business", exact: true }).click()],

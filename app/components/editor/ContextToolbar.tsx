@@ -26,10 +26,11 @@ import {
   Trash2,
   Underline,
   Unlock,
+  Braces,
 } from "lucide-react";
 import { useActivePage, useEditor } from "@/store/editor";
 import type { EditorElement, ShapeElement, TextElement } from "@/lib/schema";
-import { GraphicColors, GraphicFlip } from "./GraphicToolbar";
+import { GraphicColors, GraphicFlip , ThreeDTint } from "./GraphicToolbar";
 import { displayName, hasBold, hasItalic, nearestWeight } from "@/lib/fonts";
 import { isLineLike } from "@/lib/shapes";
 import { applyList, applySelectedTextCase, sliderGesture, stepSelectedFontSize } from "./actions";
@@ -88,6 +89,39 @@ export function ContextToolbar() {
   const allType = selected.every((e) => e.type === first.type) ? first.type : null;
   const locked = selected.every((e) => e.locked);
   const editing = editingId !== null;
+
+  // Batch 10: a form: builder, accent, schema JSON (visual / printable; nothing is submitted).
+  if (selected.length === 1 && first.type === "form") {
+    const f = first;
+    return (
+      <Shell>
+        <button
+          type="button"
+          aria-pressed={sidePanel === "form"}
+          data-open-form-builder=""
+          title="Edit fields, layout and colours"
+          onClick={() => s().setSidePanel(sidePanel === "form" ? null : "form")}
+          className={sidePanel === "form" ? "h-8 shrink-0 rounded-md bg-violet-100 px-2 text-xs font-semibold text-violet-900" : "h-8 shrink-0 rounded-md px-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100"}
+        >
+          Edit form
+        </button>
+        <ColorSwatch label="Accent colour" value={f.accentColor} onChange={(v) => void import("./panels/FormPanel").then((m) => m.editForm(f, { accentColor: v }, `form-accent-${f.id}`))} />
+        <IconButton label="Copy Form Schema (JSON)" onClick={() => void import("./panels/FormPanel").then((m) => m.copyFormSchema(f))}>
+          <Braces size={16} />
+        </IconButton>
+        <TransparencyControl el={first} update={update} />
+        <PositionControl />
+        <ShadowsButton />
+        <AnimateButton />
+        <IconButton label={locked ? "Unlock" : "Lock"} active={locked} onClick={() => update({ locked: !locked })}>
+          {locked ? <Lock size={16} /> : <Unlock size={16} />}
+        </IconButton>
+        <IconButton label="Duplicate (Ctrl+D)" onClick={() => s().duplicateSelected()}><Copy size={16} /></IconButton>
+        <IconButton label="Delete (Del)" onClick={() => s().deleteSelected()}><Trash2 size={16} /></IconButton>
+        <CommentButton />
+      </Shell>
+    );
+  }
 
   // Batch 4B: tables, photo grids and charts get their own toolbars.
   if (selected.length === 1 && (first.type === "table" || first.type === "grid" || first.type === "chart")) {
@@ -157,6 +191,7 @@ export function ContextToolbar() {
       {allType === "svg" && first.type === "svg" && (
         <>
           {first.recolor && <ColorSwatch label="Graphic colour" value={first.color} onChange={(v) => update({ color: v }, "color")} />}
+          {!first.recolor && selected.length === 1 && first.material3d && <ThreeDTint el={first} />}
           {!first.recolor && selected.length === 1 && <GraphicColors el={first} />}
           <NumberField label="Line weight" short="Weight" value={first.strokeWidth} min={0} max={16} step={0.5} onChange={(v) => update({ strokeWidth: v }, "sw")} />
           <GraphicFlip ids={ids} el={first} />

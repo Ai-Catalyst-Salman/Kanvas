@@ -1,7 +1,7 @@
 "use client";
 
 import type { EditorElement, ElementAnimation, Page } from "@/lib/schema";
-import { buildTimeline, elementMotion, type MotionFrame } from "@/lib/animation";
+import { buildTimeline, elementMotion, matchMovePairs, type MotionFrame } from "@/lib/animation";
 
 /**
  * Batch 4C runtime: plays lib/animation keyframes with the Web Animations
@@ -44,6 +44,8 @@ export function playPhase(page: Page, phase: "enter" | "exit", find: NodeFinder,
         duration: m.duration,
         delay: offsetMs + item.start * 1000,
         easing: m.easing,
+        // Batch 11: looping emphasis repeats until the page changes (cancelled → resting state).
+        iterations: m.iterations,
         fill: phase === "enter" ? "backwards" : "forwards",
       }),
     );
@@ -51,9 +53,33 @@ export function playPhase(page: Page, phase: "enter" | "exit", find: NodeFinder,
   return out;
 }
 
-/** Resolves when every animation has finished or been cancelled. */
+/** True for an endless (looping emphasis) animation: it never "finishes", so nothing waits for it. */
+const endless = (a: Animation) => {
+  const it = (a.effect as KeyframeEffect | null)?.getTiming?.().iterations;
+  return it === Infinity;
+};
+
+/** Resolves when every finite animation has finished or been cancelled. */
 export function settled(anims: Animation[]): Promise<void> {
-  return Promise.all(anims.map((a) => a.finished.catch(() => undefined))).then(() => undefined);
+  return Promise.all(anims.filter((a) => !endless(a)).map((a) => a.finished.catch(() => undefined))).then(() => undefined);
+}
+
+/**
+ * Batch 11: Match & Move. Elements on both pages glide from their old box to
+ * their new one (incoming layer); their outgoing copies are hidden while the
+ * rest of the slide cross-fades. Returns the animations (cancel = rest state).
+ */
+export function playMatchMove(from: Page, to: Page, outRoot: HTMLElement | null, inRoot: HTMLElement | null, duration: number, easing: string): Animation[] {
+  const out: Animation[] = [];
+  const inFind = layerFinder(inRoot);
+  const outFind = layerFinder(outRoot);
+  for (const pair of matchMovePairs(from, to)) {
+    const node = inFind(pair.toId);
+    if (node && typeof node.animate === "function") out.push(node.animate(pair.frames, { duration, easing, fill: "backwards" }));
+    const old = outFind(pair.fromId);
+    if (old && typeof old.animate === "function") out.push(old.animate([{ opacity: 0 }, { opacity: 0 }], { duration, fill: "forwards" }));
+  }
+  return out;
 }
 
 export function cancelAll(anims: Animation[]) {

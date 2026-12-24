@@ -13,11 +13,25 @@ import type { OcrLine } from "./imageTools/geometry";
  */
 
 export type OcrStage = "loading" | "recognizing";
+
+/** Batch 10: below this Tesseract line confidence (0–100) a line is flagged low-confidence. */
+export const LOW_CONFIDENCE = 60;
+/** Low confidence, or nothing readable (no letter or digit in any script): e.g. "® |", "— ~". */
+export function isLowConfidence(l: Pick<OcrLine, "text" | "confidence">): boolean {
+  return !(l.confidence >= LOW_CONFIDENCE) || !/[\p{L}\p{N}]/u.test(l.text);
+}
+/** Flag every line; low-confidence lines stay in the list (visible) but start unchecked. */
+export function markConfidence<T extends OcrLine>(lines: T[]): (T & { lowConfidence: boolean; on: boolean })[] {
+  return lines.map((l) => {
+    const low = isLowConfidence(l);
+    return { ...l, lowConfidence: low, on: !low };
+  });
+}
 export type OcrImpl = (image: HTMLCanvasElement, opts: { signal?: AbortSignal; onProgress?: (stage: OcrStage, progress: number) => void }) => Promise<OcrLine[]>;
 
 declare global {
   interface Window {
-    __EASEL_OCR__?: "mock" | "offline";
+    __EASEL_OCR__?: "mock" | "mock-noisy" | "offline";
   }
 }
 
@@ -111,9 +125,18 @@ export const mockOcr: OcrImpl = async (image) => {
   return lines;
 };
 
+/** Batch 10: the mock plus the kind of junk real OCR reports on logos / borders ("® |", low confidence). */
+export const noisyMockOcr: OcrImpl = async (image, opts) => {
+  const lines = await mockOcr(image, opts);
+  const w = image.width;
+  const h = image.height;
+  return [...lines, { text: "® |", confidence: 41, bbox: { x0: Math.round(w * 0.8), y0: Math.round(h * 0.86), x1: Math.round(w * 0.9), y1: Math.round(h * 0.94) } }];
+};
+
 function pickImpl(): OcrImpl {
   if (injected) return injected;
   if (typeof window !== "undefined" && window.__EASEL_OCR__ === "mock") return mockOcr;
+  if (typeof window !== "undefined" && window.__EASEL_OCR__ === "mock-noisy") return noisyMockOcr;
   if (typeof window !== "undefined" && window.__EASEL_OCR__ === "offline")
     return async () => {
       throw new OcrUnavailableError("Text recognition is unavailable right now (the OCR model could not load). Check your connection and try again.");

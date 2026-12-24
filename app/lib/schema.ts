@@ -41,11 +41,72 @@ export const NO_SHADOW = { kind: "none", size: 50, blur: 20, angle: 62, distance
  * the slide player (Present, /view, Play page); static renders and exports
  * never read it and always show the resting state.
  */
-export const AnimationKind = z.enum(["none", "rise", "pan", "fade", "pop", "wipe", "blur", "breathe", "baseline", "drift", "tumble", "typewriter", "ascend"]);
-export const AnimationTrigger = z.enum(["both", "enter", "exit"]);
+export const AnimationKind = z.enum([
+  "none",
+  "rise",
+  "pan",
+  "fade",
+  "pop",
+  "wipe",
+  "blur",
+  "breathe",
+  "baseline",
+  "drift",
+  "tumble",
+  "typewriter",
+  "ascend",
+  // Batch 11 (additive): dynamic enters, text, photo, emphasis (loop) and dedicated exits.
+  "tectonic",
+  "neon",
+  "scrapbook",
+  "stomp",
+  "block",
+  "skate",
+  "flip",
+  "zoom-in",
+  "zoom-out",
+  "bounce",
+  "elastic",
+  "swing",
+  "drop",
+  "reveal",
+  "skew-slide",
+  "curtain",
+  "shift",
+  "merge",
+  "burst",
+  "roll",
+  "clarify",
+  "word-cascade",
+  "photo-rise",
+  "photo-pan",
+  "photo-zoom",
+  "ken-burns",
+  "drift-zoom",
+  "pulse",
+  "heartbeat",
+  "float",
+  "wiggle",
+  "jiggle",
+  "shake",
+  "spin",
+  "flash",
+  "glow-breathe",
+  "fade-out",
+  "sink-out",
+  "slide-out",
+  "pop-out",
+  "zoom-out-exit",
+  "blur-out",
+]);
+/** Batch 11 (additive): "emphasis" plays after the page's entrances (and may loop in Present). */
+export const AnimationTrigger = z.enum(["both", "enter", "exit", "emphasis"]);
 export const MotionDirection = z.enum(["up", "down", "left", "right"]);
+/** Animation speed bounds (seconds); unchanged since Batch 4C. */
 export const ANIMATION_SPEED_MIN = 0.25;
 export const ANIMATION_SPEED_MAX = 2.5;
+export const AnimationEasing = z.enum(["smooth", "snappy", "bouncy", "linear"]);
+export const AnimationTextMode = z.enum(["element", "line", "word", "character"]);
 export const ElementAnimationSchema = z.object({
   kind: AnimationKind.default("none"),
   trigger: AnimationTrigger.default("both"),
@@ -58,6 +119,11 @@ export const ElementAnimationSchema = z.object({
   order: z.number().int().min(0).max(99).default(0),
   /** Exit keeps moving the same way instead of retracing the entrance. */
   reverseExit: z.boolean().default(false),
+  // Batch 11 (optional, additive): strength of the motion (1 = full), easing curve, text unit, looping emphasis.
+  intensity: z.number().min(0).max(1).optional(),
+  easing: AnimationEasing.optional(),
+  textMode: AnimationTextMode.optional(),
+  loop: z.boolean().optional(),
 });
 
 const BaseElement = z.object({
@@ -318,7 +384,23 @@ export const ImageElementSchema = BaseElement.extend({
 
 // ---------------------------------------------------------------- frames
 
-export const FrameMask = z.enum(["circle", "rounded", "arch", "hexagon", "star", "polaroid", "laptop", "phone"]);
+export const FrameMask = z.enum(["circle", "rounded", "arch", "hexagon", "star", "polaroid", "laptop", "phone", "custom"]);
+
+/**
+ * Batch 11: path data for custom frame silhouettes / mockup chrome, normalized to a 0..100 box.
+ * Only absolute/relative path commands and numbers (no exponents, no other characters).
+ */
+export const NormPathSchema = z
+  .string()
+  .min(3)
+  .max(40_000)
+  .regex(/^[MLHVCSQTAZmlhvcsqtaz0-9.,\s-]+$/);
+export const FrameChromeSchema = z.object({
+  /** Photo hole, 0..100 of the element box. */
+  hole: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100), w: z.number().min(0.1).max(100), h: z.number().min(0.1).max(100) }),
+  under: z.array(z.object({ d: NormPathSchema, fill: color, opacity: z.number().min(0).max(1).optional() })).max(16).default([]),
+  over: z.array(z.object({ d: NormPathSchema, fill: color, opacity: z.number().min(0).max(1).optional() })).max(16).default([]),
+});
 
 /** An image placed inside a frame's mask: cover-fitted, then zoomed and panned. */
 export const ImageFillSchema = z.object({
@@ -350,6 +432,18 @@ export const FrameElementSchema = BaseElement.extend({
   placeholder: color.default("#d4d4d8"),
   /** Device body / polaroid paper colour. */
   chrome: color.default("#111827"),
+  // Batch 11 (optional, additive): catalogue silhouettes and mockups store their own geometry,
+  // so rendering and export never depend on the lazily loaded catalogue.
+  frameShapeId: z.string().max(80).optional(),
+  frameCategory: z.string().max(40).optional(),
+  /** mask "custom": the clip silhouette (0..100 box). */
+  framePath: NormPathSchema.optional(),
+  /** mask "custom" mockups: device / print chrome around the photo hole. */
+  frameChrome: FrameChromeSchema.optional(),
+  mockupId: z.string().max(80).optional(),
+  frameStrokeColor: color.optional(),
+  frameStrokeWidth: z.number().min(0).max(40).optional(),
+  frameShadow: z.boolean().optional(),
 });
 
 /** Inline SVG graphic (icons, vector logos). `markup` is DOMPurify-sanitized. */
@@ -370,6 +464,8 @@ export const SvgElementSchema = BaseElement.extend({
   /** Batch 6B (optional, additive): mirror the artwork (baked into the rendered markup). */
   flipX: z.boolean().optional(),
   flipY: z.boolean().optional(),
+  /** Batch 11 (optional, additive): a procedural 3D graphic: palette slots 0..2 are its light / base / dark material (one-click tint). */
+  material3d: z.boolean().optional(),
 });
 
 /**
@@ -405,6 +501,8 @@ export const TableBordersSchema = z.object({
   innerH: TableEdgeSchema.default({ ...EDGE }),
   innerV: TableEdgeSchema.default({ ...EDGE }),
 });
+/** Batch 10: display formats for Sheet cells (the stored text / formula never changes). */
+export const NumberFormatSchema = z.enum(["plain", "number", "integer", "percent", "currency_inr", "currency_usd", "date", "compact"]);
 /** One cell: plain text (rendered as text nodes, never HTML) plus optional overrides. */
 export const TableCellSchema = z.object({
   text: z.string().max(5000).default(""),
@@ -413,6 +511,11 @@ export const TableCellSchema = z.object({
   bold: z.boolean().optional(),
   italic: z.boolean().optional(),
   align: z.enum(["left", "center", "right"]).optional(),
+  // Batch 10 (additive): per-cell type and layout overrides, and the Sheet display format.
+  fontFamily: z.string().max(200).optional(),
+  fontSize: z.number().min(4).max(400).optional(),
+  valign: z.enum(["top", "middle", "bottom"]).optional(),
+  format: NumberFormatSchema.optional(),
 });
 export const TableMergeSchema = z.object({
   r: z.number().int().min(0),
@@ -420,8 +523,9 @@ export const TableMergeSchema = z.object({
   rs: z.number().int().min(1),
   cs: z.number().int().min(1),
 });
-export const TABLE_MAX_ROWS = 30;
-export const TABLE_MAX_COLS = 20;
+/** Schema bounds (Batch 10 raised them additively for Sheets; tables still cap at 50 × 20 in lib/table). */
+export const TABLE_MAX_ROWS = 100;
+export const TABLE_MAX_COLS = 26;
 export const TableElementSchema = BaseElement.extend({
   type: z.literal("table"),
   /** rows × cols; every row has the same length. */
@@ -438,6 +542,51 @@ export const TableElementSchema = BaseElement.extend({
   color: color.default("#111827"),
   align: z.enum(["left", "center", "right"]).default("left"),
   valign: z.enum(["top", "middle", "bottom"]).default("middle"),
+  /** Batch 10 (additive): row styling toggles (the toggles restyle cells; these remember their state). */
+  headerRow: z.boolean().optional(),
+  totalRow: z.boolean().optional(),
+  zebraColor: color.optional(),
+  /** Batch 10 (additive): present = this table is a Sheet (cells starting with "=" are formulas, evaluated at render / export time). */
+  sheet: z
+    .object({
+      showHeaders: z.boolean().default(false),
+      frozenHeader: z.boolean().default(true),
+      theme: z.string().max(40).optional(),
+    })
+    .optional(),
+});
+
+// ---------------------------------------------------------------- forms (batch 10)
+
+export const FORM_FIELD_TYPES = ["heading", "short_text", "long_text", "email", "phone", "dropdown", "radio", "checkbox", "date", "rating_stars", "scale_1_10"] as const;
+export const FormFieldTypeSchema = z.enum(FORM_FIELD_TYPES);
+export const FormFieldSchema = z.object({
+  id,
+  type: FormFieldTypeSchema,
+  label: z.string().max(300).default(""),
+  placeholder: z.string().max(200).optional(),
+  helper: z.string().max(300).optional(),
+  required: z.boolean().default(false),
+  options: z.array(z.string().max(120)).max(20).default([]),
+  maxRating: z.number().int().min(3).max(10).default(5),
+  width: z.enum(["full", "half"]).default("full"),
+});
+/** A visual / printable form (no submission backend: it exports its schema as JSON). */
+export const FormElementSchema = BaseElement.extend({
+  type: z.literal("form"),
+  title: z.string().max(200).default(""),
+  subtitle: z.string().max(400).default(""),
+  layout: z.enum(["single", "two-col", "compact"]).default("single"),
+  accentColor: color.default("#7c3aed"),
+  surfaceColor: color.default("#ffffff"),
+  textColor: color.default("#111827"),
+  borderRadius: z.number().min(0).max(48).default(16),
+  spacing: z.number().min(4).max(48).default(16),
+  submitLabel: z.string().max(60).default("Submit"),
+  showNumbers: z.boolean().default(false),
+  printLines: z.boolean().default(true),
+  fontFamily: z.string().max(200).default("Inter, system-ui, sans-serif"),
+  fields: z.array(FormFieldSchema).max(40).default([]),
 });
 
 // ---------------------------------------------------------------- photo grids (batch 4B §2)
@@ -447,6 +596,8 @@ export const GridRectSchema = z.object({
   y: z.number().min(0).max(1),
   w: z.number().min(0.001).max(1),
   h: z.number().min(0.001).max(1),
+  /** Batch 11 (optional): angled / diagonal slot outline, points normalized to the element box (inside the rect). */
+  poly: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).min(3).max(12).optional(),
 });
 export const GridElementSchema = BaseElement.extend({
   type: z.literal("grid"),
@@ -460,6 +611,9 @@ export const GridElementSchema = BaseElement.extend({
   cornerRadius: z.number().min(0).max(100).default(0),
   /** Empty-slot fill. */
   slotColor: color.default("#e4e4e7"),
+  // Batch 11 (optional, additive): outer padding and the colour shown in the gaps / padding.
+  padding: z.number().min(0).max(100).optional(),
+  gapColor: color.optional(),
 });
 
 // ---------------------------------------------------------------- charts (batch 4B §3)
@@ -490,7 +644,25 @@ export const ChartType = z.enum([
   "histogram",
   "funnel",
   "radar",
+  // Batch 11 (additive)
+  "bar-100",
+  "lollipop",
+  "line-step",
+  "combo",
+  "polar",
+  "donut-nested",
+  "gauge",
+  "pictogram",
+  "waterfall",
+  "slope",
+  "heatmap",
+  "kpi",
+  "stat-row",
+  "bullet",
+  "timeline",
+  "split-share",
 ]);
+export const ChartNumberFormat = z.enum(["plain", "percent", "currency_inr", "currency_usd", "compact"]);
 export const ChartSeriesSchema = z.object({
   name: z.string().max(120).default("Series"),
   color: color.default("#4a7ff7"),
@@ -540,6 +712,17 @@ export const ChartElementSchema = BaseElement.extend({
   fontSize: z.number().min(6).max(120).default(16),
   textColor: color.default("#374151"),
   background: color.default("transparent"),
+  // Batch 11 (optional, additive)
+  subtitle: z.string().max(200).optional(),
+  /** Overrides the legend's place when `legend` is on ("none" hides it). */
+  legendPos: z.enum(["top", "bottom", "right", "none"]).optional(),
+  numberFormat: ChartNumberFormat.optional(),
+  /** Data labels show the value (default) or the share of the total. */
+  dataLabelMode: z.enum(["value", "percent"]).optional(),
+  /** Line / ring stroke width in px (0 = automatic). */
+  strokeWidth: z.number().min(0).max(40).optional(),
+  /** Donut / gauge / KPI centre text. */
+  centerLabel: z.string().max(80).optional(),
 });
 
 export const ElementSchema = z.discriminatedUnion("type", [
@@ -552,6 +735,7 @@ export const ElementSchema = z.discriminatedUnion("type", [
   TableElementSchema,
   GridElementSchema,
   ChartElementSchema,
+  FormElementSchema,
 ]);
 
 /** Ruler guide (batch 4A §1): a page-space line; axis "x" is vertical, "y" horizontal. */
@@ -583,7 +767,26 @@ export const CommentThreadSchema = z.object({
 });
 
 /** Page animation styles (batch 4C §2): featured presets, or one general kind for every element. */
-export const PAGE_ANIMATION_PRESETS = ["simple", "sleek", "fun", "party", "corporate", "chill"] as const;
+export const PAGE_ANIMATION_PRESETS = [
+  "simple",
+  "sleek",
+  "fun",
+  "party",
+  "corporate",
+  "chill",
+  // Batch 11 (additive): one-click page combinations.
+  "editorial",
+  "minimal",
+  "dynamic",
+  "photo-reel",
+  "energetic",
+  "luxury",
+  "wedding-classic",
+  "bold-promo",
+  "tech-keynote",
+  "playful",
+  "documentary",
+] as const;
 export const PageAnimationStyle = z.enum([...PAGE_ANIMATION_PRESETS, "rise", "pan", "fade", "pop", "wipe", "blur", "breathe", "baseline", "drift", "tumble"]);
 export const PageAnimationSchema = z.object({
   style: PageAnimationStyle,
@@ -591,8 +794,28 @@ export const PageAnimationSchema = z.object({
 });
 
 /** Transition played when leaving this page for the next one (batch 4C §3). */
-export const TransitionKind = z.enum(["none", "dissolve", "slide", "circle-wipe", "color-wipe", "line-wipe", "flow", "stack"]);
+export const TransitionKind = z.enum([
+  "none",
+  "dissolve",
+  "slide",
+  "circle-wipe",
+  "color-wipe",
+  "line-wipe",
+  "flow",
+  "stack",
+  // Batch 11 (additive)
+  "push",
+  "diagonal-wipe",
+  "blinds",
+  "split",
+  "chop",
+  "zoom",
+  "rotate-reveal",
+  "match-move",
+  "lift",
+]);
 export const TRANSITION_MIN = 0.2;
+/** Transition duration bounds (seconds); unchanged since Batch 4C. */
 export const TRANSITION_MAX = 1.5;
 export const PageTransitionSchema = z.object({
   kind: TransitionKind.default("none"),
@@ -674,6 +897,10 @@ export type TableCell = z.infer<typeof TableCellSchema>;
 export type TableEdge = z.infer<typeof TableEdgeSchema>;
 export type TableBorders = z.infer<typeof TableBordersSchema>;
 export type TableMerge = z.infer<typeof TableMergeSchema>;
+export type NumberFormat = z.infer<typeof NumberFormatSchema>;
+export type FormElement = z.infer<typeof FormElementSchema>;
+export type FormField = z.infer<typeof FormFieldSchema>;
+export type FormFieldType = z.infer<typeof FormFieldTypeSchema>;
 export type GridElement = z.infer<typeof GridElementSchema>;
 export type GridRect = z.infer<typeof GridRectSchema>;
 export type ChartElement = z.infer<typeof ChartElementSchema>;
@@ -700,6 +927,10 @@ export type PageAnimation = z.infer<typeof PageAnimationSchema>;
 export type PageAnimationStyleName = z.infer<typeof PageAnimationStyle>;
 export type PageTransition = z.infer<typeof PageTransitionSchema>;
 export type TransitionKindName = z.infer<typeof TransitionKind>;
+export type AnimationEasingName = z.infer<typeof AnimationEasing>;
+export type AnimationTextModeName = z.infer<typeof AnimationTextMode>;
+export type ChartNumberFormatName = z.infer<typeof ChartNumberFormat>;
+export type FrameChrome = z.infer<typeof FrameChromeSchema>;
 export type Page = z.infer<typeof PageSchema>;
 export type EditorDocument = z.infer<typeof DocumentSchema>;
 

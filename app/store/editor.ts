@@ -35,7 +35,8 @@ export type SaveState = "saved" | "saving" | "error";
 
 /** Contextual panels that take over the drawer slot (parity spec §0, batch 3 §2-3). */
 /** Batch 4C adds "animate" (element / page animations) and "transition" (page transitions). */
-export type SidePanel = "effects" | "font" | "image" | "crop" | "notes" | "shadow" | "chart" | "animate" | "transition" | null;
+/** Batch 10: "table" = Table / Sheet design, "form" = form builder. */
+export type SidePanel = "effects" | "font" | "image" | "crop" | "notes" | "shadow" | "chart" | "animate" | "transition" | "table" | "form" | null;
 
 /** Batch 4B: table cell selection / editing and grid slot selection (UI only). */
 export interface CellSel {
@@ -519,7 +520,7 @@ export const useEditor = create<EditorState>()(
             cellSel: null,
             cellEdit: null,
             slotSel: null,
-            sidePanel: s.sidePanel === "crop" || s.sidePanel === "chart" ? null : s.sidePanel,
+            sidePanel: s.sidePanel === "crop" || s.sidePanel === "chart" || s.sidePanel === "table" || s.sidePanel === "form" ? null : s.sidePanel,
           })),
         select: (ids) =>
           set((s) => {
@@ -532,7 +533,7 @@ export const useEditor = create<EditorState>()(
               cellSel: s.cellSel && ids.length === 1 && ids[0] === s.cellSel.id ? s.cellSel : null,
               cellEdit: s.cellEdit && ids.length === 1 && ids[0] === s.cellEdit.id ? s.cellEdit : null,
               slotSel: s.slotSel && ids.length === 1 && ids[0] === s.slotSel.id ? s.slotSel : null,
-              sidePanel: (!keepCrop && s.sidePanel === "crop") || (s.sidePanel === "chart" && !ids.length) ? null : s.sidePanel,
+              sidePanel: (!keepCrop && s.sidePanel === "crop") || ((s.sidePanel === "chart" || s.sidePanel === "table" || s.sidePanel === "form") && !ids.length) ? null : s.sidePanel,
             };
           }),
         toggleSelect: (id) =>

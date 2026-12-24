@@ -98,8 +98,9 @@ describe("schema (schemaVersion 1, defaults)", () => {
   });
 
   it("caps table size", () => {
-    const base = { id: "t", type: "table", x: 0, y: 0, width: 10, height: 10, colWidths: [1], rowHeights: Array(31).fill(1 / 31) };
-    expect(ElementSchema.safeParse({ ...base, cells: Array.from({ length: 31 }, () => [{}]) }).success).toBe(false);
+    // Batch 10: the schema bound is 100 rows (Sheets); tables still cap at 50 in lib/table (TABLE_ROW_CAP).
+    const base = { id: "t", type: "table", x: 0, y: 0, width: 10, height: 10, colWidths: [1], rowHeights: Array(101).fill(1 / 101) };
+    expect(ElementSchema.safeParse({ ...base, cells: Array.from({ length: 101 }, () => [{}]) }).success).toBe(false);
   });
 });
 

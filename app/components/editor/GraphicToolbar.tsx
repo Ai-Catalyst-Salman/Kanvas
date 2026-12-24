@@ -3,6 +3,8 @@
 import { FlipHorizontal2, FlipVertical2, RotateCcw } from "lucide-react";
 import type { EditorElement, SvgElement } from "@/lib/schema";
 import { MAX_GRAPHIC_SLOTS, effectivePalette, hasColorOverrides } from "@/lib/svgPalette";
+import { useBrand } from "@/store/brand";
+import { tint3DColors } from "@/lib/threeD/tint";
 import { useEditor } from "@/store/editor";
 import { ColorPanel } from "./ShapeToolbar";
 import { Popover, cx } from "./ui";
@@ -71,5 +73,33 @@ export function GraphicFlip({ ids, el }: { ids: string[]; el: SvgElement }) {
         </button>
       </div>
     </Popover>
+  );
+}
+
+/**
+ * Batch 11: one-click tint for procedural 3D graphics (slots 0..2 are the
+ * light / base / dark material), plus "Apply Brand Kit colour". One undo step.
+ */
+export function ThreeDTint({ el }: { el: SvgElement }) {
+  const brand = useBrand((s) => s.activeKit()?.colors?.[0]?.hex ?? null);
+  const palette = effectivePalette(el.markup, el.colors);
+  const base = palette[1] ?? "#7c5cff";
+  const tint = (hex: string, coalesce?: string) =>
+    useEditor.getState().updateElements([el.id], (e) => (e.type === "svg" ? ({ colors: tint3DColors(effectivePalette(e.markup, undefined), hex) } as Partial<EditorElement>) : {}), coalesce ? { coalesce } : undefined);
+  return (
+    <div role="group" aria-label="3D tint" className="flex items-center gap-1">
+      <Popover label="3D tint" panelClassName="w-72" trigger={<span data-3d-tint={base} className="block h-5 w-5 rounded-full border border-neutral-300" style={{ background: base }} />}>
+        <ColorPanel label="3D tint" value={base} onPick={(v) => tint(v)} onCustom={(v) => tint(v, "tint3d")} />
+      </Popover>
+      <button
+        type="button"
+        disabled={!brand}
+        title={brand ? "Apply Brand Kit colour" : "Add colours to your Brand Kit first"}
+        onClick={() => brand && tint(brand)}
+        className="h-8 rounded-md px-2 text-xs text-neutral-700 hover:bg-neutral-100 disabled:cursor-default disabled:opacity-40"
+      >
+        Brand colour
+      </button>
+    </div>
   );
 }

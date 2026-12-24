@@ -12,13 +12,15 @@ import { aabb, snapMove, unionAABB, type AABB } from "@/lib/geometry";
 import { CHART_THEMES, chartPreset } from "@/lib/chartCatalog";
 import { createChart, createChartFromPreset, createFrame, createGrid, createImage, createPairing, createShape, createSvg, createTable, createText, type TextPreset } from "@/lib/factory";
 import { TABLE_PRESETS } from "@/lib/table";
+import { loadModulePresets } from "@/lib/moduleCatalog";
 import { gridLayout, slotBoxes } from "@/lib/grid";
 import { CHART_TYPES } from "@/lib/chart";
 import { enterSlotPan, fillSlot, gridSlotAt, startCellEdit, tableCellAt } from "./dataActions";
 import { isImageSrcAllowed } from "@/lib/io";
 import { getMediaStore } from "@/lib/media";
 import { ElementAnimationSchema, MediaCreditSchema, type AnimationKindName, type ChartTypeName, type FrameMaskKind, type MediaCredit, type ShapeElement } from "@/lib/schema";
-import { frameLayout } from "@/lib/frames";
+import { frameLayoutFor } from "@/lib/frames";
+import { chartPresetsPack, framePacks, gridLayoutsPack } from "@/lib/lazyPacks";
 import { panFocus } from "@/lib/imageFilters";
 import { enterPan, fillFrame, frameAt, startCrop } from "./imageActions";
 import { CropOverlay } from "./CropOverlay";
@@ -50,6 +52,8 @@ export type InsertPayload =
       animation?: AnimationKindName;
       /** Batch 6B: tint for single-colour icons (the Graphics colour filter). */
       color?: string;
+      /** Batch 11: procedural 3D (one-click tint). */
+      material3d?: boolean;
     }
   | {
       kind: "image";
@@ -63,8 +67,11 @@ export type InsertPayload =
       /** Batch 8: keep alpha when materializing hiRes (illustrations / vectors). */
       alpha?: boolean;
     }
-  | { kind: "frame"; mask: FrameMaskKind }
+  | { kind: "frame"; mask: FrameMaskKind; /** Batch 11: a frame / mockup from the lazy frame packs. */ shapeId?: string }
   | { kind: "table"; preset: string }
+  /** Batch 10: a Sheets / Forms catalogue preset (lazy catalogue). */
+  | { kind: "sheet"; preset: string }
+  | { kind: "form"; preset: string }
   | { kind: "grid"; layout: string }
   | { kind: "chart"; chartType: ChartTypeName; preset?: string; theme?: string };
 
@@ -120,22 +127,42 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
       }
       const el = createSvg(markup, cx, cy, { name: payload.name, strokeWidth: payload.strokeWidth, recolor: payload.recolor, aspect: payload.aspect, color: payload.color });
       const anim = payload.animation ? ElementAnimationSchema.safeParse({ kind: payload.animation }) : null;
-      addElement(anim?.success && anim.data.kind !== "none" ? { ...el, animation: anim.data } : el);
+      const el3 = payload.material3d ? { ...el, material3d: true } : el;
+      addElement(anim?.success && anim.data.kind !== "none" ? { ...el3, animation: anim.data } : el3);
       return;
     }
     case "table": {
       const preset = TABLE_PRESETS.find((p) => p.id === payload.preset);
-      if (preset) addElement(createTable(preset, cx, cy, doc.size.width, doc.size.height));
+      if (preset) {
+        addElement(createTable(preset, cx, cy, doc.size.width, doc.size.height));
+        return;
+      }
+      // Batch 10: the rich table catalogue (lazy chunk; usually already loaded by the panel).
+      const mp = await loadModulePresets();
+      const rich = mp.richTable(payload.preset);
+      if (rich) useEditor.getState().addElement(mp.createRichTable(rich, cx, cy, doc.size.width, doc.size.height));
+      return;
+    }
+    case "sheet": {
+      const mp = await loadModulePresets();
+      const p = mp.sheetPreset(payload.preset);
+      if (p) useEditor.getState().addElement(mp.createSheet(p, cx, cy, doc.size.width, doc.size.height));
+      return;
+    }
+    case "form": {
+      const mp = await loadModulePresets();
+      const p = mp.formPreset(payload.preset);
+      if (p) useEditor.getState().addElement(mp.createForm(p, cx, cy, doc.size.width, doc.size.height));
       return;
     }
     case "grid": {
-      // A new grid fills the page, as observed (parity §2).
-      const layout = gridLayout(payload.layout);
+      // A new grid fills the page, as observed (parity §2). Batch 11: lazy layout pack as fallback.
+      const layout = gridLayout(payload.layout) ?? (await gridLayoutsPack.load().catch(() => null))?.packGridLayout(payload.layout);
       if (layout) addElement(createGrid(layout, { x: 0, y: 0, width: doc.size.width, height: doc.size.height }));
       return;
     }
     case "chart": {
-      const preset = payload.preset ? chartPreset(payload.preset) : undefined;
+      const preset = payload.preset ? (chartPreset(payload.preset) ?? (payload.preset.startsWith("b11-") ? (await chartPresetsPack.load().catch(() => null))?.packChartPreset(payload.preset) : undefined)) : undefined;
       if (preset) addElement(createChartFromPreset(preset, cx, cy, payload.theme && CHART_THEMES.some((t) => t.id === payload.theme) ? payload.theme : "classic"));
       else if (CHART_TYPES.some((t) => t.type === payload.chartType)) addElement(createChart(payload.chartType, cx, cy));
       return;
@@ -178,8 +205,26 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
       addElement({ ...img, ...(payload.name ? { name: payload.name.slice(0, 200) } : {}), ...(credit ? { credit } : {}) });
       return;
     }
-    case "frame":
+    case "frame": {
+      if (payload.mask === "custom") {
+        // Batch 11: pack frame / mockup: its geometry is stored on the element (rendering never needs the pack).
+        const fr = payload.shapeId ? (await framePacks.load().catch(() => null))?.byId.get(payload.shapeId) : undefined;
+        if (!fr) return;
+        addElement(
+          createFrame("custom", cx, cy, {
+            width: fr.width,
+            height: fr.height,
+            name: fr.chip === "mockups" ? `${fr.label} mockup` : `${fr.label} frame`,
+            framePath: fr.path,
+            frameShapeId: fr.id,
+            frameCategory: fr.chip,
+            ...(fr.chrome ? { frameChrome: structuredClone(fr.chrome), mockupId: fr.id } : {}),
+          }),
+        );
+        return;
+      }
       addElement(createFrame(payload.mask, cx, cy));
+    }
   }
 }
 
@@ -463,7 +508,7 @@ export function Stage() {
     const captureTarget = e.currentTarget as HTMLElement;
     captureTarget.setPointerCapture(e.pointerId);
     useEditor.getState().beginGesture();
-    const hole = el.type === "frame" ? frameLayout(el.mask, el.width, el.height).hole : slotBoxes(el as Extract<typeof el, { type: "grid" }>)[slotIndex];
+    const hole = el.type === "frame" ? frameLayoutFor(el).hole : slotBoxes(el as Extract<typeof el, { type: "grid" }>)[slotIndex];
     const a = (el.rotation * Math.PI) / 180;
     const sx = e.clientX;
     const sy = e.clientY;
@@ -515,6 +560,10 @@ export function Stage() {
         if (el.slots[hit.index]) enterSlotPan(el.id, hit.index);
         else useEditor.getState().setSlotSel(hit);
       }
+    } else if (el.type === "form") {
+      // Batch 10: double-click opens the form builder.
+      useEditor.getState().select([el.id]);
+      useEditor.getState().setSidePanel("form");
     } else if (el.type === "chart") {
       useEditor.getState().select([el.id]);
       useEditor.getState().setSidePanel("chart");

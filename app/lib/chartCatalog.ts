@@ -144,7 +144,17 @@ export const CHART_PRESETS: ChartPreset[] = [
 export const chartPreset = (id: string) => CHART_PRESETS.find((p) => p.id === id);
 
 /** Default drawer entry for a chart type. */
-export const defaultPresetFor = (t: ChartTypeName) => CHART_PRESETS.find((p) => p.chartType === t) ?? CHART_PRESETS[0];
+/** Multi-series sample for the Batch 11 types that compare series. */
+const MULTI_SERIES: ReadonlySet<ChartTypeName> = new Set<ChartTypeName>(["bar-100", "combo", "slope", "heatmap", "bullet"]);
+
+/** A type's default entry; Batch 11 types without a classic preset get a synthetic one (same sample data). */
+export function defaultPresetFor(t: ChartTypeName): ChartPreset {
+  const found = CHART_PRESETS.find((p) => p.chartType === t);
+  if (found) return found;
+  const info = chartTypeInfo(t);
+  if (info.type !== t) return CHART_PRESETS[0];
+  return { id: `type-${t}`, category: info.category, label: info.label, chartType: t, data: MULTI_SERIES.has(t) ? DATA.quarters : DATA.team };
+}
 
 /** Design variants shown under "See all": every entry in three extra themes. */
 export const VARIANT_THEMES = ["pastel", "navy", "dark"] as const;
@@ -181,6 +191,12 @@ export function searchPresets(query: string): ChartPreset[] {
 export function chartSize(t: ChartTypeName): { width: number; height: number } {
   if (t === "pie" || t === "donut" || t === "packed-circles" || t === "progress-ring" || t === "radial-progress" || t === "radar") return { width: 640, height: 560 };
   if (t === "semi-donut") return { width: 640, height: 420 };
-  if (t === "progress-bar") return { width: 760, height: 380 };
+  if (t === "progress-bar" || t === "bullet") return { width: 760, height: 380 };
+  // Batch 11
+  if (t === "polar" || t === "donut-nested" || t === "pictogram") return { width: 640, height: 600 };
+  if (t === "gauge") return { width: 640, height: 440 };
+  if (t === "kpi") return { width: 640, height: 400 };
+  if (t === "stat-row" || t === "split-share") return { width: 900, height: 320 };
+  if (t === "timeline") return { width: 960, height: 380 };
   return { width: 800, height: 520 };
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeftRight, Eraser, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowLeftRight, Download, Eraser, Plus, Trash2, Upload } from "lucide-react";
+import { useBrand } from "@/store/brand";
 import { useActivePage, useEditor } from "@/store/editor";
 import type { ChartElement, ChartTypeName } from "@/lib/schema";
 import {
@@ -24,10 +25,12 @@ import {
   setCell,
   sliceColor,
   swapRowsColumns,
+  chartCsvText,
+  chartDataToCsv,
 } from "@/lib/chart";
 import { sliderGesture } from "../actions";
 import { editChart, editChartData } from "../dataActions";
-import { CHART_THEMES, applyThemePatch } from "@/lib/chartCatalog";
+import { CHART_THEMES, applyThemePatch, themeData } from "@/lib/chartCatalog";
 import { ColorButton, SliderField, cx } from "../ui";
 
 /** Chart side panel: type switcher, Data tab (mini spreadsheet) and Settings tab (batch 4B parity §3). */
@@ -116,7 +119,13 @@ function DataTab({ el }: { el: ChartElement }) {
   const firstOnly = usesFirstSeriesOnly(el.chartType);
   const hint = dataHint(el.chartType);
   const set = (r: number, c: number) => (v: string) => editChartData(el.id, (data) => setCell(data, r, c, v), { coalesce: `chart-${el.id}-${r}-${c}` });
-  const importText = (text: string) => {
+  const importText = (raw: string) => {
+    // Batch 11: plain text only, capped (rows / series are capped by gridToChartData).
+    const text = chartCsvText(raw);
+    if (text === null) {
+      setMsg("Data is too large (max 512 KB).");
+      return;
+    }
     const data = gridToChartData(parseDelimited(text), d);
     if (!data) {
       setMsg("Nothing to import.");
@@ -201,6 +210,19 @@ function DataTab({ el }: { el: ChartElement }) {
         <SmallButton onClick={() => editChartData(el.id, clearData)}>
           <Eraser size={12} /> Clear data
         </SmallButton>
+        <SmallButton
+          onClick={() => {
+            // Batch 11: formula-injection-safe CSV (labels guarded with a leading ').
+            const url = URL.createObjectURL(new Blob([chartDataToCsv(d)], { type: "text/csv;charset=utf-8" }));
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `${(el.title || el.name || "chart").replace(/[^\w\- ]+/g, "").trim() || "chart"}.csv`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }}
+        >
+          <Download size={12} /> Export CSV
+        </SmallButton>
       </div>
       <div className="space-y-2 rounded-lg border border-dashed border-neutral-300 p-2">
         <div className="flex items-center justify-between">
@@ -253,9 +275,34 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   );
 }
 
+const NO_COLORS: { hex: string }[] = [];
+
 function ThemePicker({ el }: { el: ChartElement }) {
+  // Batch 11: the 10th palette follows the active Brand Kit.
+  const kit = useBrand((s) => s.activeKit()?.colors ?? NO_COLORS);
+  const brand = kit.map((c) => c.hex).filter((h) => /^#[0-9a-f]{6}$/i.test(h));
   return (
     <div role="radiogroup" aria-label="Colour theme" className="grid grid-cols-3 gap-1.5">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={el.palette === "brand"}
+        aria-label="Brand Kit colours"
+        title={brand.length ? "Brand Kit colours" : "Add colours to your Brand Kit first"}
+        disabled={!brand.length}
+        onClick={() => editChart(el.id, (c) => ({ palette: "brand", data: themeData(c.data, { id: "brand", label: "Brand Kit", colors: brand, background: c.background, textColor: c.textColor }) }))}
+        className={cx(
+          "flex flex-col items-stretch gap-1 rounded-lg border p-1.5 text-left disabled:cursor-not-allowed disabled:opacity-50",
+          el.palette === "brand" ? "border-violet-500 ring-1 ring-violet-500" : "border-neutral-200 hover:border-neutral-300",
+        )}
+      >
+        <span className="flex h-4 overflow-hidden rounded bg-neutral-100">
+          {brand.slice(0, 5).map((c, i) => (
+            <span key={`${c}-${i}`} className="flex-1" style={{ background: c }} />
+          ))}
+        </span>
+        <span className="truncate text-[10px] text-neutral-600">Brand Kit</span>
+      </button>
       {CHART_THEMES.map((t) => (
         <button
           key={t.id}
@@ -310,10 +357,10 @@ function SettingsTab({ el }: { el: ChartElement }) {
   const rowColored = isRowColored(t);
   const cart = isCartesian(t);
   const bars = t.startsWith("bar") || t === "histogram";
-  const lines = t === "line" || t.startsWith("area") || t === "radar";
+  const lines = t === "line" || t.startsWith("area") || t === "radar" || t === "line-step" || t === "combo";
   const points = lines || t === "scatter" || t === "bubble";
-  const progress = t.includes("progress");
-  const ringish = t === "donut" || t === "semi-donut" || t === "progress-ring" || t === "radial-progress";
+  const progress = t.includes("progress") || t === "gauge" || t === "pictogram" || t === "bullet";
+  const ringish = t === "donut" || t === "semi-donut" || t === "progress-ring" || t === "radial-progress" || t === "donut-nested" || t === "gauge";
   const first = el.data.rows[0]?.values[0];
   return (
     <div className="space-y-4">
@@ -368,6 +415,66 @@ function SettingsTab({ el }: { el: ChartElement }) {
             className="h-8 w-full rounded-md border border-neutral-300 px-2 text-sm text-neutral-800 outline-none focus:border-violet-500"
           />
         </label>
+        {/* Batch 11 */}
+        <label className="block space-y-1 text-xs text-neutral-600">
+          <span>Subtitle</span>
+          <input
+            aria-label="Chart subtitle"
+            value={el.subtitle ?? ""}
+            maxLength={200}
+            onChange={(e) => set({ subtitle: e.target.value }, "chartSubtitle")}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="h-8 w-full rounded-md border border-neutral-300 px-2 text-sm text-neutral-800 outline-none focus:border-violet-500"
+          />
+        </label>
+        <label className="block space-y-1 text-xs text-neutral-600">
+          <span>Centre label</span>
+          <input
+            aria-label="Chart centre label"
+            value={el.centerLabel ?? ""}
+            maxLength={80}
+            placeholder="e.g. ₹6.25 L (donut, gauge, KPI)"
+            onChange={(e) => set({ centerLabel: e.target.value }, "chartCenter")}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="h-8 w-full rounded-md border border-neutral-300 px-2 text-sm text-neutral-800 outline-none focus:border-violet-500"
+          />
+        </label>
+        <Segmented
+          label="Legend position"
+          value={el.legend ? (el.legendPos ?? "bottom") : "none"}
+          options={[
+            { v: "top", label: "Top" },
+            { v: "bottom", label: "Bottom" },
+            { v: "right", label: "Right" },
+            { v: "none", label: "None" },
+          ]}
+          onChange={(v) => set(v === "none" ? { legend: false, legendPos: "none" } : { legend: true, legendPos: v })}
+        />
+        <Segmented
+          label="Data labels"
+          value={!el.dataLabels ? "none" : (el.dataLabelMode ?? "value")}
+          options={[
+            { v: "value", label: "Value" },
+            { v: "percent", label: "%" },
+            { v: "none", label: "None" },
+          ]}
+          onChange={(v) => set(v === "none" ? { dataLabels: false } : { dataLabels: true, dataLabelMode: v })}
+        />
+        <label className="flex items-center justify-between text-xs text-neutral-600">
+          <span>Number format</span>
+          <select
+            aria-label="Number format"
+            value={el.numberFormat ?? "plain"}
+            onChange={(e) => set({ numberFormat: e.target.value as NonNullable<ChartElement["numberFormat"]> })}
+            className="h-8 rounded-md border border-neutral-300 px-1.5 text-xs text-neutral-800"
+          >
+            <option value="plain">Plain (1,234.5)</option>
+            <option value="currency_inr">₹ Indian (₹1,25,000.00)</option>
+            <option value="currency_usd">$ (1,234.00)</option>
+            <option value="percent">Percent (12%)</option>
+            <option value="compact">Compact (1.2K)</option>
+          </select>
+        </label>
         <Toggle label="Legend" checked={el.legend} onChange={(v) => set({ legend: v })} />
         <Toggle label="Data labels" checked={el.dataLabels} onChange={(v) => set({ dataLabels: v })} />
         <Toggle label={isPieLike(t) ? "Slice labels" : cart ? "Category labels" : "Labels"} checked={el.xLabels} onChange={(v) => set({ xLabels: v })} />
@@ -414,6 +521,9 @@ function SettingsTab({ el }: { el: ChartElement }) {
           />
         )}
         {lines && <Toggle label="Show points" checked={el.markers} onChange={(v) => set({ markers: v })} />}
+        {(lines || t === "slope" || t === "kpi" || t === "gauge") && (
+          <SliderField label="Line width (0 = auto)" value={el.strokeWidth ?? 0} min={0} max={40} onChange={(v) => set({ strokeWidth: v }, "chartStroke")} onGesture={sliderGesture} />
+        )}
         {points && (
           <Segmented
             label="Points"

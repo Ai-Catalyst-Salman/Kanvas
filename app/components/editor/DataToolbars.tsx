@@ -25,7 +25,7 @@ import {
 import { spacingName } from "@/lib/grid";
 import { sliderGesture } from "./actions";
 import { ColorButton, Divider, IconButton, Menu, Popover, SliderField, cx, type MenuItem } from "./ui";
-import { anchorCell, clearSlot, detachSlot, editTable, selectedRange, setSlotZoom, styleSelectedCells } from "./dataActions";
+import { anchorCell, clearSlot, detachSlot, editTable, selectedRange, setSlotZoom, styleSelectedCells , swapSlots, shuffleSlots, resetSlotCrops, clearAllSlots} from "./dataActions";
 import { pickAndReplace } from "./imageActions";
 
 type Update = (patch: Partial<EditorElement>, coalesce?: string) => void;
@@ -162,8 +162,20 @@ export function TableToolbar({ el, update }: { el: TableElement; update: Update 
   const align = anchor?.align ?? el.align;
   const nextAlign = align === "left" ? "center" : align === "center" ? "right" : "left";
   const AlignIcon = align === "center" ? AlignCenter : align === "right" ? AlignRight : AlignLeft;
+  const panelOpen = useEditor((st) => st.sidePanel === "table");
   return (
     <>
+      {/* Batch 10: Table / Sheet design (rows, themes, formulas, CSV) in the side panel. */}
+      <button
+        type="button"
+        aria-pressed={panelOpen}
+        data-open-table-design=""
+        title={el.sheet ? "Sheet tools: formulas, formats, sort, themes, CSV" : "Table design: header / total / banded rows, brand colours, CSV"}
+        onClick={() => useEditor.getState().setSidePanel(panelOpen ? null : "table")}
+        className={cx("h-8 shrink-0 rounded-md px-2 text-xs font-semibold", panelOpen ? "bg-violet-100 text-violet-900" : "text-neutral-800 hover:bg-neutral-100")}
+      >
+        {el.sheet ? "Sheet" : "Design"}
+      </button>
       <ColorButton label={`Cell colour (${target})`} value={anchor?.fill && anchor.fill !== "transparent" ? anchor.fill : "#ffffff"} onChange={(v) => styleSelectedCells(el.id, { fill: v }, { coalesce: "cellfill" })} />
       <BorderPopover el={el} />
       <Popover label="Spacing" trigger={<span className="text-xs">Spacing</span>} panelClassName="w-64">
@@ -218,9 +230,16 @@ export function GridToolbar({ el, update }: { el: GridElement; update: Update })
   const replace = async () => {
     if (slot !== null) await pickAndReplace(el.id);
   };
+  const filled = el.slots.filter(Boolean).length;
+  const n = el.cells.length;
   const more: MenuItem[] = [
     { label: "Detach image", disabled: !img, onSelect: () => slot !== null && detachSlot(el.id, slot) },
     { label: "Clear slot", disabled: !img, onSelect: () => slot !== null && clearSlot(el.id, slot) },
+    // Batch 11
+    { label: "Swap with next slot", disabled: slot === null || n < 2, onSelect: () => slot !== null && swapSlots(el.id, slot, (slot + 1) % n) },
+    { label: "Shuffle photos", disabled: filled < 2, onSelect: () => shuffleSlots(el.id) },
+    { label: "Reset crops", disabled: !filled, onSelect: () => resetSlotCrops(el.id) },
+    { label: "Clear all slots", disabled: !filled, onSelect: () => clearAllSlots(el.id) },
     "divider",
     { label: "Delete grid", onSelect: () => s().deleteSelected() },
   ];
@@ -230,7 +249,22 @@ export function GridToolbar({ el, update }: { el: GridElement; update: Update })
         <SliderField label="Corner rounding" value={el.cornerRadius} min={0} max={100} onChange={(v) => update({ cornerRadius: v } as Partial<EditorElement>, "gridRadius")} onGesture={gesture} />
       </Popover>
       <Popover label={`Spacing, ${spacingName(el.gap)}`} trigger={<span className="text-xs">Spacing</span>} panelClassName="w-64">
-        <SliderField label="Grid spacing" value={el.gap} min={0} max={100} onChange={(v) => update({ gap: v } as Partial<EditorElement>, "gridGap")} onGesture={gesture} />
+        <div className="space-y-3">
+          <SliderField label="Grid spacing" value={el.gap} min={0} max={100} onChange={(v) => update({ gap: v } as Partial<EditorElement>, "gridGap")} onGesture={gesture} />
+          {/* Batch 11: outer padding and gap colour */}
+          <SliderField label="Grid padding" value={el.padding ?? 0} min={0} max={100} onChange={(v) => update({ padding: v } as Partial<EditorElement>, "gridPad")} onGesture={gesture} />
+          <div className="flex items-center justify-between text-xs text-neutral-600">
+            <span>Gap colour</span>
+            <span className="flex items-center gap-1">
+              {el.gapColor && (
+                <button type="button" className="text-neutral-500 underline" onClick={() => update({ gapColor: undefined } as Partial<EditorElement>)}>
+                  None
+                </button>
+              )}
+              <ColorButton label="Gap colour" value={el.gapColor ?? "#ffffff"} onChange={(v) => update({ gapColor: v } as Partial<EditorElement>, "gapColor")} />
+            </span>
+          </div>
+        </div>
       </Popover>
       {!img && <ColorButton label="Slot colour" value={el.slotColor} onChange={(v) => update({ slotColor: v } as Partial<EditorElement>, "slotColor")} />}
       {slot !== null && (

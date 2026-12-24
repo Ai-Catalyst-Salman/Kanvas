@@ -1,3 +1,4 @@
+import { sheetDisplay } from "./sheetFormula";
 import { dropGeometry, shadowExtent } from "./shadow";
 import type { EditorDocument, EditorElement, Page, ShapeElement, TableEdge, TableElement, TextElement } from "./schema";
 import { chartSummary } from "./chart";
@@ -282,6 +283,8 @@ export function pptxTableRows(el: TableElement): { text: string; options: Record
     span.set(`${m.r},${m.c}`, { rs: m.rs, cs: m.cs });
     for (let r = m.r; r < m.r + m.rs; r++) for (let c = m.c; c < m.c + m.cs; c++) if (r !== m.r || c !== m.c) covered.add(`${r},${c}`);
   }
+  // Batch 10: a Sheet exports its computed, formatted values (never the raw formulas).
+  const display = el.sheet || el.cells.some((row) => row.some((c) => c.format)) ? sheetDisplay(el.cells) : null;
   const rows: { text: string; options: Record<string, unknown> }[][] = [];
   for (let r = 0; r < R; r++) {
     const row: { text: string; options: Record<string, unknown> }[] = [];
@@ -293,8 +296,11 @@ export function pptxTableRows(el: TableElement): { text: string; options: Record
       const fill = cell.fill !== "transparent" ? cssColorToHex(cell.fill) : null;
       const color = cssColorToHex(cell.color ?? el.color);
       row.push({
-        text: cell.text,
+        text: display ? display[r][c] : cell.text,
         options: {
+          ...(cell.fontSize ? { fontSize: PT(cell.fontSize) } : {}),
+          ...(cell.valign ? { valign: cell.valign } : {}),
+          ...(cell.fontFamily ? { fontFace: primaryFamily(cell.fontFamily) } : {}),
           ...(sp.cs > 1 ? { colspan: sp.cs } : {}),
           ...(sp.rs > 1 ? { rowspan: sp.rs } : {}),
           ...(fill && fill.alpha > 0 ? { fill: { color: fill.hex, ...(fill.alpha < 1 ? { transparency: Math.round((1 - fill.alpha) * 100) } : {}) } } : {}),
@@ -337,6 +343,8 @@ export function rasterPad(el: EditorElement): number {
   // Batch 7E: an image renders entirely inside its box (clipped container, inside border), so its PPTX
   // picture frame is exactly x / y / width / height (only a shadow can reach outside it).
   if (el.type === "image") return shadowExtent(el);
+  // Batch 10: a form draws entirely inside its box too (card, inputs and text), so its picture is exact.
+  if (el.type === "form") return shadowExtent(el);
   return Math.round(Math.min(120, Math.max(8, Math.max(el.width, el.height) * 0.12))) + shadowExtent(el);
 }
 

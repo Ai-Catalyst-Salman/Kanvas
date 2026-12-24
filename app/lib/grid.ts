@@ -58,16 +58,83 @@ export interface SlotBox {
   height: number;
 }
 
-/** Slot rectangles in element px: inner edges are inset by gap / 2, outer edges stay flush. */
-export function slotBoxes(el: Pick<GridElement, "cells" | "gap" | "width" | "height">): SlotBox[] {
+type GridGeometry = Pick<GridElement, "cells" | "gap" | "width" | "height"> & { padding?: number };
+
+/** Batch 11: the area slots fill (the element box minus the optional outer padding). */
+function inner(el: GridGeometry) {
+  const p = Math.max(0, Math.min(el.padding ?? 0, el.width / 4, el.height / 4));
+  return { x: p, y: p, w: Math.max(1, el.width - p * 2), h: Math.max(1, el.height - p * 2) };
+}
+
+/** Slot rectangles in element px: inner edges are inset by gap / 2, outer edges stay flush (with the padding). */
+export function slotBoxes(el: GridGeometry): SlotBox[] {
   const half = el.gap / 2;
+  const a = inner(el);
   return el.cells.map((c) => {
-    const l = c.x * el.width + (c.x > EPS ? half : 0);
-    const t = c.y * el.height + (c.y > EPS ? half : 0);
-    const r = (c.x + c.w) * el.width - (c.x + c.w < 1 - EPS ? half : 0);
-    const b = (c.y + c.h) * el.height - (c.y + c.h < 1 - EPS ? half : 0);
+    const l = a.x + c.x * a.w + (c.x > EPS ? half : 0);
+    const t = a.y + c.y * a.h + (c.y > EPS ? half : 0);
+    const r = a.x + (c.x + c.w) * a.w - (c.x + c.w < 1 - EPS ? half : 0);
+    const b = a.y + (c.y + c.h) * a.h - (c.y + c.h < 1 - EPS ? half : 0);
     return { x: l, y: t, width: Math.max(1, r - l), height: Math.max(1, b - t) };
   });
+}
+
+/**
+ * Batch 11: an angled slot's outline in element px. Each edge moves inward by
+ * gap / 2 unless it lies on the outer boundary (so diagonal seams show the
+ * same gap as straight ones and the outside stays flush). Null for rect slots.
+ */
+export function slotPolygon(el: GridGeometry, i: number): [number, number][] | null {
+  const poly = el.cells[i]?.poly;
+  if (!poly || poly.length < 3) return null;
+  const a = inner(el);
+  const pts = poly.map(([x, y]) => [a.x + x * a.w, a.y + y * a.h] as [number, number]);
+  const half = el.gap / 2;
+  if (half <= 0) return pts;
+  const n = pts.length;
+  // Orientation (shoelace) decides which side is "inside".
+  const area = pts.reduce((s, p, k) => s + p[0] * pts[(k + 1) % n][1] - pts[(k + 1) % n][0] * p[1], 0);
+  const sign = area > 0 ? 1 : -1;
+  const onEdge = (p: [number, number], q: [number, number]) => {
+    const e = 0.5;
+    return (Math.abs(p[0] - a.x) < e && Math.abs(q[0] - a.x) < e) || (Math.abs(p[0] - a.x - a.w) < e && Math.abs(q[0] - a.x - a.w) < e) ||
+      (Math.abs(p[1] - a.y) < e && Math.abs(q[1] - a.y) < e) || (Math.abs(p[1] - a.y - a.h) < e && Math.abs(q[1] - a.y - a.h) < e);
+  };
+  // Offset every edge line, then intersect neighbours.
+  const lines = pts.map((p, k) => {
+    const q = pts[(k + 1) % n];
+    const dx = q[0] - p[0];
+    const dy = q[1] - p[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const off = onEdge(p, q) ? 0 : half;
+    const nx = (-dy / len) * sign * off;
+    const ny = (dx / len) * sign * off;
+    return { p: [p[0] + nx, p[1] + ny] as [number, number], d: [dx, dy] as [number, number] };
+  });
+  return lines.map((L1, k) => {
+    const L0 = lines[(k - 1 + n) % n];
+    const den = L0.d[0] * L1.d[1] - L0.d[1] * L1.d[0];
+    if (Math.abs(den) < 1e-9) return L1.p;
+    const t = ((L1.p[0] - L0.p[0]) * L1.d[1] - (L1.p[1] - L0.p[1]) * L1.d[0]) / den;
+    return [L0.p[0] + L0.d[0] * t, L0.p[1] + L0.d[1] * t] as [number, number];
+  });
+}
+
+/** Clip path of slot i (rounded rect, or the angled outline). */
+export function slotClipPath(el: GridGeometry & Pick<GridElement, "cornerRadius">, i: number, box: SlotBox): string {
+  const poly = slotPolygon(el, i);
+  if (poly) return poly.map(([x, y], k) => `${k ? "L" : "M"}${Math.round(x * 100) / 100},${Math.round(y * 100) / 100}`).join("") + "Z";
+  return roundedRectPath(box, slotRadius(el, box));
+}
+
+/** Batch 11: true when every slot is a valid normalized rect (0..1, w, h > 0, inside the box) with a valid polygon if any. */
+export function validLayoutCells(cells: GridRect[]): boolean {
+  const E = 1e-6;
+  return cells.every(
+    (c) =>
+      c.x >= -E && c.y >= -E && c.w > 0 && c.h > 0 && c.x + c.w <= 1 + E && c.y + c.h <= 1 + E &&
+      (!c.poly || (c.poly.length >= 3 && c.poly.every(([x, y]) => x >= c.x - E && x <= c.x + c.w + E && y >= c.y - E && y <= c.y + c.h + E))),
+  );
 }
 
 /** Slot index under an element-local point (gaps return null). */

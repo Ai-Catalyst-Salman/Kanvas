@@ -18,10 +18,12 @@ import { FEATURED_SECTION, GRAPHIC_SECTIONS, graphicsManifest, type LibGraphic }
 import { FRAME_MASKS } from "./frames";
 import { threeDManifest, type ThreeDItem } from "./threeDLibrary";
 import { TABLE_PRESETS } from "./table";
+import { modulePresets } from "./moduleCatalog";
 import { GRID_LAYOUTS, gridLabel } from "./grid";
 import { CHART_CATEGORIES } from "./chart";
 import { CHART_PRESETS, CHART_THEMES, chartSize } from "./chartCatalog";
 import { RecentItemSchema } from "./recents";
+import { animationPresetsPack, chartPresetsPack, framePacks, gridLayoutsPack, threeDPacks } from "./lazyPacks";
 import type { RecentItem } from "@/store/editor";
 
 // ---------------------------------------------------------------- categories
@@ -67,6 +69,8 @@ export interface ElementCategory {
 }
 
 const chip = (label: string, id = slug(label)): Chip => ({ id, label });
+/** Batch 10: the 3D section's chip for the Iconify 3D designer set (remote, not in the catalogue). */
+export const GLOSSY_3D_CHIP = "glossy-3d";
 
 export function slug(s: string): string {
   return s
@@ -74,6 +78,52 @@ export function slug(s: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 }
+
+/** Batch 11: the procedural 3D packs (ids match lib/threeD/index THREE_D_PACKS). */
+export const THREE_D_PACK_CHIPS: Chip[] = [
+  { id: "solids", label: "Shapes & Solids" },
+  { id: "abstract", label: "Glass, Podiums & Abstract" },
+  { id: "business", label: "Business, Finance & Office" },
+  { id: "tech", label: "Tech, AI & Creator" },
+  { id: "social", label: "Social, UI & Badges" },
+  { id: "celebration", label: "Celebration, Events & Wedding" },
+  { id: "nature", label: "Nature, Food & Lifestyle" },
+];
+
+/** Batch 11: Elements › Frames chips (Mockups is the 8th chip; it stays inside Frames). */
+export const FRAME_CHIP_LIST: Chip[] = [
+  { id: "basic", label: "Basic & Geometric" },
+  { id: "badges", label: "Stars & Badges" },
+  { id: "organic", label: "Organic & Nature" },
+  { id: "ornate", label: "Arch, Ornate & Editorial" },
+  { id: "film", label: "Film, Polaroid & Scrapbook" },
+  { id: "letters", label: "Letters A–Z" },
+  { id: "numbers", label: "Numbers 0–9" },
+  { id: "mockups", label: "Mockups" },
+];
+
+/** Batch 11: Elements › Grids chips. */
+export const GRID_CHIP_LIST: Chip[] = [
+  { id: "2", label: "2 photos" },
+  { id: "3", label: "3 photos" },
+  { id: "4", label: "4 photos" },
+  { id: "5-6", label: "5–6 photos" },
+  { id: "7-9", label: "7–9 photos" },
+  { id: "editorial", label: "Editorial" },
+];
+
+/** Batch 11: Elements › Charts chips. */
+export const CHART_CHIP_LIST: Chip[] = [
+  { id: "bar", label: "Bar & Column" },
+  { id: "line", label: "Line & Area" },
+  { id: "pie", label: "Pie & Donut" },
+  { id: "radial", label: "Radial & Progress" },
+  { id: "business", label: "Business & Analytics" },
+  { id: "kpi", label: "KPI & Infographic" },
+];
+/** Batch 4B-2 chart categories → Batch 11 chips. */
+const CHART_CHIP_OF: Record<string, string> = { bar: "bar", line: "line", area: "line", pie: "pie", scatter: "business", hierarchy: "business", infographic: "radial", other: "business" };
+const gridChipOf = (n: number) => (n <= 2 ? "2" : n === 3 ? "3" : n === 4 ? "4" : n <= 6 ? "5-6" : "7-9");
 
 export const PHOTO_TOPIC_CHIPS = ["Nature", "Business", "Travel", "Food", "Abstract", "City", "Party", "Technology"];
 
@@ -127,30 +177,47 @@ export const ELEMENT_CATEGORIES: readonly ElementCategory[] = [
     // Batch 7T: the imported Business 3D Icon Pack (lazy /3d/3d-v1.json).
     status: "ready",
     batch: "6C",
-    blurb: "3D icons and objects, rendered as crisp transparent images.",
-    chips: [chip("Business 3D", "business-3d-icon-pack")],
-    planned: ["3D shapes", "3D characters"],
+    blurb: "3D icons and objects: the offline Business 3D pack plus glossy 3D graphics.",
+    // Batch 10: a top-level section; "3D Glossy" is the Iconify 3D set (fluent-emoji / noto).
+    // Batch 11: + the 7 procedural packs (lib/threeD, lazy chunks).
+    chips: [
+      chip("Business 3D", "business-3d-icon-pack"),
+      ...THREE_D_PACK_CHIPS,
+      chip("3D Glossy", GLOSSY_3D_CHIP),
+    ],
+    planned: [],
     keywords: "3d three dimensional object render isometric icon",
   },
   {
     id: "forms",
     label: "Forms",
-    status: "planned",
+    // Batch 10: visual / printable forms (no submission backend; they export their schema as JSON).
+    status: "ready",
     batch: "6E",
-    blurb: "Polls, quizzes and sign-up forms.",
-    chips: [],
-    planned: ["Polls", "Quizzes", "Contact forms"],
-    keywords: "form poll quiz survey input",
+    blurb: "RSVPs, surveys, sign-ups and polls as visual, printable forms (export schema JSON).",
+    chips: [chip("Events"), chip("Feedback"), chip("Business")],
+    planned: [],
+    keywords: "form forms poll quiz survey rsvp registration feedback input",
   },
   {
     id: "animations",
     label: "Animations",
-    status: "planned",
+    // Batch 11: a top-level section (was a planned card inside Graphics): element animations, page combos, transitions.
+    status: "ready",
     batch: "6C",
-    blurb: "Animated graphics that play in Present, view-only links and GIF export.",
-    chips: [],
-    planned: ["Animated shapes", "Animated text effects", "Animated illustrations"],
-    keywords: "animation animated motion moving gif sticker",
+    blurb: "Element animations, one-click page combos and slide transitions for Present and GIF export.",
+    chips: [
+      chip("Basic"),
+      chip("Dynamic"),
+      chip("Text"),
+      chip("Photo"),
+      chip("Emphasis"),
+      chip("Exit"),
+      chip("Page Combos", "combos"),
+      chip("Transitions"),
+    ],
+    planned: [],
+    keywords: "animation animate animated motion moving gif transition fade rise pop wipe combo present slide",
   },
   {
     id: "audio",
@@ -165,31 +232,32 @@ export const ELEMENT_CATEGORIES: readonly ElementCategory[] = [
   {
     id: "sheets",
     label: "Sheets",
-    status: "planned",
+    // Batch 10: spreadsheet blocks with live formulas (pure, bounded parser: no eval).
+    status: "ready",
     batch: "6E",
-    blurb: "Spreadsheet blocks with formulas, linked to charts.",
-    chips: [],
-    planned: ["Blank sheet", "Budget", "Tracker"],
-    keywords: "sheet spreadsheet data cells formula",
+    blurb: "Spreadsheet blocks with live formulas: budgets, cost sheets and trackers.",
+    chips: [chip("Finance"), chip("Trackers")],
+    planned: [],
+    keywords: "sheet sheets spreadsheet data cells formula budget calculator",
   },
   {
     id: "tables",
     label: "Tables",
     status: "ready",
     batch: "6E",
-    blurb: "Editable tables: plain, header rows / columns, striped and minimal.",
-    chips: [chip("Basic"), chip("Styled")],
-    planned: ["Pricing tables", "Timetables", "Comparison tables"],
-    keywords: "table rows columns data grid cells",
+    blurb: "Editable tables: pricing, schedules, menus, invoices and basic grids.",
+    chips: [chip("Basic"), chip("Corporate & Pricing", "corporate"), chip("Schedules & Itinerary", "schedules"), chip("Menus & Catalogs", "menus"), chip("Invoices & Budgets", "invoices")],
+    planned: [],
+    keywords: "table tables rows columns data grid cells pricing invoice menu schedule",
   },
   {
     id: "charts",
     label: "Charts",
     status: "ready",
     batch: "6E",
-    blurb: "Bar, line, pie, area, scatter, hierarchy and infographic charts.",
-    chips: CHART_CATEGORIES.map((c) => chip(c.label.replace(/ charts$/, ""), c.id)),
-    planned: ["Live data links", "More infographic styles"],
+    blurb: "Bar, line, pie, radial, business and KPI charts with editable data (₹ formats).",
+    chips: CHART_CHIP_LIST,
+    planned: [],
     keywords: "chart graph data bar line pie donut area scatter",
   },
   {
@@ -197,29 +265,30 @@ export const ELEMENT_CATEGORIES: readonly ElementCategory[] = [
     label: "Frames",
     status: "ready",
     batch: "6D",
-    blurb: "Drop a photo or graphic into a shaped or device frame.",
-    chips: [chip("Shapes", "shape"), chip("Photo"), chip("Devices")],
-    planned: ["Letter frames", "Torn-paper frames", "More devices"],
-    keywords: "frame mask photo placeholder device",
+    blurb: "Shapes, badges, arches, film, letters A–Z, numbers 0–9 and mockups: drop a photo in.",
+    chips: FRAME_CHIP_LIST,
+    planned: [],
+    keywords: "frame mask photo placeholder device letter number initial monogram polaroid arch",
   },
   {
     id: "grids",
     label: "Grids",
     status: "ready",
     batch: "6D",
-    blurb: "Photo grids and collages with adjustable spacing.",
-    chips: [chip("1–2 photos", "1-2"), chip("3–4 photos", "3-4"), chip("5+ photos", "5")],
-    planned: ["Magazine layouts", "Masonry grids"],
+    blurb: "Photo grids and collages: 2 to 9 photos, angled and editorial layouts.",
+    chips: GRID_CHIP_LIST,
+    planned: [],
     keywords: "grid collage layout photo cells",
   },
   {
     id: "mockups",
     label: "Mockups",
-    status: "planned",
+    // Batch 11: ready, still nested inside Frames (its 8th chip).
+    status: "ready",
     batch: "6D",
-    blurb: "Place your design on devices, prints and merchandise.",
+    blurb: "Place your design on phones, laptops, prints, merch and signage.",
     chips: [],
-    planned: ["Device mockups", "Print mockups", "Apparel mockups"],
+    planned: [],
     keywords: "mockup device laptop phone print scene",
   },
 ];
@@ -230,10 +299,10 @@ export function categoryById(id: string): ElementCategory | undefined {
   return ELEMENT_CATEGORIES.find((c) => c.id === id);
 }
 
-// ---------------------------------------------------------------- Batch 6R: the 9-icon hierarchy
+// ---------------------------------------------------------------- Batch 6R / 10: the landing hierarchy
 
-/** The 9 parents on the Elements landing (3 × 3). Each is also a category in its own right. */
-export type ParentId = "shapes" | "graphics" | "photos" | "videos" | "audio" | "tables" | "charts" | "frames" | "grids";
+/** The 12 parents on the Elements landing (3 × 4). Each is also a category in its own right. */
+export type ParentId = "shapes" | "graphics" | "photos" | "videos" | "audio" | "3d" | "animations" | "tables" | "sheets" | "forms" | "charts" | "frames" | "grids";
 
 export interface ParentCategory {
   id: ParentId;
@@ -242,17 +311,23 @@ export interface ParentCategory {
 }
 
 /**
- * Batch 6R: the exact 3 × 3 landing order (Shapes | Graphics | Photos, Videos | Audio | Tables,
- * Charts | Frames | Grids). All 14 categories stay: 3D and Animations nest in Graphics, Sheets and
- * Forms in Tables, Mockups in Frames. Live Canva still shows 14 flat tiles; this grouping is Easel's.
+ * Batch 10: the 3 × 4 landing (Shapes | Graphics | Photos, Videos | Audio | 3D, Tables | Sheets |
+ * Forms, Charts | Frames | Grids). 3D, Sheets and Forms are full modules now, so they are
+ * top-level tiles (Batch 6R nested them in Graphics / Tables as placeholders). Animations stay
+ * in Graphics and Mockups in Frames. All 14 categories are still reachable.
  */
 export const PARENT_CATEGORIES: readonly ParentCategory[] = [
   { id: "shapes", children: [] },
-  { id: "graphics", children: ["3d", "animations"] },
+  { id: "graphics", children: [] },
   { id: "photos", children: [] },
   { id: "videos", children: [] },
   { id: "audio", children: [] },
-  { id: "tables", children: ["sheets", "forms"] },
+  { id: "3d", children: [] },
+  // Batch 11: Animations is its own landing icon.
+  { id: "animations", children: [] },
+  { id: "tables", children: [] },
+  { id: "sheets", children: [] },
+  { id: "forms", children: [] },
   { id: "charts", children: [] },
   { id: "frames", children: ["mockups"] },
   { id: "grids", children: [] },
@@ -265,7 +340,7 @@ export function parentOf(id: CategoryId): ParentId {
   return PARENT_OF.get(id)!;
 }
 
-/** True for the 5 categories reached through a parent (3D, Animations, Sheets, Forms, Mockups). */
+/** True for the categories reached through a parent (Animations, Mockups). */
 export const isNested = (id: CategoryId) => parentOf(id) !== id;
 
 /** "Graphics › 3D" for nested categories, the plain label otherwise. */
@@ -282,6 +357,14 @@ export function categoryOfKey(key: string): CategoryId | null {
   const item = catalogItem(key);
   if (item) return item.category;
   const prefix = key.slice(0, key.indexOf(":"));
+  if (prefix === "table") return "tables";
+  if (prefix === "sheet") return "sheets";
+  if (prefix === "form") return "forms";
+  // Batch 11: lazy-catalogue keys before their chunk is loaded.
+  if (prefix === "anim" || prefix === "combo" || prefix === "transition") return "animations";
+  if (prefix === "frame") return "frames";
+  if (prefix === "grid") return "grids";
+  if (prefix === "chart") return "charts";
   return prefix === "photo" ? "photos" : prefix === "icon" || prefix === "iconify" || prefix === "gfx" ? "graphics" : prefix === "3d" ? "3d" : null;
 }
 
@@ -388,7 +471,7 @@ export function orientationOf(w: number, h: number): Exclude<Orientation, "all">
 
 // ---------------------------------------------------------------- catalogue items
 
-export type ItemKind = "shape" | "graphic" | "libgraphic" | "sticker" | "frame" | "table" | "grid" | "chart" | "model3d";
+export type ItemKind = "shape" | "graphic" | "libgraphic" | "sticker" | "frame" | "table" | "grid" | "chart" | "model3d" | "sheet" | "form" | "svg3d" | "animation";
 
 export interface ElementItem {
   /** Same key as "Recently used" (`graphic:rocket`, `chart:pie:classic`…). */
@@ -558,8 +641,8 @@ function buildCatalog(): ElementItem[] {
       title: `${f.label} frame`,
       label: `${f.label} frame`,
       category: "frames",
-      collection: device ? "Device frames" : photo ? "Photo frames" : "Shape frames",
-      chip: device ? "devices" : photo ? "photo" : "shape",
+      collection: device ? "Mockups" : photo ? "Film, Polaroid & Scrapbook" : "Basic & Geometric",
+      chip: device ? "mockups" : photo ? "film" : "basic",
       tags: uniq([...words(f.label), f.mask, "frame", "mask", ...(device ? ["device", "mockup"] : []), ...(photo ? ["photo", "print"] : [])]),
       colors: [normalizeHex(f.chrome) ?? "#111827"],
       orientation: orientationOf(f.width, f.height),
@@ -568,7 +651,6 @@ function buildCatalog(): ElementItem[] {
     });
   }
   for (const t of TABLE_PRESETS) {
-    const styled = !!(t.header || t.striped || t.minimal);
     items.push({
       key: `table:${t.id}`,
       kind: "table",
@@ -576,8 +658,8 @@ function buildCatalog(): ElementItem[] {
       title: t.label,
       label: t.label,
       category: "tables",
-      collection: styled ? "Styled tables" : "Basic tables",
-      chip: styled ? "styled" : "basic",
+      collection: "Basic tables",
+      chip: "basic",
       tags: uniq(["table", "rows", "columns", ...words(t.label), ...(t.header ? ["header"] : []), ...(t.striped ? ["striped"] : [])]),
       colors: t.header || t.striped ? ["#e5e7eb", "#111827"] : ["#111827"],
       orientation: orientationOf(t.cols * 1.6, t.rows),
@@ -594,8 +676,8 @@ function buildCatalog(): ElementItem[] {
       title: l.label,
       label: gridLabel(n),
       category: "grids",
-      collection: n <= 2 ? "1–2 photo grids" : n <= 4 ? "3–4 photo grids" : "5+ photo grids",
-      chip: n <= 2 ? "1-2" : n <= 4 ? "3-4" : "5",
+      collection: GRID_CHIP_LIST.find((c) => c.id === gridChipOf(n))!.label,
+      chip: gridChipOf(n),
       tags: uniq(["grid", "collage", "photo", "layout", ...words(l.label)]),
       colors: [],
       orientation: orientationOf(l.aspect, 1),
@@ -615,7 +697,7 @@ function buildCatalog(): ElementItem[] {
       label: `${p.label} chart`,
       category: "charts",
       collection: cat?.label ?? "Charts",
-      chip: p.category,
+      chip: CHART_CHIP_OF[p.category] ?? "business",
       tags: uniq(["chart", "data", ...words(p.label), ...words(p.keywords), p.chartType]),
       colors: classic.colors.slice(0, 3).map((c) => normalizeHex(c) ?? "").filter(Boolean),
       orientation: orientationOf(size.width, size.height),
@@ -629,6 +711,107 @@ function buildCatalog(): ElementItem[] {
   // Batch 7T: the 3D pack once its index has been fetched (Elements › 3D opened).
   const d3 = threeDManifest();
   if (d3) for (const i of d3.items) items.push(threeDItemToElement(i));
+  // Batch 10: Tables / Sheets / Forms catalogues once loaded (lazy chunk).
+  const mp = modulePresets();
+  if (mp) {
+    for (const t of mp.RICH_TABLES) {
+      const group = mp.TABLE_GROUPS.find((g) => g.id === t.group)!;
+      items.push({
+        key: `table:${t.id}`,
+        kind: "table",
+        ref: t.id,
+        title: t.label,
+        label: t.label,
+        category: "tables",
+        collection: group.label,
+        chip: t.group,
+        tags: uniq(["table", ...words(t.label), ...words(t.keywords)]),
+        colors: [normalizeHex(t.accent) ?? "#111827"],
+        orientation: orientationOf(Math.max(...t.rows.map((r) => r.length)) * 1.6, t.rows.length),
+        styles: ["flat"],
+        motion: "static",
+      });
+    }
+    for (const p of mp.SHEET_PRESETS) {
+      const finance = /budget|cost|invoice|roi|expense/.test(p.id);
+      items.push({
+        key: `sheet:${p.id}`,
+        kind: "sheet",
+        ref: p.id,
+        title: p.label,
+        label: p.label,
+        category: "sheets",
+        collection: finance ? "Finance" : "Trackers",
+        chip: finance ? "finance" : "trackers",
+        tags: uniq(["sheet", "spreadsheet", "formula", ...words(p.label), ...words(p.keywords)]),
+        colors: [],
+        orientation: orientationOf(Math.max(...p.rows.map((r) => r.length)) * 1.6, p.rows.length),
+        styles: ["minimal"],
+        motion: "static",
+      });
+    }
+    for (const f of mp.FORM_PRESETS) {
+      const chipId = /rsvp|wedding|workshop/.test(f.id) ? "events" : /feedback|poll|nps/.test(f.id) ? "feedback" : "business";
+      items.push({
+        key: `form:${f.id}`,
+        kind: "form",
+        ref: f.id,
+        title: f.label,
+        label: f.label,
+        category: "forms",
+        collection: chipId === "events" ? "Events" : chipId === "feedback" ? "Feedback" : "Business",
+        chip: chipId,
+        tags: uniq(["form", ...words(f.label), ...words(f.keywords)]),
+        colors: [normalizeHex(f.accent) ?? "#111827"],
+        orientation: "vertical",
+        styles: ["flat"],
+        motion: "static",
+      });
+    }
+  }
+  // Batch 11: the expanded catalogues once their lazy chunks are in.
+  const anim = animationPresetsPack.get();
+  if (anim)
+    for (const t of anim.ANIMATION_TILES)
+      items.push({ key: t.key, kind: "animation", ref: t.key, title: t.label, label: `${t.label} animation`, category: "animations", collection: t.chip, chip: t.chip, tags: uniq(t.tags), colors: [], orientation: "square", styles: ["minimal"], motion: "animated" });
+  const p3 = threeDPacks.get();
+  if (p3)
+    for (const pack of p3.packs)
+      for (const i of pack.items) {
+        const colors = hexes(i.svg).slice(0, 3);
+        items.push({ key: `3d:${i.id}`, kind: "svg3d", ref: i.id, title: i.n, label: `${i.n} 3D`, category: "3d", collection: pack.title, chip: pack.id, tags: uniq([...words(i.t), ...words(i.n), "3d"]).filter((t) => t.length > 1), colors, orientation: "square", styles: ["gradient", "isometric"], motion: "static" });
+      }
+  const fp = framePacks.get();
+  if (fp)
+    for (const fr of fp.shapes) {
+      const mock = fr.chip === "mockups";
+      items.push({
+        key: `frame:${fr.id}`,
+        kind: "frame",
+        ref: fr.id,
+        title: mock ? `${fr.label} mockup` : `${fr.label} frame`,
+        label: mock ? `${fr.label} mockup` : `${fr.label} frame`,
+        // Mockups are Frames' 8th chip (with the built-in Laptop / Phone); the nested Mockups view shows the same chip.
+        category: "frames",
+        collection: FRAME_CHIP_LIST.find((c) => c.id === fr.chip)!.label,
+        chip: fr.chip,
+        tags: uniq(["frame", ...words(fr.tags), ...words(fr.label)]),
+        colors: [],
+        orientation: orientationOf(fr.width, fr.height),
+        styles: ["minimal"],
+        motion: "static",
+      });
+    }
+  const gl = gridLayoutsPack.get();
+  if (gl)
+    for (const l of gl.PACK_GRID_LAYOUTS)
+      items.push({ key: `grid:${l.id}`, kind: "grid", ref: l.id, title: l.label, label: gridLabel(l.cells.length), category: "grids", collection: GRID_CHIP_LIST.find((c) => c.id === l.chip)!.label, chip: l.chip, tags: uniq(["grid", "collage", "photo", "layout", ...words(l.label), ...(l.cells.some((c) => c.poly) ? ["angled", "diagonal"] : [])]), colors: [], orientation: orientationOf(l.aspect, 1), styles: ["minimal"], motion: "static" });
+  const cp = chartPresetsPack.get();
+  if (cp)
+    for (const p of cp.PACK_CHART_PRESETS) {
+      const size = chartSize(p.chartType);
+      items.push({ key: `chart:${p.id}:${classic.id}`, kind: "chart", ref: p.id, title: p.label, label: `${p.label} chart`, category: "charts", collection: CHART_CHIP_LIST.find((c) => c.id === p.group)!.label, chip: p.group, tags: uniq(["chart", "data", ...words(p.label), ...words(p.keywords), p.chartType]), colors: classic.colors.slice(0, 3).map((c) => normalizeHex(c) ?? "").filter(Boolean), orientation: orientationOf(size.width, size.height), styles: ["flat"], motion: "static" });
+    }
   return items;
 }
 
@@ -636,12 +819,17 @@ let catalog: ElementItem[] | null = null;
 let byKey: Map<string, ElementItem> | null = null;
 let catalogLib: unknown = null;
 let catalog3d: unknown = null;
+let catalogMods: unknown = null;
+let catalogPacks = "";
+const packSig = () => [animationPresetsPack, threeDPacks, framePacks, gridLayoutsPack, chartPresetsPack].map((p) => p.version()).join(".");
 
-/** Every browsable Easel element (built once, lazily). */
+/** Every browsable Easel element (built once, lazily; rebuilt when a lazy catalogue arrives). */
 export function elementCatalog(): ElementItem[] {
-  if (!catalog || catalogLib !== graphicsManifest() || catalog3d !== threeDManifest()) {
+  if (!catalog || catalogLib !== graphicsManifest() || catalog3d !== threeDManifest() || catalogMods !== modulePresets() || catalogPacks !== packSig()) {
     catalogLib = graphicsManifest();
     catalog3d = threeDManifest();
+    catalogMods = modulePresets();
+    catalogPacks = packSig();
     catalog = buildCatalog();
     byKey = new Map(catalog.map((i) => [i.key, i]));
   }
@@ -717,7 +905,7 @@ export function searchCatalog(q: CatalogQuery, items: ElementItem[] = elementCat
     list = seed ? moreLike(seed, items) : [];
   }
   return list.filter(
-    (i) => (!q.category || i.category === q.category) && (!q.chip || q.chip === "all" || inChip(i, q.chip)) && matchesQuery(i, q.query ?? "", !!q.chip && q.chip !== "all") && matchesFilters(i, f),
+    (i) => (!q.category || i.category === q.category || (q.category === "mockups" && i.category === "frames" && i.chip === "mockups")) && (!q.chip || q.chip === "all" || inChip(i, q.chip)) && matchesQuery(i, q.query ?? "", !!q.chip && q.chip !== "all") && matchesFilters(i, f),
   );
 }
 

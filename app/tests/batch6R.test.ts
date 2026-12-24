@@ -33,8 +33,9 @@ import { starEntry } from "@/components/editor/panels/elements/payloads";
  */
 
 const steps = () => useEditor.temporal.getState().pastStates.length;
-const NINE = ["Shapes", "Graphics", "Photos", "Videos", "Audio", "Tables", "Charts", "Frames", "Grids"];
-const NESTED: Record<string, CategoryId[]> = { graphics: ["3d", "animations"], tables: ["sheets", "forms"], frames: ["mockups"] };
+// Batch 10 / 11: 3D, Animations, Sheets and Forms are top-level parents (13); only Mockups (Frames) stays nested.
+const NINE = ["Shapes", "Graphics", "Photos", "Videos", "Audio", "3D", "Animations", "Tables", "Sheets", "Forms", "Charts", "Frames", "Grids"];
+const NESTED: Record<string, CategoryId[]> = { frames: ["mockups"] };
 const entry = (key: string) => starEntry(catalogItem(key)!)!;
 
 beforeEach(() => {
@@ -50,11 +51,13 @@ beforeEach(() => {
 describe("9-parent hierarchy", () => {
   it("lists exactly 9 parents in the 3 × 3 order with the agreed nesting", () => {
     expect(PARENT_CATEGORIES.map((p) => ELEMENT_CATEGORIES.find((c) => c.id === p.id)!.label)).toEqual(NINE);
-    const rows = [0, 1, 2].map((r) => NINE.slice(r * 3, r * 3 + 3));
+    const rows = [0, 1, 2, 3, 4].map((r) => NINE.slice(r * 3, r * 3 + 3));
     expect(rows).toEqual([
       ["Shapes", "Graphics", "Photos"],
-      ["Videos", "Audio", "Tables"],
-      ["Charts", "Frames", "Grids"],
+      ["Videos", "Audio", "3D"],
+      ["Animations", "Tables", "Sheets"],
+      ["Forms", "Charts", "Frames"],
+      ["Grids"],
     ]);
     expect(Object.fromEntries(PARENT_CATEGORIES.filter((p) => p.children.length).map((p) => [p.id, p.children]))).toEqual(NESTED);
   });
@@ -75,8 +78,9 @@ describe("9-parent hierarchy", () => {
         expect(isNested(c)).toBe(true);
       }
     }
-    expect(categoryPath("3d")).toBe("Graphics › 3D");
-    expect(categoryPath("sheets")).toBe("Tables › Sheets");
+    expect(categoryPath("3d")).toBe("3D");
+    expect(categoryPath("sheets")).toBe("Sheets");
+    expect(categoryPath("animations")).toBe("Animations");
     expect(categoryPath("mockups")).toBe("Frames › Mockups");
     expect(categoryPath("charts")).toBe("Charts");
   });
@@ -161,7 +165,8 @@ describe("Elements landing: search + 3 × 3 only", () => {
       expect(v.q(`section[aria-label="${hidden}"]`)).toBeNull();
     }
     expect(v.qa("[data-recent], [data-starred], [data-graphic], [data-sticker], [data-chart-preset], [data-table], [data-layout]")).toHaveLength(0);
-    expect(v.q('[data-category="graphics"]')?.getAttribute("data-children")).toBe("3d animations");
+    expect(v.q('[data-category="graphics"]')?.getAttribute("data-children")).toBeNull();
+    expect(v.q('[data-category="frames"]')?.getAttribute("data-children")).toBe("mockups");
     await v.unmount();
   });
 
@@ -203,7 +208,7 @@ describe("parent drill-downs", () => {
         expect(v.q(`[data-drilldown="${id}"]`)).not.toBeNull();
       }
       await act(async () => v.q<HTMLButtonElement>('button[aria-label="Back to all elements"]')!.click());
-      expect(v.qa("[data-category]")).toHaveLength(9);
+      expect(v.qa("[data-category]")).toHaveLength(13);
     }
     expect(steps()).toBe(s0);
     await v.unmount();

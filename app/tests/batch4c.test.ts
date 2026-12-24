@@ -71,9 +71,10 @@ describe("schema (batch 4C, backwards compatible)", () => {
   it("rejects out-of-range speed / duration and unknown kinds", () => {
     expect(ElementAnimationSchema.safeParse({ kind: "rise", speed: 3 }).success).toBe(false);
     expect(ElementAnimationSchema.safeParse({ kind: "rise", speed: 0.1 }).success).toBe(false);
-    expect(ElementAnimationSchema.safeParse({ kind: "spin" }).success).toBe(false);
+    // Batch 11 made "spin" (emphasis) and "match-move" real kinds; unknown names are still rejected.
+    expect(ElementAnimationSchema.safeParse({ kind: "spinny" }).success).toBe(false);
     expect(PageTransitionSchema.safeParse({ kind: "dissolve", duration: 2 }).success).toBe(false);
-    expect(PageTransitionSchema.safeParse({ kind: "match-move" }).success).toBe(false);
+    expect(PageTransitionSchema.safeParse({ kind: "warp-drive" }).success).toBe(false);
   });
 
   it("animated documents survive a JSON round trip", () => {
@@ -88,11 +89,14 @@ describe("schema (batch 4C, backwards compatible)", () => {
 describe("catalogues", () => {
   it("has 12 element animations incl. the requested ones and text-only Typewriter / Ascend", () => {
     expect(ANIMATIONS.map((a) => a.kind)).toEqual(expect.arrayContaining(["rise", "pan", "fade", "pop", "wipe", "breathe", "tumble", "drift", "baseline", "typewriter", "ascend"]));
-    expect(ANIMATIONS.filter((a) => a.group === "text").map((a) => a.kind)).toEqual(["typewriter", "ascend"]);
+    // Batch 11 added more text-only animations; Typewriter and Ascend stay first.
+    expect(ANIMATIONS.filter((a) => a.group === "text").map((a) => a.kind).slice(0, 2)).toEqual(["typewriter", "ascend"]);
   });
   it("has the page presets and transitions from the spec", () => {
-    expect(PAGE_PRESETS.map((p) => p.label)).toEqual(["Simple", "Sleek", "Fun", "Party", "Corporate", "Chill"]);
-    expect(TRANSITIONS.map((t) => t.label)).toEqual(["None", "Dissolve", "Slide", "Circle Wipe", "Colour Wipe", "Line Wipe", "Flow", "Stack"]);
+    // Batch 11 appended page combos and transitions; the originals are kept (in order).
+    expect(PAGE_PRESETS.map((p) => p.label).slice(0, 6)).toEqual(["Simple", "Sleek", "Fun", "Party", "Corporate", "Chill"]);
+    const labels = TRANSITIONS.map((t) => t.label);
+    expect(labels.filter((l) => ["None", "Dissolve", "Slide", "Circle Wipe", "Colour Wipe", "Line Wipe", "Flow", "Stack"].includes(l))).toEqual(["None", "Dissolve", "Slide", "Circle Wipe", "Colour Wipe", "Line Wipe", "Flow", "Stack"]);
   });
 });
 
@@ -183,7 +187,8 @@ describe("transitions", () => {
       const m = transitionMotion(makeTransition(t.kind));
       const end = m.incoming[m.incoming.length - 1];
       if ("opacity" in end) expect(end.opacity).toBe(1);
-      if ("clipPath" in end) expect(String(end.clipPath)).toMatch(/inset\(0% 0% 0% 0%\)|circle\(75%/);
+      // Batch 11: polygon wipes (diagonal, blinds) end on a polygon covering the whole page.
+      if ("clipPath" in end) expect(String(end.clipPath)).toMatch(/inset\(0% 0% 0% 0%\)|circle\(75%|polygon\(/);
       if ("transform" in end) expect(String(end.transform)).toMatch(/translate\(0%, 0%\)|scale\(1\)|none/);
     }
   });

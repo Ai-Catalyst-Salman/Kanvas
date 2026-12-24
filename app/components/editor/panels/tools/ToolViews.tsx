@@ -10,7 +10,7 @@ import { encodeRgba, loadRgba, rgbaToCanvas, sourceSize, toolErrorMessage, upsca
 import { runImageOp } from "@/lib/imageTools/runner";
 import { runInpaint } from "@/lib/imageInpaint";
 import { getSubjectMask } from "@/lib/imageMaskCache";
-import { recognizeLines } from "@/lib/ocr";
+import { markConfidence, recognizeLines } from "@/lib/ocr";
 import { applyCutout, restoreOriginal } from "../../BgRemoverButton";
 import { commitGrabText, commitImagePixels, commitMagicGrab } from "../../tools/toolActions";
 import { SliderField, cx } from "../../ui";
@@ -540,7 +540,8 @@ function GrabTextView({ el }: { el: ImageElement }) {
       const lines = await recognizeLines(canvas, { signal, onProgress: (st, p) => status(st === "recognizing" ? `Reading text… ${Math.round(p * 100)}%` : "Loading text recognition…") });
       if (signal.aborted) return;
       const clean = lines.filter((l) => l.text.trim() && l.bbox.x1 > l.bbox.x0 && l.bbox.y1 > l.bbox.y0);
-      setOcr({ targetId: el.id, fromSrc: from, natW: img.width, natH: img.height, lines: clean.map((l) => ({ ...l, on: true })) });
+      // Batch 10: low-confidence / unreadable lines are kept (visible) but unchecked.
+      setOcr({ targetId: el.id, fromSrc: from, natW: img.width, natH: img.height, lines: markConfidence(clean) });
       if (!clean.length) return "No text found in this image.";
     });
   const convert = () =>
@@ -562,6 +563,8 @@ function GrabTextView({ el }: { el: ImageElement }) {
       return `${plan.texts.length} text layer${plan.texts.length === 1 ? "" : "s"} created. Press Ctrl+Z to undo.`;
     });
   const on = res?.lines.filter((l) => l.on).length ?? 0;
+  const lowCount = res?.lines.filter((l) => l.lowConfidence).length ?? 0;
+  const [hideLow, setHideLow] = useState(false);
   return (
     <div className="flex min-h-full flex-col" data-tool-view="grabtext">
       <ToolHeader title="Grab Text" subtitle="Turn text in a photo into editable text" onBack={back} />
@@ -581,15 +584,26 @@ function GrabTextView({ el }: { el: ImageElement }) {
                 {on === res.lines.length ? "Select none" : "Select all"}
               </button>
             </div>
+            {lowCount > 0 && (
+              <div className="flex items-center gap-2 text-[11px] text-neutral-500">
+                <span>{lowCount} low-confidence line{lowCount === 1 ? "" : "s"} unticked</span>
+                <button type="button" aria-pressed={!hideLow} data-grabtext-filter={hideLow ? "hidden" : "all"} onClick={() => setHideLow((v) => !v)} className="h-6 rounded-full border border-neutral-300 px-2 font-medium text-neutral-700 hover:bg-neutral-100">
+                  {hideLow ? "Show all" : "Hide low-confidence"}
+                </button>
+              </div>
+            )}
             <ul aria-label="Detected text" className="max-h-56 space-y-1 overflow-y-auto">
-              {res.lines.map((l, i) => (
-                <li key={i}>
-                  <label className="flex items-start gap-2 rounded-md px-1 py-1 text-sm hover:bg-neutral-50">
-                    <input type="checkbox" checked={l.on} onChange={() => toggleLine(i)} className="mt-0.5 h-4 w-4 accent-violet-600" />
-                    <span className="min-w-0 flex-1 break-words">{l.text.trim()}</span>
-                  </label>
-                </li>
-              ))}
+              {res.lines.map((l, i) =>
+                hideLow && l.lowConfidence ? null : (
+                  <li key={i} data-low-confidence={l.lowConfidence ? "" : undefined}>
+                    <label className="flex items-start gap-2 rounded-md px-1 py-1 text-sm hover:bg-neutral-50">
+                      <input type="checkbox" checked={l.on} onChange={() => toggleLine(i)} className="mt-0.5 h-4 w-4 accent-violet-600" />
+                      <span className={cx("min-w-0 flex-1 break-words", l.lowConfidence && "text-neutral-500")}>{l.text.trim()}</span>
+                      {l.lowConfidence && <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800">Low confidence</span>}
+                    </label>
+                  </li>
+                ),
+              )}
             </ul>
             <button type="button" disabled={!on || !!job.busy} onClick={convert} className="w-full rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
               Convert to editable text

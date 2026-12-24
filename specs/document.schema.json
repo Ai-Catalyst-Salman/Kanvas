@@ -182,7 +182,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -191,7 +233,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -224,6 +267,32 @@
                         },
                         "reverseExit": {
                           "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
                           "type": "boolean"
                         }
                       }
@@ -708,7 +777,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -717,7 +828,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -750,6 +862,32 @@
                         },
                         "reverseExit": {
                           "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
                           "type": "boolean"
                         }
                       }
@@ -1150,7 +1288,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -1159,7 +1339,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -1192,6 +1373,32 @@
                         },
                         "reverseExit": {
                           "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
                           "type": "boolean"
                         }
                       }
@@ -1567,7 +1774,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -1576,7 +1825,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -1609,6 +1859,32 @@
                         },
                         "reverseExit": {
                           "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
                           "type": "boolean"
                         }
                       }
@@ -1658,6 +1934,9 @@
                       "type": "boolean"
                     },
                     "flipY": {
+                      "type": "boolean"
+                    },
+                    "material3d": {
                       "type": "boolean"
                     }
                   },
@@ -1792,7 +2071,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -1801,7 +2122,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -1834,6 +2156,32 @@
                         },
                         "reverseExit": {
                           "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
                           "type": "boolean"
                         }
                       }
@@ -2027,7 +2375,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -2036,7 +2426,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -2070,6 +2461,32 @@
                         "reverseExit": {
                           "default": false,
                           "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
+                          "type": "boolean"
                         }
                       }
                     },
@@ -2096,7 +2513,8 @@
                         "star",
                         "polaroid",
                         "laptop",
-                        "phone"
+                        "phone",
+                        "custom"
                       ]
                     },
                     "image": {
@@ -2285,6 +2703,133 @@
                       "default": "#111827",
                       "type": "string",
                       "maxLength": 64
+                    },
+                    "frameShapeId": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "frameCategory": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "framePath": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 40000,
+                      "pattern": "^[MLHVCSQTAZmlhvcsqtaz0-9.,\\s-]+$"
+                    },
+                    "frameChrome": {
+                      "type": "object",
+                      "properties": {
+                        "hole": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            "w": {
+                              "type": "number",
+                              "minimum": 0.1,
+                              "maximum": 100
+                            },
+                            "h": {
+                              "type": "number",
+                              "minimum": 0.1,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y",
+                            "w",
+                            "h"
+                          ]
+                        },
+                        "under": {
+                          "default": [],
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "d": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 40000,
+                                "pattern": "^[MLHVCSQTAZmlhvcsqtaz0-9.,\\s-]+$"
+                              },
+                              "fill": {
+                                "type": "string",
+                                "maxLength": 64
+                              },
+                              "opacity": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              }
+                            },
+                            "required": [
+                              "d",
+                              "fill"
+                            ]
+                          }
+                        },
+                        "over": {
+                          "default": [],
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "d": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 40000,
+                                "pattern": "^[MLHVCSQTAZmlhvcsqtaz0-9.,\\s-]+$"
+                              },
+                              "fill": {
+                                "type": "string",
+                                "maxLength": 64
+                              },
+                              "opacity": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              }
+                            },
+                            "required": [
+                              "d",
+                              "fill"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "hole"
+                      ]
+                    },
+                    "mockupId": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "frameStrokeColor": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "frameStrokeWidth": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 40
+                    },
+                    "frameShadow": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2418,7 +2963,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -2427,7 +3014,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -2461,6 +3049,32 @@
                         "reverseExit": {
                           "default": false,
                           "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
+                          "type": "boolean"
                         }
                       }
                     },
@@ -2479,11 +3093,11 @@
                     },
                     "cells": {
                       "minItems": 1,
-                      "maxItems": 30,
+                      "maxItems": 100,
                       "type": "array",
                       "items": {
                         "minItems": 1,
-                        "maxItems": 20,
+                        "maxItems": 26,
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -2515,6 +3129,36 @@
                                 "center",
                                 "right"
                               ]
+                            },
+                            "fontFamily": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "fontSize": {
+                              "type": "number",
+                              "minimum": 4,
+                              "maximum": 400
+                            },
+                            "valign": {
+                              "type": "string",
+                              "enum": [
+                                "top",
+                                "middle",
+                                "bottom"
+                              ]
+                            },
+                            "format": {
+                              "type": "string",
+                              "enum": [
+                                "plain",
+                                "number",
+                                "integer",
+                                "percent",
+                                "currency_inr",
+                                "currency_usd",
+                                "date",
+                                "compact"
+                              ]
                             }
                           }
                         }
@@ -2522,7 +3166,7 @@
                     },
                     "colWidths": {
                       "minItems": 1,
-                      "maxItems": 20,
+                      "maxItems": 26,
                       "type": "array",
                       "items": {
                         "type": "number",
@@ -2531,7 +3175,7 @@
                     },
                     "rowHeights": {
                       "minItems": 1,
-                      "maxItems": 30,
+                      "maxItems": 100,
                       "type": "array",
                       "items": {
                         "type": "number",
@@ -2841,6 +3485,33 @@
                         "middle",
                         "bottom"
                       ]
+                    },
+                    "headerRow": {
+                      "type": "boolean"
+                    },
+                    "totalRow": {
+                      "type": "boolean"
+                    },
+                    "zebraColor": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "sheet": {
+                      "type": "object",
+                      "properties": {
+                        "showHeaders": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "frozenHeader": {
+                          "default": true,
+                          "type": "boolean"
+                        },
+                        "theme": {
+                          "type": "string",
+                          "maxLength": 40
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -2976,7 +3647,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -2985,7 +3698,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -3018,6 +3732,32 @@
                         },
                         "reverseExit": {
                           "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
                           "type": "boolean"
                         }
                       }
@@ -3066,6 +3806,29 @@
                             "type": "number",
                             "minimum": 0.001,
                             "maximum": 1
+                          },
+                          "poly": {
+                            "minItems": 3,
+                            "maxItems": 12,
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                }
+                              ],
+                              "items": false,
+                              "minItems": 2,
+                              "maxItems": 2
+                            }
                           }
                         },
                         "required": [
@@ -3281,6 +4044,15 @@
                       "default": "#e4e4e7",
                       "type": "string",
                       "maxLength": 64
+                    },
+                    "padding": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "gapColor": {
+                      "type": "string",
+                      "maxLength": 64
                     }
                   },
                   "required": [
@@ -3414,7 +4186,49 @@
                             "drift",
                             "tumble",
                             "typewriter",
-                            "ascend"
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
                           ]
                         },
                         "trigger": {
@@ -3423,7 +4237,8 @@
                           "enum": [
                             "both",
                             "enter",
-                            "exit"
+                            "exit",
+                            "emphasis"
                           ]
                         },
                         "speed": {
@@ -3456,6 +4271,32 @@
                         },
                         "reverseExit": {
                           "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
                           "type": "boolean"
                         }
                       }
@@ -3496,7 +4337,23 @@
                         "progress-bar",
                         "histogram",
                         "funnel",
-                        "radar"
+                        "radar",
+                        "bar-100",
+                        "lollipop",
+                        "line-step",
+                        "combo",
+                        "polar",
+                        "donut-nested",
+                        "gauge",
+                        "pictogram",
+                        "waterfall",
+                        "slope",
+                        "heatmap",
+                        "kpi",
+                        "stat-row",
+                        "bullet",
+                        "timeline",
+                        "split-share"
                       ]
                     },
                     "data": {
@@ -3677,6 +4534,45 @@
                       "default": "transparent",
                       "type": "string",
                       "maxLength": 64
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "legendPos": {
+                      "type": "string",
+                      "enum": [
+                        "top",
+                        "bottom",
+                        "right",
+                        "none"
+                      ]
+                    },
+                    "numberFormat": {
+                      "type": "string",
+                      "enum": [
+                        "plain",
+                        "percent",
+                        "currency_inr",
+                        "currency_usd",
+                        "compact"
+                      ]
+                    },
+                    "dataLabelMode": {
+                      "type": "string",
+                      "enum": [
+                        "value",
+                        "percent"
+                      ]
+                    },
+                    "strokeWidth": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 40
+                    },
+                    "centerLabel": {
+                      "type": "string",
+                      "maxLength": 80
                     }
                   },
                   "required": [
@@ -3687,6 +4583,403 @@
                     "height",
                     "type",
                     "data"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "width": {
+                      "type": "number",
+                      "minimum": 1
+                    },
+                    "height": {
+                      "type": "number",
+                      "minimum": 1
+                    },
+                    "rotation": {
+                      "default": 0,
+                      "type": "number"
+                    },
+                    "opacity": {
+                      "default": 1,
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "locked": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "lockAspect": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "shadow": {
+                      "default": {
+                        "kind": "none",
+                        "size": 50,
+                        "blur": 20,
+                        "angle": 62,
+                        "distance": 50,
+                        "intensity": 50,
+                        "color": "#000000"
+                      },
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "default": "none",
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "glow",
+                            "drop",
+                            "outline",
+                            "curved"
+                          ]
+                        },
+                        "size": {
+                          "default": 50,
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "blur": {
+                          "default": 20,
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "angle": {
+                          "default": 62,
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "distance": {
+                          "default": 50,
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "intensity": {
+                          "default": 50,
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "color": {
+                          "default": "#000000",
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      }
+                    },
+                    "animation": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "default": "none",
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "rise",
+                            "pan",
+                            "fade",
+                            "pop",
+                            "wipe",
+                            "blur",
+                            "breathe",
+                            "baseline",
+                            "drift",
+                            "tumble",
+                            "typewriter",
+                            "ascend",
+                            "tectonic",
+                            "neon",
+                            "scrapbook",
+                            "stomp",
+                            "block",
+                            "skate",
+                            "flip",
+                            "zoom-in",
+                            "zoom-out",
+                            "bounce",
+                            "elastic",
+                            "swing",
+                            "drop",
+                            "reveal",
+                            "skew-slide",
+                            "curtain",
+                            "shift",
+                            "merge",
+                            "burst",
+                            "roll",
+                            "clarify",
+                            "word-cascade",
+                            "photo-rise",
+                            "photo-pan",
+                            "photo-zoom",
+                            "ken-burns",
+                            "drift-zoom",
+                            "pulse",
+                            "heartbeat",
+                            "float",
+                            "wiggle",
+                            "jiggle",
+                            "shake",
+                            "spin",
+                            "flash",
+                            "glow-breathe",
+                            "fade-out",
+                            "sink-out",
+                            "slide-out",
+                            "pop-out",
+                            "zoom-out-exit",
+                            "blur-out"
+                          ]
+                        },
+                        "trigger": {
+                          "default": "both",
+                          "type": "string",
+                          "enum": [
+                            "both",
+                            "enter",
+                            "exit",
+                            "emphasis"
+                          ]
+                        },
+                        "speed": {
+                          "default": 0.8,
+                          "type": "number",
+                          "minimum": 0.25,
+                          "maximum": 2.5
+                        },
+                        "direction": {
+                          "default": "up",
+                          "type": "string",
+                          "enum": [
+                            "up",
+                            "down",
+                            "left",
+                            "right"
+                          ]
+                        },
+                        "delay": {
+                          "default": 0,
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 5
+                        },
+                        "order": {
+                          "default": 0,
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 99
+                        },
+                        "reverseExit": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "intensity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "easing": {
+                          "type": "string",
+                          "enum": [
+                            "smooth",
+                            "snappy",
+                            "bouncy",
+                            "linear"
+                          ]
+                        },
+                        "textMode": {
+                          "type": "string",
+                          "enum": [
+                            "element",
+                            "line",
+                            "word",
+                            "character"
+                          ]
+                        },
+                        "loop": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "link": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^(https?:\\/\\/|mailto:|tel:)"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "form"
+                    },
+                    "title": {
+                      "default": "",
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "subtitle": {
+                      "default": "",
+                      "type": "string",
+                      "maxLength": 400
+                    },
+                    "layout": {
+                      "default": "single",
+                      "type": "string",
+                      "enum": [
+                        "single",
+                        "two-col",
+                        "compact"
+                      ]
+                    },
+                    "accentColor": {
+                      "default": "#7c3aed",
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "surfaceColor": {
+                      "default": "#ffffff",
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "textColor": {
+                      "default": "#111827",
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "borderRadius": {
+                      "default": 16,
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 48
+                    },
+                    "spacing": {
+                      "default": 16,
+                      "type": "number",
+                      "minimum": 4,
+                      "maximum": 48
+                    },
+                    "submitLabel": {
+                      "default": "Submit",
+                      "type": "string",
+                      "maxLength": 60
+                    },
+                    "showNumbers": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "printLines": {
+                      "default": true,
+                      "type": "boolean"
+                    },
+                    "fontFamily": {
+                      "default": "Inter, system-ui, sans-serif",
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "fields": {
+                      "default": [],
+                      "maxItems": 40,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "heading",
+                              "short_text",
+                              "long_text",
+                              "email",
+                              "phone",
+                              "dropdown",
+                              "radio",
+                              "checkbox",
+                              "date",
+                              "rating_stars",
+                              "scale_1_10"
+                            ]
+                          },
+                          "label": {
+                            "default": "",
+                            "type": "string",
+                            "maxLength": 300
+                          },
+                          "placeholder": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "helper": {
+                            "type": "string",
+                            "maxLength": 300
+                          },
+                          "required": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "options": {
+                            "default": [],
+                            "maxItems": 20,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 120
+                            }
+                          },
+                          "maxRating": {
+                            "default": 5,
+                            "type": "integer",
+                            "minimum": 3,
+                            "maximum": 10
+                          },
+                          "width": {
+                            "default": "full",
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "half"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "type"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "x",
+                    "y",
+                    "width",
+                    "height",
+                    "type"
                   ]
                 }
               ]
@@ -3803,6 +5096,17 @@
                   "party",
                   "corporate",
                   "chill",
+                  "editorial",
+                  "minimal",
+                  "dynamic",
+                  "photo-reel",
+                  "energetic",
+                  "luxury",
+                  "wedding-classic",
+                  "bold-promo",
+                  "tech-keynote",
+                  "playful",
+                  "documentary",
                   "rise",
                   "pan",
                   "fade",
@@ -3821,7 +5125,8 @@
                 "enum": [
                   "both",
                   "enter",
-                  "exit"
+                  "exit",
+                  "emphasis"
                 ]
               }
             },
@@ -3843,7 +5148,16 @@
                   "color-wipe",
                   "line-wipe",
                   "flow",
-                  "stack"
+                  "stack",
+                  "push",
+                  "diagonal-wipe",
+                  "blinds",
+                  "split",
+                  "chop",
+                  "zoom",
+                  "rotate-reveal",
+                  "match-move",
+                  "lift"
                 ]
               },
               "duration": {

@@ -28,6 +28,16 @@ const MID_POSE: Partial<Record<TransitionInfo["kind"], React.CSSProperties>> = {
   "line-wipe": { clipPath: "inset(0% 0% 0% 50%)" },
   flow: { opacity: 0.6, transform: "scale(0.8)" },
   stack: { transform: "translateX(40%)", boxShadow: "-4px 0 6px rgba(0,0,0,.25)" },
+  // Batch 11
+  push: { transform: "translateX(50%)" },
+  "diagonal-wipe": { clipPath: "polygon(0% 0%, 100% 0%, 0% 100%)" },
+  blinds: { clipPath: "polygon(0% 0%, 100% 0%, 100% 10%, 0% 10%, 0% 33%, 100% 33%, 100% 43%, 0% 43%, 0% 66%, 100% 66%, 100% 76%, 0% 76%)" },
+  split: { clipPath: "inset(0% 25% 0% 25%)" },
+  chop: { clipPath: "inset(0% 0% 50% 0%)" },
+  zoom: { opacity: 0.6, transform: "scale(0.7)" },
+  "rotate-reveal": { opacity: 0.6, transform: "rotate(-10deg) scale(0.8)" },
+  lift: { opacity: 0.6, transform: "translateY(12%)" },
+  "match-move": { opacity: 0.6, transform: "translate(20%, -10%) scale(0.8)" },
 };
 const DIR_ICONS: Record<MotionDirectionName, React.ComponentType<{ size?: number }>> = { up: ArrowUp, down: ArrowDown, left: ArrowLeft, right: ArrowRight };
 
@@ -58,7 +68,7 @@ export function TransitionsPanel() {
                 <TransitionTile key={info.kind} info={info} on={kind === info.kind} onClick={() => setTransitionKind(page.id, info.kind)} />
               ))}
             </div>
-            {t && row.some((x) => x.kind === kind) && <Options pageId={page.id} t={t} />}
+            {t && row.some((x) => x.kind === kind) && <TransitionOptions pageId={page.id} t={t} />}
           </Fragment>
         ))}
       </div>
@@ -91,6 +101,7 @@ function TransitionTile({ info, on, onClick }: { info: TransitionInfo; on: boole
       type="button"
       aria-pressed={on}
       aria-label={info.label}
+      data-transition-tile={info.kind}
       onClick={onClick}
       onMouseEnter={start}
       onMouseLeave={stop}
@@ -117,7 +128,7 @@ function TransitionTile({ info, on, onClick }: { info: TransitionInfo; on: boole
   );
 }
 
-function Options({ pageId, t }: { pageId: string; t: PageTransition }) {
+export function TransitionOptions({ pageId, t }: { pageId: string; t: PageTransition }) {
   const info = transitionInfo(t.kind);
   return (
     <div role="group" aria-label={`${info.label} options`} className="-mx-4 space-y-3 bg-neutral-50 px-4 py-3">

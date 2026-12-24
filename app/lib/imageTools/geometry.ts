@@ -148,6 +148,8 @@ export interface OcrBox {
 export interface OcrLine {
   text: string;
   confidence: number;
+  /** Batch 10: confidence < 60 or no letters / digits (OCR noise such as "® |"): shown, but unticked by default. */
+  lowConfidence?: boolean;
   /** Source pixels. */
   bbox: OcrBox;
 }

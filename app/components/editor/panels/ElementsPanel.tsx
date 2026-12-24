@@ -13,6 +13,7 @@ import { ChartLibraryBody, ChartResults, chartHitCount } from "./ChartLibrary";
 import { GraphicCategories, StickerGrid } from "./GraphicsLibrary";
 import { CatalogGrid, CatalogTile } from "./elements/CatalogGrid";
 import { useThreeDLibrary } from "./elements/ThreeDTile";
+import { useModulePresets } from "./elements/ModuleTiles";
 import { useGraphicsLibrary } from "./elements/LibGraphicTile";
 import { IconGrid, useIconSearch } from "./IconPicker";
 import { PhotoGrid, StockIconResults, usePhotoSearch } from "./StockMedia";
@@ -90,11 +91,15 @@ export function ElementsPanel() {
   const lib = useGraphicsLibrary(searching).version;
   // Batch 7T: a landing search also covers the 3D pack.
   const lib3d = useThreeDLibrary(searching).version;
+  // Batch 10: and the Tables / Sheets / Forms catalogues.
+  const libMods = useModulePresets(searching).version;
   const hits = useMemo(() => {
     void lib;
     void lib3d;
+    void libMods;
     return searching ? searchCatalog({ query, filters }) : [];
-  }, [searching, query, filters, lib, lib3d]);
+  }, [searching, query, filters, lib, lib3d, libMods]);
+  const moduleHits = useMemo(() => (["tables", "sheets", "forms"] as const).map((c) => ({ c, items: hits.filter((h) => h.category === c && (h.kind === "sheet" || h.kind === "form" || (h.kind === "table" && h.chip !== "basic"))) })).filter((g) => g.items.length), [hits]);
   const threeDHits = useMemo(() => hits.filter((h) => h.kind === "model3d"), [hits]);
   const allGraphicHits = useMemo(() => hits.filter((h) => h.kind === "graphic" || h.kind === "libgraphic"), [hits]);
   const libHits = useMemo(() => hits.filter((h) => h.kind === "libgraphic"), [hits]);
@@ -176,7 +181,7 @@ export function ElementsPanel() {
     const none = (n: number, w: string) => (n ? null : <NoMatch what={w} query={what} />);
     switch (pill) {
       case "all": {
-        const total = graphicHits.length + libHits.length + threeDHits.length + stickerHits.length + photoCount + shapeHits.length + lineHits.length + frameHits.length + grids + charts + iconCount;
+        const total = moduleHits.length + graphicHits.length + libHits.length + threeDHits.length + stickerHits.length + photoCount + shapeHits.length + lineHits.length + frameHits.length + grids + charts + iconCount;
         body = (
           <>
             {networkNote}
@@ -235,6 +240,17 @@ export function ElementsPanel() {
             )}
             <GridsSection query={query} keep={keep} />
             <TablesSection query={query} keep={keep} />
+            {moduleHits.map(({ c, items }) => (
+              <Titled key={c} title={categoryById(c)!.label} onSeeAll={() => openCategory(c, { query })} seeAllLabel={`See all ${categoryById(c)!.label}`}>
+                <div className="grid grid-cols-3 gap-2" data-module-results={c}>
+                  {items.slice(0, 3).map((i) => (
+                    <div key={i.key} className={c === "forms" ? "aspect-[3/4]" : "aspect-[4/3]"}>
+                      <CatalogTile item={i} />
+                    </div>
+                  ))}
+                </div>
+              </Titled>
+            ))}
             {charts > 0 && (
               <Titled title="Charts" onSeeAll={() => setPill("charts")} seeAllLabel="See all charts">
                 <ChartResults query={query} limit={6} keep={keep} />

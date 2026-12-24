@@ -3,26 +3,29 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import { SHAPE_SECTIONS } from "@/lib/shapes";
-import { FRAME_MASKS } from "@/lib/frames";
-import { STICKERS } from "@/lib/graphics";
-import { PARENT_CATEGORIES, activeFilterCount, catalogItem, categoryById, isNested, parentOf, searchCatalog, type CategoryId, type ElementCategory } from "@/lib/elements";
+import { GLOSSY_3D_CHIP, PARENT_CATEGORIES, activeFilterCount, catalogItem, categoryById, isNested, parentOf, searchCatalog, type CategoryId, type ElementCategory } from "@/lib/elements";
 import { useElements } from "@/store/elements";
 import { RecentStrip, StarredStrip } from "./Strips";
 import { SectionTitle, cx } from "../../ui";
 import { ChartLibraryBody } from "../ChartLibrary";
-import { SeeAll, StickerGrid } from "../GraphicsLibrary";
+import { SeeAll } from "../GraphicsLibrary";
 import { IconGrid, useIconSearch } from "../IconPicker";
 import { PhotoGrid, StockIconResults, usePhotoSearch } from "../StockMedia";
-import { CatalogGrid, CatalogTile } from "./CatalogGrid";
+import { CatalogGrid, CatalogTile, ChunkedCatalogGrid } from "./CatalogGrid";
+import { AnimationsBody } from "./AnimationsBrowser";
+import { useLazyPack } from "./lazyHooks";
+import { animationPresetsPack, chartPresetsPack, framePacks, gridLayoutsPack, threeDPacks, type LazyPack } from "@/lib/lazyPacks";
 import { useThreeDLibrary, useThreeDVersion } from "./ThreeDTile";
 import { threeDManifest } from "@/lib/threeDLibrary";
+import { modulePresets } from "@/lib/moduleCatalog";
 import { CategoryIcon } from "./CategoryIcons";
 import { ElementsSearchBar } from "./SearchFilter";
-import { FrameTile, PillBar, Titled } from "./tiles";
+import { PillBar, Titled } from "./tiles";
 import { ShapesHome, ShapesSeeAll } from "./ShapesBrowser";
 import { GraphicsHome, GraphicsSeeAll, isGraphicSection } from "./GraphicsBrowser";
 import { useGraphicsLibrary, useGraphicsVersion } from "./LibGraphicTile";
-import { GraphicsStudio, PhotosStudio, PixabayGrid, usePixabayConfigured } from "./StudioShelves";
+import { Glossy3DAll, Glossy3DRow, GraphicsStudio, PhotosStudio, PixabayGrid, usePixabayConfigured } from "./StudioShelves";
+import { MODULE_ASPECT, ModuleHome, useModulePresets, useModulePresetsVersion } from "./ModuleTiles";
 import { DESIGNER_PREFIXES, pixabayColorFor } from "@/lib/pixabay";
 
 /**
@@ -32,10 +35,17 @@ import { DESIGNER_PREFIXES, pixabayColorFor } from "@/lib/pixabay";
  * 6C–6F show an honest "coming in Batch 6x" state (with whatever Easel
  * already has that fits) instead of dead clicks.
  *
- * Batch 6R: the 9 parents (landing icons) open with their own "Recently
+ * Batch 6R: the parents (landing icons) open with their own "Recently
  * used" / "Starred" rows and one "See all" section per nested category
- * (Graphics › 3D, Animations; Tables › Sheets, Forms; Frames › Mockups).
- * A nested drill-down goes back to its parent, a parent to the landing.
+ * (Graphics › Animations; Frames › Mockups). A nested drill-down goes back
+ * to its parent, a parent to the landing.
+ *
+ * Batch 10: 3D, Tables, Sheets and Forms are top-level modules with real
+ * catalogues (no nested placeholders).
+ *
+ * Batch 11: Animations is a top-level section (nothing nested in Graphics);
+ * 3D, Charts, Frames (+ Mockups, still nested), Grids and Animations load
+ * their expanded catalogues as lazy chunks and render chunked grids.
  */
 export function CategoryDrillDown({ id, onOpenIcons }: { id: CategoryId; onOpenIcons: () => void }) {
   const cat = categoryById(id)!;
@@ -56,8 +66,16 @@ export function CategoryDrillDown({ id, onOpenIcons }: { id: CategoryId; onOpenI
   const graphicSection = id === "graphics" && !like && isGraphicSection(nav.chip) ? nav.chip : undefined;
   // The graphics library (manifest) loads as soon as Graphics opens, so search, filters and "…" cover it.
   useGraphicsLibrary(id === "graphics");
-  // Batch 7T: the 3D pack index loads when 3D (or Graphics, which nests it) opens.
+  // Batch 7T: the 3D pack index loads when 3D (or Graphics, whose search covers it) opens.
   useThreeDLibrary(id === "3d" || id === "graphics");
+  // Batch 10: the Tables / Sheets / Forms catalogue chunk loads when one of them opens.
+  useModulePresets(id === "tables" || id === "sheets" || id === "forms");
+  // Batch 11: the expanded catalogues, each its own chunk, fetched when its section opens.
+  useLazyPack(animationPresetsPack, id === "animations");
+  useLazyPack(threeDPacks, id === "3d");
+  useLazyPack(framePacks, id === "frames" || id === "mockups");
+  useLazyPack(gridLayoutsPack, id === "grids");
+  useLazyPack(chartPresetsPack, id === "charts");
   if (shapeSection) return <ShapesSeeAll id={shapeSection.id} />;
   if (graphicSection) return <GraphicsSeeAll id={graphicSection} />;
 
@@ -105,11 +123,7 @@ export function CategoryDrillDown({ id, onOpenIcons }: { id: CategoryId; onOpenI
 }
 
 const NESTED_NOW: Partial<Record<CategoryId, string>> = {
-  "3d": "Available now: Business 3D Icon Pack",
-  animations: "Available now: 8 animated stickers",
-  sheets: "Today: editable tables and charts",
-  forms: "Today: tables for sign-up sheets",
-  mockups: "Available now: laptop and phone frames",
+  mockups: "Phones, laptops, browsers, prints, merch and signage",
 };
 
 /**
@@ -147,7 +161,21 @@ function ReadyBody({ cat, chip, query, like, filtered, onOpenIcons }: { cat: Ele
   const browsing = chip === "all" && !query.trim() && !like && !filtered;
 
   if (cat.id === "photos") return <PhotosBody chip={chip} query={query} filtered={filtered} />;
+  // Batch 11: Animations has its own browser (apply, not insert).
+  if (cat.id === "animations") return <AnimationsBody chip={chip} query={query} />;
   if (browsing && cat.id === "3d") return <ThreeDHome />;
+  if (browsing && (cat.id === "frames" || cat.id === "grids")) return <PackHome cat={cat} />;
+  // Batch 10: 3D Glossy (Iconify 3D set) has its own "See all"; a 3D search also asks that set.
+  if (cat.id === "3d" && chip === GLOSSY_3D_CHIP) return <Glossy3DAll />;
+  if (cat.id === "3d" && chip === "all" && query.trim() && !like) {
+    return (
+      <>
+        <CatalogResults cat={cat} chip={chip} query={query} like={like} filters={filters} />
+        <StockIconResults query={query} limit={24} prefixes={["fluent-emoji", "noto"]} title="3D Glossy graphics" region="3D Glossy graphics" />
+      </>
+    );
+  }
+  if (browsing && (cat.id === "tables" || cat.id === "sheets" || cat.id === "forms")) return <ModuleHome id={cat.id} renderTile={(it) => <CatalogTile item={it} />} />;
   if (cat.id === "graphics" && chip === "icons") return <IconsBody query={query} onOpenIcons={onOpenIcons} />;
 
   if (browsing && cat.id === "shapes") return <ShapesHome />;
@@ -177,7 +205,8 @@ function ReadyBody({ cat, chip, query, like, filtered, onOpenIcons }: { cat: Ele
       </>
     );
   }
-  // Charts browse and search use the full library (8 categories, Start with data, one tile per chart type).
+  // Charts browse and search use the full library (8 categories, Start with data, one tile per chart type);
+  // Batch 11: the 42 ready-made presets live under the 6 chips (chunked grids) and in Elements search.
   if (cat.id === "charts" && chip === "all" && !like && !filtered) return <ChartLibraryBody query={query} />;
 
   return <CatalogResults cat={cat} chip={chip} query={query} like={like} filters={filters} />;
@@ -205,6 +234,7 @@ function ThreeDHome() {
         </div>
       </section>
     );
+  const open = (chip: string) => useElements.getState().setChip(chip);
   return (
     <>
       {packs.map((p) => {
@@ -222,6 +252,82 @@ function ThreeDHome() {
           </Titled>
         );
       })}
+      <ProceduralThreeD />
+      <div data-3d-glossy="">
+        <Glossy3DRow onSeeAll={() => open(GLOSSY_3D_CHIP)} />
+      </div>
+    </>
+  );
+}
+
+/** Batch 11: the 7 procedural 3D packs (lazy chunks): two rows each + "See all". */
+function ProceduralThreeD() {
+  const { ready, failed, version } = useLazyPack(threeDPacks);
+  const packs = useMemo(() => {
+    void version;
+    return threeDPacks.get()?.packs ?? [];
+  }, [version]);
+  if (failed) return <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">The 3D packs couldn&apos;t load. Check your connection and reopen 3D.</p>;
+  if (!ready) return <ReservedRows label="Loading 3D packs" />;
+  return (
+    <>
+      {packs.map((p) => {
+        const items = searchCatalog({ category: "3d", chip: p.id });
+        return (
+          <Titled key={p.id} title={p.title} onSeeAll={() => useElements.getState().setChip(p.id)} seeAllLabel={`See all ${p.title}`}>
+            <p className="-mt-1 mb-2 text-xs text-neutral-500">{p.items.length} 3D graphics · one-click tint in the toolbar</p>
+            <div role="list" aria-label={p.title} className="grid grid-cols-3 gap-2" data-3d-pack={p.id} data-3d-procedural={p.id}>
+              {items.slice(0, 6).map((it) => (
+                <div role="listitem" key={it.key} className="aspect-square" data-catalog-item={it.key}>
+                  <CatalogTile item={it} />
+                </div>
+              ))}
+            </div>
+          </Titled>
+        );
+      })}
+    </>
+  );
+}
+
+function ReservedRows({ label, aspect = "aspect-square" }: { label: string; aspect?: string }) {
+  return (
+    <section aria-label={label} aria-busy className="space-y-2">
+      <div className="h-5 w-40 rounded bg-neutral-100" />
+      <div className="grid grid-cols-3 gap-2">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className={`${aspect} rounded-lg bg-neutral-50`} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Batch 11: Frames / Grids / Charts browse view: one section per chip (two rows + "See all"). */
+function PackHome({ cat }: { cat: ElementCategory }) {
+  const pack = (cat.id === "frames" ? framePacks : cat.id === "grids" ? gridLayoutsPack : chartPresetsPack) as LazyPack<unknown>;
+  const { ready, failed, version } = useLazyPack(pack);
+  const sections = useMemo(() => {
+    void version;
+    // Mockups keeps its nested card (Frames › Mockups, below); its chip lists the tiles.
+    return cat.chips.filter((c) => c.id !== "mockups").map((c) => ({ chip: c, items: searchCatalog({ category: cat.id, chip: c.id }) }));
+  }, [cat, version]);
+  if (failed) return <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{cat.label} couldn&apos;t load. Check your connection and reopen {cat.label}.</p>;
+  if (!ready) return <ReservedRows label={`Loading ${cat.label.toLowerCase()}`} aspect={MODULE_ASPECT[cat.id] ?? "aspect-square"} />;
+  return (
+    <>
+      {sections.map(({ chip, items }) => (
+        <Titled key={chip.id} title={chip.label} onSeeAll={() => useElements.getState().setChip(chip.id)} seeAllLabel={`See all ${chip.label}`}>
+          <p className="-mt-1 mb-2 text-xs text-neutral-500">{items.length} {cat.id === "charts" ? "charts" : cat.id === "grids" ? "layouts" : chip.id === "mockups" ? "mockups" : "frames"}</p>
+          <div role="list" aria-label={`${chip.label} ${cat.id === "charts" ? "charts" : cat.label.toLowerCase()}`} className="grid grid-cols-3 gap-2" data-pack-section={chip.id}>
+            {items.slice(0, 6).map((it) => (
+              <div role="listitem" key={it.key} className="aspect-square" data-catalog-item={it.key}>
+                <CatalogTile item={it} />
+              </div>
+            ))}
+          </div>
+        </Titled>
+      ))}
     </>
   );
 }
@@ -229,11 +335,19 @@ function ThreeDHome() {
 function CatalogResults({ cat, chip, query, like, filters }: { cat: ElementCategory; chip: string; query: string; like: string | null; filters: ReturnType<typeof useElements.getState>["filters"] }) {
   const lib = useGraphicsVersion();
   const d3 = useThreeDVersion();
+  const mods = useModulePresetsVersion();
+  // Batch 11: rebuild when a lazy catalogue lands.
+  const v11 = [useLazyPack(animationPresetsPack, false).version, useLazyPack(threeDPacks, false).version, useLazyPack(framePacks, false).version, useLazyPack(gridLayoutsPack, false).version, useLazyPack(chartPresetsPack, false).version].join(".");
   const items = useMemo(() => {
     void lib;
     void d3;
+    void mods;
+    void v11;
     return searchCatalog({ category: cat.id, chip, query, like, filters });
-  }, [cat.id, chip, query, like, filters, lib, d3]);
+  }, [cat.id, chip, query, like, filters, lib, d3, mods, v11]);
+  const aspect = MODULE_ASPECT[cat.id];
+  // Batch 10: while the Tables / Sheets / Forms chunk loads, keep the grid's box (no "no results" flash).
+  if (aspect && !modulePresets()) return <div aria-busy aria-label={`Loading ${cat.label.toLowerCase()}`} className="grid grid-cols-3 gap-2">{Array.from({ length: 6 }, (_, i) => <div key={i} className={`${aspect} rounded-lg bg-neutral-50`} />)}</div>;
   const sig = `${cat.id}|${chip}|${query}|${like}|${JSON.stringify(filters)}|${items.length}`;
   const chipLabel = cat.chips.find((c) => c.id === chip)?.label;
   if (!items.length) return <EmptyResults what={chipLabel ?? cat.label} query={query} />;
@@ -242,10 +356,17 @@ function CatalogResults({ cat, chip, query, like, filters }: { cat: ElementCateg
       <SectionTitle>
         {chipLabel ?? (like ? "Similar" : query.trim() ? "Results" : `All ${cat.label.toLowerCase()}`)} <span className="font-normal text-neutral-500">· {items.length}</span>
       </SectionTitle>
-      <CatalogGrid key={sig} items={items} label={`${cat.label} results`} />
+      {CHUNKED.has(cat.id) ? (
+        <ChunkedCatalogGrid key={sig} items={items} label={`${cat.label} results`} aspect={aspect} />
+      ) : (
+        <CatalogGrid key={sig} items={items} label={`${cat.label} results`} aspect={aspect} />
+      )}
     </section>
   );
 }
+
+/** Batch 11: the large lazy catalogues render 36 tiles + "Load more". */
+const CHUNKED = new Set<CategoryId>(["3d", "frames", "mockups", "grids", "charts", "animations"]);
 
 function EmptyResults({ what, query }: { what: string; query: string }) {
   const count = useElements((s) => activeFilterCount(s.filters));
@@ -343,15 +464,9 @@ function PlannedCategory({ cat }: { cat: ElementCategory }) {
   const related: { label: string; go: () => void }[] =
     cat.id === "videos"
       ? [{ label: "Browse photos", go: () => st.openCategory("photos") }, { label: "Animated stickers", go: () => st.openCategory("graphics", { chip: "stickers" }) }]
-      : cat.id === "3d"
-        ? [{ label: "Browse shapes", go: () => st.openCategory("shapes") }]
-        : cat.id === "forms"
-          ? [{ label: "Browse tables", go: () => st.openCategory("tables") }]
-          : cat.id === "sheets"
-            ? [{ label: "Browse tables", go: () => st.openCategory("tables") }, { label: "Browse charts", go: () => st.openCategory("charts") }]
-            : cat.id === "audio"
-              ? [{ label: "Animated stickers", go: () => st.openCategory("graphics", { chip: "stickers" }) }]
-              : [];
+      : cat.id === "audio"
+        ? [{ label: "Animated stickers", go: () => st.openCategory("graphics", { chip: "stickers" }) }]
+        : [];
   return (
     <>
       <section aria-label={`${cat.label} coming soon`} data-placeholder={cat.id} className="flex flex-col items-center rounded-2xl border border-neutral-200 bg-gradient-to-b from-neutral-50 to-white px-4 py-6 text-center">
@@ -373,22 +488,6 @@ function PlannedCategory({ cat }: { cat: ElementCategory }) {
           </div>
         )}
       </section>
-      {cat.id === "animations" && (
-        <Titled title="Available now: animated stickers">
-          <p className="mb-2 text-xs text-neutral-500">These play their animation in Present, view-only links and GIF export.</p>
-          <StickerGrid items={STICKERS} />
-        </Titled>
-      )}
-      {cat.id === "mockups" && (
-        <Titled title="Available now: device frames">
-          <p className="mb-2 text-xs text-neutral-500">Drop a design export or photo into a laptop or phone frame.</p>
-          <div className="grid grid-cols-3 gap-2">
-            {FRAME_MASKS.filter((f) => f.mask === "laptop" || f.mask === "phone").map((f) => (
-              <FrameTile key={f.mask} mask={f.mask} label={f.label} large />
-            ))}
-          </div>
-        </Titled>
-      )}
     </>
   );
 }

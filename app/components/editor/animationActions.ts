@@ -1,6 +1,6 @@
 import type { AnimationKindName, AnimationTriggerName, EditorElement, ElementAnimation, Page, PageAnimationStyleName, PageTransition, TransitionKindName } from "@/lib/schema";
 import { getActivePage, useEditor } from "@/store/editor";
-import { animationInfo, defaultDirection, makeAnimation, makeTransition, stripAnimation, withPageStyle } from "@/lib/animation";
+import { animationInfo, defaultDirection, makeAnimation, makeTransition, stripAnimation, withPageCombo, withPageStyle } from "@/lib/animation";
 
 /**
  * Batch 4C document edits. Each call is exactly one undo step; slider edits
@@ -17,8 +17,42 @@ export function setElementAnimation(ids: string[], kind: Exclude<AnimationKindNa
     const prev = e.animation;
     const dirs = animationInfo(kind)?.directions ?? [];
     const direction = prev && dirs.includes(prev.direction) ? prev.direction : defaultDirection(kind);
-    return { animation: makeAnimation(kind, prev ? { ...prev, direction } : { direction }) };
+    // Batch 11: emphasis / exit presets bring their own trigger; leaving one goes back to "both".
+    const own = animationInfo(kind)?.trigger;
+    const prevOwn = prev ? animationInfo(prev.kind)?.trigger : undefined;
+    const trigger = own ?? (prev && prevOwn && prev.trigger === prevOwn ? "both" : prev?.trigger);
+    return { animation: makeAnimation(kind, prev ? { ...prev, direction, ...(trigger ? { trigger } : {}) } : { direction }) };
   });
+}
+
+/** Batch 11: one preset on every element of the active page (one step). */
+export function applyAnimationToPage(kind: Exclude<AnimationKindName, "none">) {
+  const page = getActivePage();
+  if (!page.elements.length) return;
+  setElementAnimation(page.elements.map((e) => e.id), kind);
+}
+
+/** Batch 11: a one-click page combination (animations + transition) on the active page, or every page. One step. */
+export function applyPageCombo(comboId: PageAnimationStyleName, allPages = false) {
+  // The last page never carries a transition (nothing follows it), as "Apply between all pages" already does.
+  const combo = (p: Page, last: boolean) => {
+    const next = withPageCombo(p, comboId, p.animation?.trigger ?? "both");
+    return last ? withTransition(next, null) : next;
+  };
+  if (allPages) {
+    st().editPages((p, i, all) => combo(p, i === all.length - 1));
+    return;
+  }
+  const page = getActivePage();
+  const pages = st().doc.pages;
+  st().editPage(page.id, (p) => combo(p, pages[pages.length - 1]?.id === p.id));
+}
+
+/** Batch 11: remove every animation (and transition) from the active page or all pages. One step. */
+export function clearAnimations(allPages = false) {
+  const clean = (p: Page): Page => withTransition(withPageStyle(p, null), null);
+  if (allPages) st().editPages(clean);
+  else st().editPage(getActivePage().id, clean);
 }
 
 /** Change timing / trigger / direction fields of existing animations. */
