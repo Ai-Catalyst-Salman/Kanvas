@@ -44,3 +44,6 @@ next-env.d.ts
 
 # Batch 7T: Figma importer API cache (raw Figma JSON, never the token)
 /.figma-cache/
+
+# Batch 9: OCR assets copied from node_modules at build time (scripts/copy-ocr-assets.mjs)
+/public/ocr/

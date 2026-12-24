@@ -54,3 +54,19 @@ input[type="number"]::-webkit-inner-spin-button {
   background-color: rgba(249, 115, 22, 0.75);
   color: #ffffff;
 }
+
+/*
+ * Batch 9: the selection toolbar stays on one row from 1280 to 1440 px (with or
+ * without a side panel). When the stage is narrower than the full labelled
+ * toolbar, text buttons (Replace, BG Remover, Eraser, Animate, Style) show their
+ * icon only; their accessible names and tooltips are unchanged.
+ */
+.easel-tb-host {
+  container-type: inline-size;
+  container-name: seltb;
+}
+@container seltb (max-width: 1072px) {
+  .easel-tb-label {
+    display: none;
+  }
+}

@@ -24,6 +24,8 @@ export type DriveDialog =
   | { kind: "move"; fileId: string; name: string; isFolder?: boolean; fromFolderId?: string | null }
   /** Batch 5B: rename the design kept in this browser (signed out / offline Home card). */
   | { kind: "renameLocal"; name: string }
+  /** Batch 8: choose the Drive folder the open design is saved in (File › Save to folder…). */
+  | { kind: "saveTo" }
   | null;
 
 export interface DriveState {
@@ -37,8 +39,12 @@ export interface DriveState {
 
   /** Drive file the open design is saved to (null = not saved to Drive yet). */
   fileId: string | null;
-  /** Folder that holds it. */
+  /** Folder that holds it (Batch 8: or the folder the next save goes to). */
   folderId: string | null;
+  /** Batch 8: that folder's name ("Saved to <name>"). */
+  folderName: string | null;
+  /** Batch 8: the Drive session ended while editing (401 / revoked): show "Session expired — Re-authenticate". */
+  sessionLost: boolean;
   rootId: string | null;
   sync: SyncStatus;
   syncError: string | null;
@@ -62,6 +68,8 @@ export const useDrive = create<DriveState>()((set) => ({
   domain: null,
   fileId: null,
   folderId: null,
+  folderName: null,
+  sessionLost: false,
   rootId: null,
   sync: "local",
   syncError: null,

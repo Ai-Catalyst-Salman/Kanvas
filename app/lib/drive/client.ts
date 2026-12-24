@@ -1,4 +1,5 @@
 import { DRIVE_API, DRIVE_UPLOAD_API, FOLDER_MIME } from "./config";
+import { driveQueryLiteral } from "../security";
 
 /**
  * Batch 5: a small, dependency-free Google Drive v3 REST client.
@@ -65,10 +66,23 @@ export interface DriveClientOptions {
   /** Backoff sleep (tests pass a no-op). */
   sleep?: (ms: number) => Promise<void>;
   retries?: number;
+  /** Batch 8: aborts every in-flight request (sign-out). An aborted request fails as `auth`. */
+  signal?: () => AbortSignal | undefined;
 }
 
-/** Quote a value for a Drive `q` expression. */
-export const qs = (v: string) => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+/** Quote a value for a Drive `q` expression (Batch 8: one tested escaper, lib/security escapeDriveQuery). */
+export const qs = (v: string) => driveQueryLiteral(v);
+
+/**
+ * Batch 8: nothing is ever created without an explicit parent (no implicit
+ * "My Drive" root uploads). Easel's own top folder is created with the
+ * explicit parent "root"; everything else lives inside it or in a folder
+ * the user picked.
+ */
+function requireParents(parents: string[] | undefined): string[] {
+  if (!parents?.length || parents.some((p) => typeof p !== "string" || !p)) throw new DriveError("invalid", "Refusing to create a Drive file without a parent folder.");
+  return parents;
+}
 
 /** Human message per error kind (used by every Drive UI). */
 export function describeDriveError(e: unknown): string {
@@ -129,9 +143,12 @@ export class DriveClient {
       const headers: Record<string, string> = { ...o.headers };
       if (token) headers.Authorization = `Bearer ${token}`;
       let res: Response;
+      const signal = this.opts.signal?.();
+      if (signal?.aborted) throw new DriveError("auth", "Signed out of Google Drive.", 401);
       try {
-        res = await f(this.url(path, !!o.upload, o.query, !token), { method, headers, body: o.body });
+        res = await f(this.url(path, !!o.upload, o.query, !token), signal ? { method, headers, body: o.body, signal } : { method, headers, body: o.body });
       } catch {
+        if (signal?.aborted) throw new DriveError("auth", "Signed out of Google Drive.", 401);
         throw new DriveError("offline", "Could not reach Google Drive.");
       }
       if (res.ok) {
@@ -188,16 +205,18 @@ export class DriveClient {
     return this.request<Response>("GET", `/files/${enc(id)}`, { query: { alt: "media" }, raw: true });
   }
 
-  createFolder(name: string, parent: string | null, appProperties: Record<string, string>) {
+  async createFolder(name: string, parent: string, appProperties: Record<string, string>) {
+    const parents = requireParents([parent]);
     return this.request<DriveFile>("POST", "/files", {
       query: { fields: FILE_FIELDS },
       headers: { "Content-Type": "application/json; charset=UTF-8" },
-      body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: parent ? [parent] : undefined, appProperties }),
+      body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents, appProperties }),
     });
   }
 
   /** Create a file with content (multipart upload). */
-  createFile(meta: Partial<DriveFile> & { contentHints?: unknown }, content: Blob | string, mime: string) {
+  async createFile(meta: Partial<DriveFile> & { contentHints?: unknown }, content: Blob | string, mime: string) {
+    requireParents(meta.parents);
     const { body, type } = multipart(meta, content, mime);
     return this.request<DriveFile>("POST", "/files", { upload: true, query: { uploadType: "multipart", fields: FILE_FIELDS }, headers: { "Content-Type": type }, body });
   }

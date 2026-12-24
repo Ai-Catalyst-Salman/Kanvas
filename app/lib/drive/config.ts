@@ -40,11 +40,14 @@ export const EXPORT_MIME = {
   pdf: "application/pdf",
   png: "image/png",
   jpg: "image/jpeg",
+  svg: "image/svg+xml",
   zip: "application/zip",
 } as const;
 export type DriveExportKind = keyof typeof EXPORT_MIME;
 /** Drive's own page for a file (opens the PPTX in Slides / the PDF in the viewer). */
 export const driveFileUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+/** Batch 8: Drive's page for a folder ("Open folder" after a save / export). "root" = My Drive. */
+export const driveFolderUrl = (id: string) => (id === "root" ? "https://drive.google.com/drive/my-drive" : `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`);
 
 /** Batch 7T: saved / brand templates live in `Easel Designs/.easel/templates/` (created on first save). */
 export const TEMPLATES_FOLDER_NAME = "templates";

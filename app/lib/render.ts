@@ -290,6 +290,18 @@ export async function renderElementToCanvas(el: EditorElement, pad: number, scal
   return renderPageToCanvas(page, w, h, { scale });
 }
 
+/**
+ * Batch 8: Download selection. A tight canvas around just the selected element(s), at `scale`
+ * (never a small picture on a full-size blank page). One element is drawn unrotated at exactly
+ * width × height × scale; several keep their rotation inside their joint bounds.
+ */
+export async function renderSelectionToCanvas(els: EditorElement[], scale = 2): Promise<HTMLCanvasElement> {
+  const { selectionPage } = await import("./exportFormats");
+  const sel = selectionPage(els);
+  if (!sel) throw new Error("Nothing selected.");
+  return renderPageToCanvas(sel.page, sel.width, sel.height, { scale });
+}
+
 /** A page's background alone (for slide backgrounds that are not a plain colour). */
 export function renderBackgroundToCanvas(page: Page, width: number, height: number, scale = 1): Promise<HTMLCanvasElement> {
   return renderPageToCanvas({ ...page, elements: [] }, width, height, { scale });

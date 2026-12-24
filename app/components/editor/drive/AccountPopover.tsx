@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Cloud, CloudOff, Copy, FolderOpen, Home, Link2, Loader2, LogOut, RefreshCw, User, Users } from "lucide-react";
 import { useDrive } from "@/store/drive";
 import { showToast } from "@/store/app";
@@ -55,6 +56,7 @@ const row = "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left te
  * state, Copy email / Copy view-only link (toasts), Reconnect, Sign out.
  */
 export function AccountPopover({ onClose, className, onNavigate }: { onClose: () => void; className?: string; onNavigate?: { label: string; run: () => void; icon: "home" | "projects" } }) {
+  const router = useRouter();
   const status = useDrive((s) => s.status);
   const sync = useDrive((s) => s.sync);
   const user = useDrive((s) => s.user);
@@ -150,8 +152,10 @@ export function AccountPopover({ onClose, className, onNavigate }: { onClose: ()
             type="button"
             className={cx(row, "text-red-700 hover:bg-red-50")}
             onClick={() => {
+              // Batch 8: a failing Drive save is confirmed first (the design stays in this browser either way).
+              if (useDrive.getState().sync === "error" && !confirm("Your latest changes aren't saved to Google Drive. They stay in this browser. Sign out anyway?")) return;
               onClose();
-              void signOut();
+              void signOut().then((r) => router.push(r.saved ? "/login?signedOut=1" : "/login?signedOut=1&unsaved=1"));
             }}
           >
             <LogOut size={15} /> Sign out

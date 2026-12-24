@@ -1,5 +1,6 @@
 "use client";
 
+import { isPixabayUrl, resolvePixabayUrls } from "@/lib/pixabay";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useActivePage, useEditor, getActivePage } from "@/store/editor";
@@ -25,6 +26,11 @@ import { sanitizeSvg } from "@/lib/sanitize";
 import { FONT_PAIRINGS, loadFont } from "@/lib/fonts";
 import { DrawLayer } from "./DrawLayer";
 import { CommentMarkers, CopyStyleChip, GuidesLayer, MarginBleed, RULER, Rulers } from "./CanvasOverlays";
+import dynamic from "next/dynamic";
+import { useImageTools } from "@/store/imageTools";
+
+/** Batch 9: Magic Eraser / Grab Text overlay, loaded only while one of those tools is open. */
+const ImageToolOverlay = dynamic(() => import("./tools/ImageToolOverlay"), { ssr: false });
 
 export const DND_MIME = "application/x-easel-insert+json";
 
@@ -45,7 +51,18 @@ export type InsertPayload =
       /** Batch 6B: tint for single-colour icons (the Graphics colour filter). */
       color?: string;
     }
-  | { kind: "image"; src: string; width: number; height: number; name?: string; credit?: MediaCredit }
+  | {
+      kind: "image";
+      src: string;
+      width: number;
+      height: number;
+      name?: string;
+      credit?: MediaCredit;
+      /** Batch 8: full-resolution Pixabay source(s) for a drag preview (the tile is 340 px); fetched before placing. */
+      hiRes?: string[];
+      /** Batch 8: keep alpha when materializing hiRes (illustrations / vectors). */
+      alpha?: boolean;
+    }
   | { kind: "frame"; mask: FrameMaskKind }
   | { kind: "table"; preset: string }
   | { kind: "grid"; layout: string }
@@ -124,6 +141,21 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
       return;
     }
     case "image": {
+      // Batch 8: a dragged Pixabay tile carries its full-size URLs: place the full image, not the 340 px preview.
+      if (payload.hiRes?.length) {
+        const urls = payload.hiRes.filter((u) => typeof u === "string" && isPixabayUrl(u)).slice(0, 2);
+        const { hiRes: _drop, alpha, ...rest } = payload;
+        void _drop;
+        if (urls.length) {
+          try {
+            const full = await resolvePixabayUrls(urls, { alpha: !!alpha });
+            return insertPayloadAt({ ...rest, ...full }, cx, cy, opts);
+          } catch {
+            /* offline / blocked: fall back to the preview snapshot */
+          }
+        }
+        return insertPayloadAt(rest, cx, cy, opts);
+      }
       if (!isImageSrcAllowed(payload.src)) return;
       // Payloads can come from drag & drop data: keep only a valid credit.
       const credit: MediaCredit | undefined = payload.credit ? MediaCreditSchema.safeParse(payload.credit).data : undefined;
@@ -161,6 +193,7 @@ export function Stage() {
   const pageIndex = useEditor((s) => s.doc.pages.findIndex((p) => p.id === s.activePageId));
   const showRulers = useEditor((s) => s.view.rulers);
   const painting = useEditor((s) => s.styleSource !== null);
+  const toolOverlay = useImageTools((s) => s.view === "eraser" || s.view === "grabtext");
   const wrapRef = useRef<HTMLDivElement>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -561,6 +594,7 @@ export function Stage() {
             {!drawing && !cropping && !painting && <SelectionOverlay zoom={zoom} toPage={toPage} />}
             {!drawing && !cropping && <CommentMarkers zoom={zoom} />}
             {cropping && <CropOverlay zoom={zoom} />}
+            {toolOverlay && !drawing && !cropping && <ImageToolOverlay zoom={zoom} />}
             {drawing && <DrawLayer zoom={zoom} width={size.width} height={size.height} toPage={toPage} />}
             {marquee && (
               <div

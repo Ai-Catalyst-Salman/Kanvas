@@ -152,7 +152,8 @@ function PixabayTile({ hit, kind, onError, fill }: { hit: PixabayHit; kind: "gra
       onDragStart={(e) => {
         const snap = snapshot(img.current, alpha);
         if (!snap) return e.preventDefault();
-        e.dataTransfer.setData(DND_MIME, JSON.stringify({ kind: "image", ...snap, name: label, credit } satisfies InsertPayload));
+        // Batch 8: the snapshot is only the fallback; the drop places the full-resolution image.
+        e.dataTransfer.setData(DND_MIME, JSON.stringify({ kind: "image", ...snap, name: label, credit, hiRes: [hit.largeImageURL, hit.webformatURL].filter(Boolean), alpha } satisfies InsertPayload));
         e.dataTransfer.effectAllowed = "copy";
       }}
       onClick={() => void use()}

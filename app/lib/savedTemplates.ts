@@ -1,4 +1,4 @@
-import * as z from "zod";
+import { z } from "./zod";
 import { DocumentSchema, type EditorDocument, type Page } from "./schema";
 import { sanitizeElements } from "./io";
 

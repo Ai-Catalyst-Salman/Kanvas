@@ -3,6 +3,7 @@ import { SCHEMA_VERSION } from "../schema";
 import { parseDocument, serializeDocument } from "../io";
 import { TEMPLATE_FILE_MIME, parseSavedTemplate, serializeSavedTemplate, type SavedTemplate } from "../savedTemplates";
 import { DriveClient, DriveError, qs, type DriveFile } from "./client";
+import { sanitizeFilename } from "../security";
 import {
   DESIGN_MIME,
   EXPORT_MIME,
@@ -41,6 +42,11 @@ import {
 export const MAX_TITLE = 200;
 export const UNTITLED = "Untitled design";
 
+/** Drive's alias for the top of "My Drive" (used as an explicit parent). */
+export const MY_DRIVE = "root";
+/** Easel's internal folders: never offered as a save destination. */
+const HIDDEN_ROLES = new Set(["system", "uploads", "templates"]);
+
 export const designName = (title: string) => title.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, MAX_TITLE) || UNTITLED;
 
 export interface DesignListing {
@@ -78,12 +84,13 @@ export class DriveRepo {
   // ---------------------------------------------------------------- folders
 
   /** Locate (by appProperties) or create one of Easel's own folders. Cached per session. */
-  private ensure(r: "root" | "uploads" | "system" | "templates", name: string, parent: () => Promise<string | null>): Promise<string> {
+  private ensure(r: "root" | "uploads" | "system" | "templates", name: string, parent: () => Promise<string>): Promise<string> {
     const hit = this.folders.get(r);
     if (hit) return hit;
     const p = (async () => {
       const parentId = await parent();
-      const scope = parentId ? ` and ${qs(parentId)} in parents` : "";
+      // "Easel Designs" is found wherever the user moved it; Easel's own sub-folders inside it.
+      const scope = r === "root" ? "" : ` and ${qs(parentId)} in parents`;
       const found = await this.client.list(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role(r)}${scope}`, { orderBy: "createdTime", pageSize: 10 });
       if (found.files?.length) return found.files[0].id;
       return (await this.client.createFolder(name, parentId, { easel: r })).id;
@@ -93,8 +100,9 @@ export class DriveRepo {
     return p;
   }
 
+  /** Batch 8: created with the explicit parent "root" (My Drive); never an unparented create. */
   ensureRoot() {
-    return this.ensure("root", ROOT_FOLDER_NAME, async () => null);
+    return this.ensure("root", ROOT_FOLDER_NAME, async () => MY_DRIVE);
   }
   ensureUploads() {
     return this.ensure("uploads", UPLOADS_FOLDER_NAME, () => this.ensureRoot());
@@ -113,8 +121,23 @@ export class DriveRepo {
   }
 
   async createFolder(name: string, parentId: string): Promise<DriveFile> {
-    const n = designName(name).slice(0, 120);
-    return this.client.createFolder(n === UNTITLED ? "New folder" : n, parentId, { easel: "folder" });
+    // Batch 8: folder names are sanitized (no path separators, control or reserved characters).
+    return this.client.createFolder(sanitizeFilename(name, "New folder", 120), parentId, { easel: "folder" });
+  }
+
+  /**
+   * Batch 8 (folder picker): folders directly inside `parentId` ("root" = My Drive) that the
+   * user can save into. With `drive.file`, Drive lists only folders Easel created or was
+   * given; Easel's own system / Uploads / templates folders are hidden.
+   */
+  async listSubfolders(parentId: string): Promise<DriveFile[]> {
+    const files = await this.client.listAll(`${qs(parentId)} in parents and mimeType = ${qs(FOLDER_MIME)} and trashed = false`, { orderBy: "name", max: 500 });
+    return files.filter((f) => !HIDDEN_ROLES.has(f.appProperties?.easel ?? "")).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** One folder's metadata (name for "Saved to …", parents for the breadcrumb). */
+  getFolder(id: string): Promise<DriveFile> {
+    return this.client.get(id);
   }
 
   /** Folders and designs directly inside a folder (newest designs first). */
@@ -154,7 +177,8 @@ export class DriveRepo {
   async saveExport(o: { filename: string; kind: DriveExportKind; content: Blob; parentId?: string; docId?: string }): Promise<DriveFile> {
     const mime = EXPORT_MIME[o.kind];
     const ext = `.${o.kind}`;
-    const stem = designName(o.filename.replace(/\.[A-Za-z0-9]{2,5}$/, "")).slice(0, 180);
+    // Batch 8: traversal, control and reserved characters never reach Drive (or a later local download).
+    const stem = sanitizeFilename(o.filename.replace(/\.[A-Za-z0-9]{2,5}$/, ""), UNTITLED, 180);
     const content = o.content.type === mime ? o.content : new Blob([o.content], { type: mime });
     const appProperties: Record<string, string> = { easel: "export", kind: o.kind };
     if (o.docId) appProperties.docId = o.docId.slice(0, 64);

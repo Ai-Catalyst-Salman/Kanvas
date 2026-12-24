@@ -52,6 +52,8 @@ export function BgRemoverButton({ el }: { el: ImageElement }) {
       const out = await removeImageBackground(from, { signal: c.signal, onProgress: (stage) => !c.signal.aborted && setPhase({ kind: "busy", stage }) });
       if (c.signal.aborted) return;
       applyCutout(el.id, from, out.src);
+      // Batch 9: Auto Focus / Magic Grab reuse this result instead of running the model again.
+      void import("@/lib/imageMaskCache").then((m) => m.seedFromCutout(from, out.src)).catch(() => {});
       setPhase({ kind: "idle" });
     } catch (e) {
       if (c.signal.aborted || (e as { name?: string })?.name === "AbortError") setPhase({ kind: "idle" });
@@ -75,11 +77,11 @@ export function BgRemoverButton({ el }: { el: ImageElement }) {
   return (
     <>
       <button type="button" aria-label="BG Remover" title="Remove the background (runs on this device)" disabled={el.locked} onMouseDown={(e) => e.preventDefault()} onClick={() => void run()} className={btn} data-bg-remover="idle">
-        <Wand2 size={14} aria-hidden /> BG Remover
+        <Wand2 size={14} aria-hidden /> <span className="easel-tb-label">BG Remover</span>
       </button>
       {el.bgRemoved && el.originalSrc && (
         <button type="button" aria-label="Restore original" title="Put the original image back" disabled={el.locked} onMouseDown={(e) => e.preventDefault()} onClick={() => restoreOriginal(el.id)} className={btn}>
-          <Undo2 size={14} aria-hidden /> Restore original
+          <Undo2 size={14} aria-hidden /> <span className="easel-tb-label">Restore original</span>
         </button>
       )}
       {phase.kind === "error" && (

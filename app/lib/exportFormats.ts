@@ -548,3 +548,45 @@ export async function buildPptx(
   }
   return (await pptx.write({ outputType: "uint8array", compression: true })) as Uint8Array;
 }
+
+// ---------------------------------------------------------------- Batch 8: Download selection (tight bounds)
+
+/** Axis-aligned bounds of elements as drawn (rotation included), in page units. Null for an empty selection. */
+export function selectionBounds(els: readonly { x: number; y: number; width: number; height: number; rotation?: number }[]): { x: number; y: number; width: number; height: number } | null {
+  if (!els.length) return null;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const e of els) {
+    const a = (((e.rotation ?? 0) % 360) * Math.PI) / 180;
+    const cx = e.x + e.width / 2;
+    const cy = e.y + e.height / 2;
+    const hw = (Math.abs(Math.cos(a)) * e.width + Math.abs(Math.sin(a)) * e.height) / 2;
+    const hh = (Math.abs(Math.sin(a)) * e.width + Math.abs(Math.cos(a)) * e.height) / 2;
+    x0 = Math.min(x0, cx - hw);
+    y0 = Math.min(y0, cy - hh);
+    x1 = Math.max(x1, cx + hw);
+    y1 = Math.max(y1, cy + hh);
+  }
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/**
+ * The page a Download selection renders: just the selected element(s), moved so their
+ * joint bounds start at (0, 0). One element is unrotated and exactly its own size.
+ */
+export function selectionPage(els: EditorElement[]): { page: Page; width: number; height: number } | null {
+  if (!els.length) return null;
+  const base = { id: "export-selection", title: "", background: "transparent", notes: "", guides: [], comments: [] };
+  if (els.length === 1) {
+    const e = els[0];
+    return { page: { ...base, elements: [{ ...e, x: 0, y: 0, rotation: 0, locked: false } as EditorElement] }, width: Math.max(1, Math.ceil(e.width)), height: Math.max(1, Math.ceil(e.height)) };
+  }
+  const b = selectionBounds(els)!;
+  return {
+    page: { ...base, elements: els.map((e) => ({ ...e, x: e.x - b.x, y: e.y - b.y, locked: false }) as EditorElement) },
+    width: Math.max(1, Math.ceil(b.width)),
+    height: Math.max(1, Math.ceil(b.height)),
+  };
+}

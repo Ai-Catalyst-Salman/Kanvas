@@ -12,7 +12,9 @@ import { ROOT_FOLDER_NAME } from "@/lib/drive/config";
 import { initials } from "@/lib/home";
 import type { MenuItem } from "../ui";
 import { cx } from "../ui";
-import { createFolder, getRepo, moveFile, renameFile, saveAs, saveNow, signIn, trashFile } from "./driveRuntime";
+import { createFolder, defaultSaveFolder, getRepo, moveFile, renameFile, saveAs, saveNow, saveToFolder, saveWithFeedback, signIn, trashFile, type FolderRef } from "./driveRuntime";
+import { DriveFolderPicker } from "./DriveFolderPicker";
+import { showToast } from "@/store/app";
 import { AccountPopover, useDismiss } from "./AccountPopover";
 
 /** Open the Projects drawer (never toggles it closed, unlike clicking the rail tab). */
@@ -107,13 +109,26 @@ export function SaveStatus({ local }: { local: "saved" | "saving" | "error" }) {
   const status = useDrive((s) => s.status);
   const sync = useDrive((s) => s.sync);
   const error = useDrive((s) => s.syncError);
+  const folderName = useDrive((s) => s.folderName);
   let icon: React.ReactNode;
   let text: string;
   if (status === "signedIn" && sync !== "local") {
     if (sync === "saving") [icon, text] = [<Loader2 key="i" size={14} className="animate-spin" />, "Saving to Drive…"];
-    else if (sync === "saved") [icon, text] = [<Check key="i" size={14} />, "Saved to Drive"];
+    // Batch 8: where it went ("Saved to Client A").
+    else if (sync === "saved") [icon, text] = [<Check key="i" size={14} />, folderName ? `Saved to ${folderName}` : "Saved to Drive"];
     else if (sync === "offline") [icon, text] = [<CloudOff key="i" size={14} />, "Offline · saved in this browser"];
-    else [icon, text] = [<TriangleAlert key="i" size={14} />, "Not saved to Drive"];
+    else {
+      // Batch 8: a failed save says so and offers Retry (the design stays in this browser meanwhile).
+      return (
+        <span role="status" title={error ?? "Not saved to Drive"} data-sync="error" className="ml-2 inline-flex w-[200px] shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap text-xs text-white/80">
+          <TriangleAlert size={14} className="shrink-0" />
+          <span className="truncate">Save failed</span>
+          <button type="button" onClick={() => void saveNow({ thumbnail: true })} className="shrink-0 rounded px-1 font-semibold text-white underline hover:bg-white/10">
+            Retry
+          </button>
+        </span>
+      );
+    }
   } else if (status === "expired") {
     [icon, text] = [<CloudOff key="i" size={14} />, local === "error" ? "Not saved" : "Saved in this browser · reconnect"];
   } else if (local === "saving") [icon, text] = [<Loader2 key="i" size={14} className="animate-spin" />, "Saving…"];
@@ -137,7 +152,8 @@ export function useDriveFileItems(): MenuItem[] {
   if (status !== "signedIn") return [{ label: status === "expired" ? "Reconnect Google Drive" : "Sign in to save to Google Drive…", onSelect: () => void signIn() }];
   const open = (d: NonNullable<ReturnType<typeof useDrive.getState>["dialog"]>) => useDrive.getState().set({ dialog: d });
   return [
-    { label: "Save to Drive", hint: "Ctrl+S", onSelect: () => void saveNow({ thumbnail: true }) },
+    { label: "Save to Drive", hint: "Ctrl+S", onSelect: () => void saveWithFeedback() },
+    { label: "Save to folder…", onSelect: () => open({ kind: "saveTo" }) },
     { label: "Make a copy…", onSelect: () => open({ kind: "saveAs", name: `Copy of ${title || "design"}` }) },
     { label: "Rename…", disabled: !fileId, onSelect: () => fileId && open({ kind: "rename", fileId, name: title }) },
     { label: "Move to folder…", disabled: !fileId, onSelect: () => fileId && open({ kind: "move", fileId, name: title, fromFolderId: useDrive.getState().folderId }) },
@@ -179,11 +195,21 @@ function DialogShell({ label, onClose, children }: { label: string; onClose: () 
   );
 }
 
+/** Folder of the open design (or where it will be saved), for "Make a copy" and "Save to folder". */
+function currentFolder(): FolderRef | null {
+  const d = useDrive.getState();
+  if (d.folderId && d.folderName) return { id: d.folderId, name: d.folderName };
+  return defaultSaveFolder();
+}
+
 function NameDialog({ label, field, initial, action, onClose }: { label: string; field: string; initial: string; action: string; onClose: () => void; }) {
   const [value, setValue] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const d = useDrive((s) => s.dialog);
+  // Batch 8: "Make a copy" can go to another folder.
+  const [folder, setFolder] = useState<FolderRef | null>(() => currentFolder());
+  const [picking, setPicking] = useState(false);
   async function submit() {
     if (!value.trim() || !d) return;
     setBusy(true);
@@ -191,7 +217,7 @@ function NameDialog({ label, field, initial, action, onClose }: { label: string;
     try {
       if (d.kind === "rename") await renameFile(d.fileId, value);
       else if (d.kind === "renameLocal") useEditor.getState().setTitle(value.trim().slice(0, 200));
-      else if (d.kind === "saveAs") await saveAs(value);
+      else if (d.kind === "saveAs") await saveAs(value, folder);
       else if (d.kind === "newFolder") await createFolder(value, d.parentId);
       onClose();
     } catch (e) {
@@ -217,6 +243,17 @@ function NameDialog({ label, field, initial, action, onClose }: { label: string;
             className="mt-1 h-10 w-full rounded-md border border-neutral-300 px-2 text-sm text-neutral-900 outline-none focus:border-violet-500"
           />
         </label>
+        {d?.kind === "saveAs" && (
+          <div className="mt-2 flex items-center gap-2 text-xs text-neutral-600">
+            <Folder size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate" data-copy-folder={folder?.id ?? ""}>
+              In {folder?.name ?? ROOT_FOLDER_NAME}
+            </span>
+            <button type="button" onClick={() => setPicking(true)} className="rounded-md border border-neutral-300 px-2 py-1 text-xs font-medium hover:bg-neutral-50">
+              Change folder…
+            </button>
+          </div>
+        )}
         <p role="alert" className="mt-1 min-h-4 text-xs text-red-600">
           {error}
         </p>
@@ -229,7 +266,76 @@ function NameDialog({ label, field, initial, action, onClose }: { label: string;
           </button>
         </div>
       </form>
+      {picking && (
+        <DriveFolderPicker
+          title="Choose a folder for the copy"
+          initial={folder}
+          confirmLabel="Use this folder"
+          onCancel={() => setPicking(false)}
+          onConfirm={(r) => {
+            setFolder(r.folder);
+            setPicking(false);
+          }}
+        />
+      )}
     </DialogShell>
+  );
+}
+
+/** Batch 8: File › Save to folder… (the open design is created in, or moved to, the chosen folder). */
+function SaveToDialog({ onClose }: { onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [makeDefault, setMakeDefault] = useState(false);
+  return (
+    <DriveFolderPicker
+      title="Save to a Google Drive folder"
+      initial={currentFolder()}
+      confirmLabel="Save here"
+      busy={busy}
+      error={error}
+      onCancel={onClose}
+      onConfirm={async ({ folder }) => {
+        setBusy(true);
+        setError(null);
+        try {
+          const ok = await saveToFolder(folder, { makeDefault });
+          if (!ok) throw new Error(useDrive.getState().syncError ?? "The design couldn't be saved to Drive.");
+          showToast(`Saved to ${folder.name}`);
+          onClose();
+        } catch (e) {
+          setError(`${describeDriveError(e)} Your changes are kept in this browser.`);
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} className="h-4 w-4 accent-violet-600" />
+        Save new designs here by default
+      </label>
+    </DriveFolderPicker>
+  );
+}
+
+/**
+ * Batch 8: the Drive session ended while editing. A fixed overlay (no layout
+ * shift); every edit keeps going to the browser autosave until re-authenticated.
+ */
+export function SessionExpiredBanner() {
+  const lost = useDrive((s) => s.sessionLost);
+  const status = useDrive((s) => s.status);
+  if (!lost || status === "signedIn") return null;
+  return (
+    <div role="alert" data-session-expired="" className="fixed left-1/2 top-16 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900 shadow-lg ring-1 ring-amber-200">
+      <TriangleAlert size={16} className="shrink-0" />
+      <span>Session expired: your edits are safe in this browser.</span>
+      <button type="button" onClick={() => void signIn()} disabled={status === "connecting"} className="rounded-md bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50">
+        Re-authenticate
+      </button>
+      <button type="button" aria-label="Dismiss" onClick={() => useDrive.getState().set({ sessionLost: false })} className="rounded p-1 hover:bg-amber-100">
+        <X size={14} />
+      </button>
+    </div>
   );
 }
 
@@ -358,6 +464,7 @@ export function DriveDialogHost() {
   const d = useDrive((s) => s.dialog);
   const close = () => useDrive.getState().set({ dialog: null });
   if (!d) return null;
+  if (d.kind === "saveTo") return <SaveToDialog onClose={close} />;
   if (d.kind === "move") return <MoveDialog fileId={d.fileId} name={d.name} isFolder={d.isFolder} fromFolderId={d.fromFolderId} onClose={close} />;
   if (d.kind === "rename" || d.kind === "renameLocal") return <NameDialog label={d.kind === "rename" && d.isFolder ? "Rename folder" : "Rename design"} field="Name" initial={d.name} action="Rename" onClose={close} />;
   if (d.kind === "saveAs") return <NameDialog label="Make a copy" field="Name of the copy" initial={d.name} action="Save copy" onClose={close} />;

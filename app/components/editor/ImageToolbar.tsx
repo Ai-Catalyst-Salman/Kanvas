@@ -12,6 +12,7 @@ import {
   ArrowUp,
   BringToFront,
   Crop,
+  Eraser,
   FlipHorizontal2,
   FlipVertical2,
   ImageMinus,
@@ -26,11 +27,14 @@ import { sliderGesture } from "./actions";
 import { alignToPage, enterPan, exitPan, flip, pickAndReplace, removeFrameImage, setFrameZoom, startCrop, type AlignTarget } from "./imageActions";
 import { ColorButton, Divider, IconButton, Popover, SliderField, cx } from "./ui";
 import { BgRemoverButton } from "./BgRemoverButton";
+import { AnimateButton, CopyStyleButton } from "./ProButtons";
+import { useImageTools } from "@/store/imageTools";
 
 /**
- * Image and frame contextual controls (parity spec batch 3 §1). Order follows
- * the captured toolbar: Edit · Replace · border colour · Stroke style ·
- * Corner rounding · Crop · Flip · Transparency · Position.
+ * Image and frame contextual controls (parity spec batch 3 §1). Batch 9 image
+ * order: Edit · Replace · BG Remover · Eraser · border colour · Stroke style ·
+ * Corner rounding · Crop · Flip · Fit · 1:1 · Transparency · Animate ·
+ * Position · Style (copy style); Lock / Duplicate / Delete / Comment follow.
  */
 
 type Update = (patch: Partial<EditorElement>, coalesce?: string) => void;
@@ -64,6 +68,7 @@ function TextButton({ label, onClick, active, children }: { label: string; onCli
     <button
       type="button"
       aria-label={label}
+      title={label}
       aria-pressed={active}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
@@ -247,7 +252,7 @@ function ReplaceButton({ id, label = "Replace" }: { id: string; label?: string }
   return (
     <>
       <TextButton label={label} onClick={() => void pickAndReplace(id).then(setError)}>
-        <RefreshCw size={14} /> {label}
+        <RefreshCw size={14} /> <span className="easel-tb-label">{label}</span>
       </TextButton>
       {error && (
         <span role="alert" className="px-1 text-xs text-red-600">
@@ -260,6 +265,7 @@ function ReplaceButton({ id, label = "Replace" }: { id: string; label?: string }
 
 export function ImageToolbar({ el, update, editOpen }: { el: ImageElement; update: Update; editOpen: boolean }) {
   const s = useEditor.getState;
+  const erasing = useImageTools((st) => st.view === "eraser" && st.targetId === el.id) && editOpen;
   return (
     <>
       <TextButton label={editOpen ? "Edit panel open" : "Edit"} active={editOpen} onClick={() => s().setSidePanel(editOpen ? null : "image")}>
@@ -267,6 +273,22 @@ export function ImageToolbar({ el, update, editOpen }: { el: ImageElement; updat
       </TextButton>
       <ReplaceButton id={el.id} />
       <BgRemoverButton key={el.id} el={el} />
+      {/* Batch 9: Magic Eraser (opens the Tools panel's brush view). */}
+      <TextButton
+        label="Eraser"
+        active={erasing}
+        onClick={() => {
+          if (el.locked) return;
+          if (erasing) {
+            useImageTools.getState().setView("root", el.id);
+            return;
+          }
+          s().setSidePanel("image");
+          useImageTools.getState().setView("eraser", el.id);
+        }}
+      >
+        <Eraser size={14} /> <span className="easel-tb-label">Eraser</span>
+      </TextButton>
       <Divider />
       <BorderControls el={el} update={update} />
       <CornerControl el={el} update={update} />
@@ -275,9 +297,14 @@ export function ImageToolbar({ el, update, editOpen }: { el: ImageElement; updat
       </IconButton>
       <FlipMenu />
       <FitControl el={el} update={update} />
+      <IconButton label={el.lockAspect ? "Aspect ratio locked" : "Aspect ratio free"} active={el.lockAspect} onClick={() => update({ lockAspect: !el.lockAspect })}>
+        <span className="text-xs">1:1</span>
+      </IconButton>
       <Divider />
       <TransparencyControl el={el} update={update} />
+      <AnimateButton />
       <PositionControl />
+      <CopyStyleButton />
       <Divider />
     </>
   );

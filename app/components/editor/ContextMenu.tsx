@@ -6,7 +6,8 @@ import { useEditor, getActivePage } from "@/store/editor";
 import { useApp, showToast } from "@/store/app";
 import type { EditorElement, ImageElement } from "@/lib/schema";
 import { CLIPBOARD_TEXT_PREFIX } from "@/lib/io";
-import { renderElementToCanvas } from "@/lib/render";
+import { renderElementToCanvas, renderSelectionToCanvas } from "@/lib/render";
+import { exportFilename } from "@/lib/security";
 import { downloadBlob } from "@/lib/export";
 import { applyPaletteToPage, contextMenuModel, extractPalette, imageAsBackground, imageSource, normalizeLink, placeMenu, type CtxActionId } from "@/lib/contextMenu";
 import { openCommentComposer } from "./ProButtons";
@@ -114,12 +115,13 @@ export async function runContextAction(id: CtxActionId, openDialog: (d: DialogKi
       return;
     }
     case "download": {
-      if (!one) return;
+      if (!sel.length) return;
       try {
-        const c = await renderElementToCanvas(one, 0, 2);
+        // Batch 8: tight bounds around just the selection, crisp 2× (never a small picture on a blank page).
+        const c = await renderSelectionToCanvas(sel, 2);
         const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
         if (!blob) throw new Error("encode");
-        downloadBlob(`${(one.name || one.type).replace(/[\\/:*?"<>|]+/g, "-").slice(0, 80) || "selection"}.png`, blob);
+        downloadBlob(exportFilename(one ? one.name || one.type : "selection", "png"), blob);
         showToast("Downloading selection");
       } catch {
         showToast("Couldn't download this element");

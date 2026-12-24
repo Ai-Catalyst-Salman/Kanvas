@@ -11,7 +11,7 @@
  * lib/table, lib/grid, lib/chartCatalog); keys are the same keys the
  * "Recently used" list already uses, so recents, stars and tiles line up.
  */
-import * as z from "zod";
+import { z } from "./zod";
 import { SHAPE_PRESETS, SHAPE_SECTIONS, type ShapePreset, type ShapeVariant } from "./shapes";
 import { GRAPHIC_CATEGORIES, GRAPHICS, STICKERS } from "./graphics";
 import { FEATURED_SECTION, GRAPHIC_SECTIONS, graphicsManifest, type LibGraphic } from "./graphicsLibrary";

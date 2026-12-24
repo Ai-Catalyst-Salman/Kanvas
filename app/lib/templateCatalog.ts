@@ -1,4 +1,4 @@
-import * as z from "zod";
+import { z } from "./zod";
 import { PageSchema, type Page } from "./schema";
 import { elementImageSrcs, isImageSrcAllowed, sanitizeElements } from "./io";
 import { TEMPLATES, type Template, type TemplateCategory } from "./templates";

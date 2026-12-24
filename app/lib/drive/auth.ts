@@ -5,9 +5,10 @@ import { DRIVE_SCOPE, GIS_SCRIPT_URL } from "./config";
  * `drive.file` scope only.
  *
  * Session handling:
- * - The access token lives in sessionStorage (this tab only, gone when the tab
- *   closes) with its expiry. It is never written to localStorage, the
- *   document, Drive or any server.
+ * - Batch 8: the access token lives in memory only (this module), with its
+ *   expiry. It is never written to sessionStorage, localStorage, a URL, a log,
+ *   the document, Drive or any server. A reload therefore asks for one
+ *   "Reconnect" click (no account chooser: the hint pre-selects the account).
  * - localStorage keeps only an account hint (`{ email, name }`), so the badge can
  *   offer "Reconnect as …" and GIS can pre-select the account.
  * - Sign out revokes the token with Google and clears both.
@@ -76,6 +77,11 @@ interface TokenClient {
   requestAccessToken(o?: { prompt?: string; login_hint?: string }): void;
 }
 
+/** Google Identity Services "Sign in with Google" (id) API: only disableAutoSelect is used, at sign-out. */
+export interface GoogleId {
+  disableAutoSelect?(): void;
+}
+
 export interface GoogleOAuth2 {
   initTokenClient(cfg: {
     client_id: string;
@@ -93,7 +99,7 @@ export interface GoogleOAuth2 {
 
 declare global {
   interface Window {
-    google?: { accounts?: { oauth2?: GoogleOAuth2 } };
+    google?: { accounts?: { oauth2?: GoogleOAuth2; id?: GoogleId } };
   }
 }
 
@@ -175,29 +181,33 @@ const store = (kind: "session" | "local"): Storage | null => {
   }
 };
 
-/** The stored session if it is still valid (with the safety margin). */
-export function readSession(now = Date.now()): DriveSession | null {
+/** Batch 8: the one place the token is held (memory only). */
+let memSession: DriveSession | null = null;
+
+/** Remove a token an older build left in sessionStorage. */
+function dropLegacyStoredToken() {
   try {
-    const raw = store("session")?.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw) as DriveSession;
-    if (typeof s?.accessToken !== "string" || typeof s.expiresAt !== "number") return null;
-    return s.expiresAt - EXPIRY_MARGIN_MS > now ? s : null;
+    store("session")?.removeItem(SESSION_KEY);
   } catch {
-    return null;
+    /* storage unavailable */
   }
+}
+dropLegacyStoredToken();
+
+/** The in-memory session if it is still valid (with the safety margin). */
+export function readSession(now = Date.now()): DriveSession | null {
+  const s = memSession;
+  if (!s || typeof s.accessToken !== "string" || typeof s.expiresAt !== "number") return null;
+  return s.expiresAt - EXPIRY_MARGIN_MS > now ? s : null;
 }
 
 export function saveSession(s: DriveSession) {
-  try {
-    store("session")?.setItem(SESSION_KEY, JSON.stringify(s));
-  } catch {
-    /* private mode: memory only */
-  }
+  memSession = { accessToken: s.accessToken, expiresAt: s.expiresAt, scope: s.scope };
 }
 
 export function clearSession() {
-  store("session")?.removeItem(SESSION_KEY);
+  memSession = null;
+  dropLegacyStoredToken();
 }
 
 export function readAccountHint(): AccountHint | null {
@@ -216,14 +226,27 @@ export function saveAccountHint(a: AccountHint | null) {
   else s.removeItem(ACCOUNT_KEY);
 }
 
-/** Revoke with Google (best effort) and forget the session and hint. */
+export const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
+/**
+ * Revoke with Google (best effort), stop GIS auto-select, and forget the
+ * session and hint. Without the GIS script, the token is revoked through
+ * Google's OAuth revoke endpoint directly (form POST, token in the body,
+ * never in a URL).
+ */
 export async function revokeSession(token: string | null) {
   clearSession();
   saveAccountHint(null);
+  try {
+    window.google?.accounts?.id?.disableAutoSelect?.();
+  } catch {
+    /* GIS id API not loaded */
+  }
   if (!token) return;
   try {
     const gis = window.google?.accounts?.oauth2;
     if (gis?.revoke) await new Promise<void>((r) => gis.revoke!(token, () => r()));
+    else await fetch(REVOKE_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token }), credentials: "omit", referrerPolicy: "no-referrer" });
   } catch {
     /* already revoked / offline: the token expires within the hour anyway */
   }

@@ -3,7 +3,7 @@
  * versioned envelope as element recents (lib/recents), so Batch 5 can merge a
  * Drive copy with `mergeFontRecents`: `{ version: 1, updatedAt, items }`.
  */
-import * as z from "zod";
+import { z } from "./zod";
 import { CUSTOM_FONT_NAME } from "./schema";
 import { findFont } from "./fonts";
 

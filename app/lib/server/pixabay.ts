@@ -10,6 +10,8 @@
  * designs never hotlink an expiring Pixabay URL.
  */
 
+import { RateLimiter, isBlockedHost, sniffImageMime } from "../security";
+
 export const PIXABAY_ENDPOINT = "https://pixabay.com/api/";
 export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const CACHE_MAX_KEYS = 500;
@@ -239,7 +241,24 @@ export function isAllowedImageUrl(raw: string): boolean {
   } catch {
     return false;
   }
-  return u.protocol === "https:" && !u.username && !u.password && (u.port === "" || u.port === "443") && (PROXY_HOSTS as readonly string[]).includes(u.hostname.toLowerCase());
+  const host = u.hostname.toLowerCase();
+  // Batch 8: the allowlist already excludes them, but private / loopback / metadata literals are refused explicitly too.
+  if (isBlockedHost(host)) return false;
+  return u.protocol === "https:" && !u.username && !u.password && (u.port === "" || u.port === "443") && (PROXY_HOSTS as readonly string[]).includes(host);
+}
+
+/**
+ * Batch 8: per-client request budgets for the two API routes (in-memory, per
+ * server instance). Generous for a person browsing, tight for a script.
+ */
+export const searchLimiter = new RateLimiter(120, 60_000);
+export const proxyLimiter = new RateLimiter(300, 60_000);
+
+/** 429 with Retry-After, or null when the client is within its budget. */
+export function rateLimited(limiter: RateLimiter, key: string, now?: number): { status: 429; body: Record<string, unknown>; headers: Record<string, string> } | null {
+  const d = limiter.check(key, now);
+  if (d.ok) return null;
+  return { status: 429, body: { error: "rate_limited", retryAfter: d.retryAfter }, headers: { "cache-control": "no-store", "retry-after": String(d.retryAfter) } };
 }
 
 export type ProxyResult = { status: number; body: Uint8Array | Record<string, unknown>; headers: Record<string, string> };
@@ -271,6 +290,7 @@ export async function handleImageProxy(raw: string | null, opts: { fetch?: Fetch
   if (!res) return err(502, "too_many_redirects");
   if (!res.ok) return err(502, "upstream_error");
   const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  // Never SVG (scriptable) or anything that isn't a raster image.
   if (!/^image\/(png|jpeg|jpg|webp|gif|avif)$/.test(type)) return err(415, "not_an_image");
   const declared = Number(res.headers.get("content-length") ?? 0);
   if (declared > max) return err(413, "too_large");
@@ -294,11 +314,14 @@ export async function handleImageProxy(raw: string | null, opts: { fetch?: Fetch
     bytes.set(c, at);
     at += c.byteLength;
   }
+  // Batch 8: trust the bytes, not the header: an HTML or SVG payload labelled image/png is refused.
+  const sniffed = sniffImageMime(bytes);
+  if (!sniffed) return err(415, "not_an_image");
   return {
     status: 200,
     body: bytes,
     headers: {
-      "content-type": type,
+      "content-type": sniffed,
       "content-length": String(size),
       "cache-control": CACHE_HEADER,
       "x-content-type-options": "nosniff",

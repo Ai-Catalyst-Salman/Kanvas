@@ -133,7 +133,8 @@ describe("Pixabay search route", () => {
 });
 
 describe("Image proxy (SSRF allowlist)", () => {
-  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  // A real PNG signature + IHDR start (Batch 8: the proxy verifies magic bytes, so the fixture must be a PNG).
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
   const img = (type = "image/png", body: BodyInit = png, headers: Record<string, string> = {}) => vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": type, ...headers } }));
 
   it("blocks every host but https pixabay.com / cdn.pixabay.com", async () => {

@@ -6,7 +6,7 @@
  * Everything read back is validated; payloads are re-sanitized on insert
  * (insertPayloadAt) and SVG thumbnails are sanitized before rendering.
  */
-import * as z from "zod";
+import { z } from "./zod";
 import { AnimationKind, ChartType, FrameMask, MediaCreditSchema, ShapeElementSchema, ShapeKind } from "./schema";
 import type { RecentItem } from "@/store/editor";
 

@@ -208,7 +208,15 @@ export function hitCredit(h: PixabayHit): MediaCredit {
  * (PNG keeps transparency for illustrations / vectors, JPEG for photos).
  */
 export async function resolvePixabayHit(h: PixabayHit, opts: { alpha: boolean; signal?: AbortSignal }): Promise<{ src: string; width: number; height: number }> {
-  for (const url of [h.largeImageURL, h.webformatURL]) {
+  return resolvePixabayUrls([h.largeImageURL, h.webformatURL], opts);
+}
+
+/**
+ * Batch 8: the full-resolution rendition (largeImageURL first, then webformatURL) through the
+ * proxy. Used by click-to-add and by drag & drop, so a dropped image is never the 340 px tile.
+ */
+export async function resolvePixabayUrls(urls: readonly (string | undefined)[], opts: { alpha: boolean; signal?: AbortSignal }): Promise<{ src: string; width: number; height: number }> {
+  for (const url of urls) {
     if (!url || !isPixabayUrl(url)) continue;
     try {
       const res = await fetch(proxied(url), { signal: opts.signal, credentials: "same-origin" });

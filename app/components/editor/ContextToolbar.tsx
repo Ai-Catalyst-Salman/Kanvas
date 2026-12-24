@@ -121,12 +121,16 @@ export function ContextToolbar() {
         ) : (
           <FrameToolbar el={first} update={update} editOpen={sidePanel === "image"} />
         )}
-        {first.type === "frame" && <ShadowsButton />}
-        <CopyStyleButton />
-        <AnimateButton />
-        <IconButton label={first.lockAspect ? "Aspect ratio locked" : "Aspect ratio free"} active={first.lockAspect} onClick={() => update({ lockAspect: !first.lockAspect })}>
-          <span className="text-xs">1:1</span>
-        </IconButton>
+        {first.type === "frame" && (
+          <>
+            <ShadowsButton />
+            <CopyStyleButton />
+            <AnimateButton />
+            <IconButton label={first.lockAspect ? "Aspect ratio locked" : "Aspect ratio free"} active={first.lockAspect} onClick={() => update({ lockAspect: !first.lockAspect })}>
+              <span className="text-xs">1:1</span>
+            </IconButton>
+          </>
+        )}
         <IconButton label={locked ? "Unlock" : "Lock"} active={locked} onClick={() => update({ locked: !locked })}>
           {locked ? <Lock size={16} /> : <Unlock size={16} />}
         </IconButton>
@@ -212,7 +216,7 @@ export function ContextToolbar() {
 function Shell({ children }: { children: React.ReactNode }) {
   const rulers = useEditor((st) => st.view.rulers);
   return (
-    <div className={cx("pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4", rulers ? "top-8" : "top-3")}>
+    <div className={cx("easel-tb-host pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4", rulers ? "top-8" : "top-3")}>
       <div role="toolbar" aria-label="Selection toolbar" className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-neutral-200 bg-white px-2 py-1 shadow-lg">
         {children}
       </div>

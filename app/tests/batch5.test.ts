@@ -80,7 +80,7 @@ describe("config and auth", () => {
     expect(isDriveId("../etc")).toBe(false);
   });
 
-  it("token responses must grant drive.file; sessions expire early and live in sessionStorage only", () => {
+  it("token responses must grant drive.file; sessions expire early and live in memory only (Batch 8: no web storage)", () => {
     expect(() => sessionFromResponse({ access_token: "t", expires_in: 3600, scope: "email" })).toThrow(AuthError);
     expect(() => sessionFromResponse({ error: "access_denied" })).toThrow(/access_denied/);
     const s = sessionFromResponse({ access_token: "t", expires_in: 3600, scope: `email ${DRIVE_SCOPE}` }, 1_000);
@@ -89,6 +89,7 @@ describe("config and auth", () => {
     expect(readSession(1_000)).toEqual(s);
     expect(readSession(s.expiresAt - EXPIRY_MARGIN_MS + 1)).toBeNull();
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
     expect(JSON.stringify({ ...localStorage })).not.toContain("t\"");
     saveAccountHint({ email: "a@b.co", name: "A" });
     expect(readAccountHint()).toEqual({ email: "a@b.co", name: "A" });
@@ -329,7 +330,9 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     await rt.saveNow();
     expect(useDrive.getState().fileId).toBe(fake.byRole("design")[0].id); // a design with content is saved on sign-in
     expect(steps()).toBe(before);
-    expect(sessionStorage.getItem(SESSION_KEY)).toContain(FAKE_TOKEN);
+    // Batch 8: the token is held in memory only, never in sessionStorage / localStorage.
+    expect(readSession()?.accessToken).toBe(FAKE_TOKEN);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain(FAKE_TOKEN);
     expect(JSON.stringify({ ...localStorage })).not.toContain(FAKE_TOKEN);
   });
 

@@ -28,7 +28,7 @@ export function CopyStyleButton() {
         armed ? "bg-violet-100 text-violet-700 ring-1 ring-violet-500" : "text-neutral-700 hover:bg-neutral-100",
       )}
     >
-      <PaintRoller size={15} /> Style
+      <PaintRoller size={15} /> <span className="easel-tb-label">Style</span>
     </button>
   );
 }
@@ -80,7 +80,7 @@ export function AnimateButton() {
       }}
       className={cx("relative inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-sm", open ? "bg-violet-100 text-violet-700" : "text-neutral-700 hover:bg-neutral-100")}
     >
-      <WandSparkles size={15} /> Animate
+      <WandSparkles size={15} /> <span className="easel-tb-label">Animate</span>
       {animated && <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-violet-600" />}
     </button>
   );

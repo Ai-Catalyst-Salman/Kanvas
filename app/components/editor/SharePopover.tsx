@@ -28,15 +28,17 @@ import type { ExportFormat, ExportProgress, PdfPreset } from "@/lib/export";
 import { DEFAULT_GIF, GIF_FPS, GIF_HOLD_MAX, GIF_HOLD_MIN, GIF_MAX_FRAMES, GIF_WIDTHS, planGif } from "@/lib/gifExport";
 import { creditLine } from "@/lib/stock";
 import type { MediaCredit } from "@/lib/schema";
-import { EXPORT_SCALES, PNG_QUALITIES, jpgQuality, normalizeScale, safeScale, type ExportScale, type PngQuality } from "@/lib/imageQuality";
+import { CUSTOM_WIDTH_MAX, CUSTOM_WIDTH_MIN, EXPORT_SCALES, PNG_QUALITIES, describeOutput, jpgQuality, scaleForWidth, type PngQuality } from "@/lib/imageQuality";
 import { ScaledPage } from "./PageView";
 import { cx } from "./ui";
 import { importDocumentFromFile } from "./docActions";
 import { useDrive } from "@/store/drive";
 import { viewUrl } from "@/lib/drive/config";
 import { describeDriveError, type DrivePermission } from "@/lib/drive/client";
-import { EMAIL, addPerson, ensureSavedForSharing, listPermissions, removePermission, saveExportToDrive, setLinkAccess } from "./drive/driveRuntime";
-import { driveFileUrl, type DriveExportKind } from "@/lib/drive/config";
+import { EMAIL, addPerson, ensureSavedForSharing, lastExportFolder, listPermissions, removePermission, saveExportToDrive, setLinkAccess, type FolderRef } from "./drive/driveRuntime";
+import { driveFileUrl, driveFolderUrl, type DriveExportKind } from "@/lib/drive/config";
+import { DriveFolderPicker } from "./drive/DriveFolderPicker";
+import { exportFilename, sanitizeFilename } from "@/lib/security";
 
 /**
  * Share popover + Download panel (parity spec batch 4 §2–3, §5.1–5.2).
@@ -564,7 +566,9 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
   const pageCount = useEditor((s) => s.doc.pages.length);
   const size = useEditor((s) => s.doc.size);
   const [pages, setPages] = useState<number[]>(() => Array.from({ length: useEditor.getState().doc.pages.length }, (_, i) => i));
-  const [scale, setScale] = useState<ExportScale>(1);
+  // Batch 8: 1× (exact canvas size) by default; 2× / 3× or a custom width (aspect locked). Never below the canvas size unless asked.
+  const [sizeMode, setSizeMode] = useState<"1" | "2" | "3" | "custom">("1");
+  const [customWidth, setCustomWidth] = useState<number>(() => Math.round(useEditor.getState().doc.size.width));
   const [quality, setQuality] = useState(85);
   const [pngQuality, setPngQuality] = useState<PngQuality>("best");
   const [transparent, setTransparent] = useState(false);
@@ -577,18 +581,23 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
   const [error, setError] = useState<string | null>(null);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
   const [driveLink, setDriveLink] = useState<string | null>(null);
+  const [folderLink, setFolderLink] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [driveName, setDriveName] = useState(() => sanitizeFilename(useEditor.getState().doc.title || "design"));
   const abort = useRef<AbortController | null>(null);
-  // Batch 7E: PPTX / PDF / PNG can also be saved to Google Drive as real files (the editable project keeps auto-saving separately).
+  const scale = sizeMode === "custom" ? scaleForWidth(size.width, customWidth || size.width) : Number(sizeMode);
+  // Batch 7E / 8: PPTX / PDF / PNG / JPG / SVG can also be saved to a chosen Google Drive folder as real files (the editable project keeps auto-saving separately).
   const signedIn = useDrive((s) => s.status === "signedIn");
-  const toDrive = signedIn && (format === "pptx" || format === "pdf" || format === "png");
+  const toDrive = signedIn && (format === "pptx" || format === "pdf" || format === "png" || format === "jpg" || format === "svg");
 
   // Keep the selection valid when pages are added/removed while open.
   const validPages = useMemo(() => pages.filter((i) => i < pageCount), [pages, pageCount]);
 
-  const run = async (target: "download" | "drive" = "download") => {
+  const run = async (target: "download" | "drive" = "download", folder?: FolderRef) => {
     setError(null);
     setDoneMsg(null);
     setDriveLink(null);
+    setFolderLink(null);
     const ctrl = new AbortController();
     abort.current = ctrl;
     onBusy(true);
@@ -611,16 +620,18 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
       );
       if (target === "drive") {
         const kind: DriveExportKind = /\.zip$/i.test(res.filename) ? "zip" : (format as DriveExportKind);
-        setProgress({ done: 1, total: 1, label: "Saving to Google Drive…" });
-        const file = await saveExportToDrive({ filename: res.filename, kind, content: res.blob });
-        setDoneMsg(`Saved ${file.name} to Google Drive (${formatBytes(res.blob.size)})`);
+        setProgress({ done: 1, total: 1, label: `Saving to ${folder?.name ?? "Google Drive"}…` });
+        const { file, folderId } = await saveExportToDrive({ filename: exportFilename(driveName || "design", kind), kind, content: res.blob, folder });
+        setDoneMsg(`Saved ${file.name} to ${folder?.name ?? "Google Drive"} (${formatBytes(res.blob.size)})`);
         setDriveLink(driveFileUrl(file.id));
+        setFolderLink(driveFolderUrl(folderId));
+        setPicking(false);
       } else {
         downloadBlob(res.filename, res.blob);
         setDoneMsg(`Downloaded ${res.filename} (${formatBytes(res.blob.size)})`);
       }
     } catch (e) {
-      if ((e as Error).name !== "AbortError") setError(target === "drive" ? describeDriveError(e) : (e as Error).message || "Export failed.");
+      if ((e as Error).name !== "AbortError") setError(target === "drive" ? `Not saved to Drive: ${describeDriveError(e)}` : (e as Error).message || "Export failed.");
     } finally {
       setProgress(null);
       abort.current = null;
@@ -629,9 +640,9 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
   };
 
   const busy = progress !== null;
-  // What the export will really use (render.safeScale clamps huge designs to the canvas limit).
-  const outScale = safeScale(size.width, size.height, scale);
-  const px = (n: number) => Math.round(n * outScale);
+  // Batch 8: exact output size from the document model (never the editor zoom or the screen's pixel ratio).
+  const gifPlan = format === "gif" ? planGif(validPages.map((i) => useEditor.getState().doc.pages[i]).filter(Boolean), size, { width: gifWidth, fps: gifFps, hold: gifHold, loop: gifLoop }) : null;
+  const output = describeOutput(format, size, format === "svg" ? 1 : scale, gifPlan ?? undefined);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 border-b border-neutral-200 px-3 py-3">
@@ -668,11 +679,25 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
           <>
             <ChoiceGroup
               label="Size"
-              value={String(scale)}
-              onChange={(v) => setScale(normalizeScale(v))}
-              options={EXPORT_SCALES.map((s) => ({ value: String(s), label: `${s}×` }))}
-              hint={`${px(size.width)} × ${px(size.height)} px${outScale < scale ? " (reduced to fit the browser’s limit)" : ""}`}
+              value={sizeMode}
+              onChange={(v) => setSizeMode(v as typeof sizeMode)}
+              options={[...EXPORT_SCALES.map((s) => ({ value: String(s), label: s === 1 ? "1× Exact" : s === 2 ? "2× Crisp" : "3× Print" })), { value: "custom", label: "Custom" }]}
             />
+            {sizeMode === "custom" && (
+              <label className="flex items-center gap-2 text-sm">
+                Width
+                <input
+                  type="number"
+                  aria-label="Custom width in pixels"
+                  min={CUSTOM_WIDTH_MIN}
+                  max={CUSTOM_WIDTH_MAX}
+                  value={customWidth}
+                  onChange={(e) => setCustomWidth(Number(e.target.value))}
+                  className="h-8 w-24 rounded-md border border-neutral-300 px-2 text-sm outline-none focus:border-violet-500"
+                />
+                px <span className="text-xs text-neutral-500">(height follows the canvas aspect ratio)</span>
+              </label>
+            )}
             {format === "jpg" && <Range label="Quality" min={10} max={100} step={1} value={quality} onChange={setQuality} display={`${quality}`} />}
             {format === "png" && (
               <ChoiceGroup
@@ -706,6 +731,12 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
         )}
         {format === "json" && <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600">A complete, editable backup of every page. Import it again from Share → Import JSON or File → Import JSON.</p>}
 
+        {output && (
+          <p data-output-size="" className="rounded-lg bg-violet-50 px-3 py-2 text-xs font-medium text-violet-900">
+            {output}
+          </p>
+        )}
+
         {format !== "json" && pageCount > 1 && <PageSelector selected={validPages} onChange={setPages} />}
         {format !== "json" && <MediaCredits pages={validPages} />}
 
@@ -721,7 +752,15 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
               <>
                 {" "}
                 <a href={driveLink} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
-                  Open in Google Drive
+                  Open file in Drive
+                </a>
+              </>
+            )}
+            {folderLink && (
+              <>
+                {" · "}
+                <a href={folderLink} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+                  Open folder
                 </a>
               </>
             )}
@@ -765,14 +804,41 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
           <button
             type="button"
             disabled={validPages.length === 0}
-            onClick={() => void run("drive")}
-            title={`Saves a real .${format} file to Google Drive (Easel Designs). Your editable Easel design keeps saving there too.`}
+            onClick={() => setPicking(true)}
+            title={`Choose a Google Drive folder for a real .${format} file. Your editable Easel design keeps saving separately.`}
             className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50"
           >
             <CloudUpload size={16} /> Save to Google Drive
           </button>
         )}
       </div>
+      {picking && (
+        <DriveFolderPicker
+          title={`Save .${format} to Google Drive`}
+          initial={lastExportFolder() ?? (useDrive.getState().folderId && useDrive.getState().folderName ? { id: useDrive.getState().folderId!, name: useDrive.getState().folderName! } : null)}
+          confirmLabel="Save here"
+          busy={busy}
+          error={error}
+          onCancel={() => setPicking(false)}
+          onConfirm={({ folder }) => void run("drive", folder)}
+        >
+          <label className="block text-xs text-neutral-600">
+            File name
+            <span className="mt-1 flex items-center gap-1">
+              <input
+                aria-label="Drive file name"
+                value={driveName}
+                maxLength={180}
+                onChange={(e) => setDriveName(e.target.value)}
+                className="h-9 min-w-0 flex-1 rounded-md border border-neutral-300 px-2 text-sm text-neutral-900 outline-none focus:border-violet-500"
+              />
+              <span className="text-sm text-neutral-500">.{format}</span>
+            </span>
+          </label>
+          {output && <p className="text-xs text-neutral-600" data-picker-output="">{output}</p>}
+          {progress && <p className="text-xs text-neutral-600">{progress.label}</p>}
+        </DriveFolderPicker>
+      )}
     </div>
   );
 }

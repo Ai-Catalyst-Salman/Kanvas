@@ -7,9 +7,9 @@ import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import type { EditorDocument, Page } from "@/lib/schema";
-import { googleConfig, inAllowedDomain, type DriveExportKind } from "@/lib/drive/config";
+import { ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, type DriveExportKind } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
-import { DriveRepo, designName } from "@/lib/drive/repo";
+import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
 import { templateDrive } from "@/store/savedTemplates";
 import {
   AuthError,
@@ -25,12 +25,13 @@ import {
 } from "@/lib/drive/auth";
 import { pullBrand, pullFontRecents, pullRecents, pullStarred, pushBrand, pushFontRecents, pushRecents, pushStarred } from "@/lib/drive/sync";
 import { useElements } from "@/store/elements";
+import { showToast } from "@/store/app";
 
 /**
  * Batch 5 runtime: the one place that holds the Drive session and runs Drive
  * I/O for the editor (spec batch5-google-drive §4–§7).
  *
- * - The token sits in this module + sessionStorage only.
+ * - The token sits in memory only (this module + lib/drive/auth; Batch 8).
  * - Autosave: every document change while signed in is debounced (1.5 s) into
  *   one multipart save (content + name + appProperties + thumbnail). Saves
  *   are serialized; changes made during a save trigger exactly one more.
@@ -56,11 +57,80 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let running: Promise<boolean> | null = null;
 let rerun = false;
 let applyingRemote = false;
+/** Batch 8: aborts every in-flight Drive request at sign-out. */
+let inflight = new AbortController();
+/** Batch 8: debounced user-data pushes (cleared at sign-out). */
+const syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 
 const token = () => (session && session.expiresAt > Date.now() ? session.accessToken : null);
 
 function makeRepo() {
-  return new DriveRepo(new DriveClient({ token, refresh: silentRefresh }));
+  return new DriveRepo(new DriveClient({ token, refresh: silentRefresh, signal: () => inflight.signal }));
+}
+
+// ---------------------------------------------------------------- Batch 8: folders (default save folder, names)
+
+const DEFAULT_FOLDER_KEY = "easel:drive:defaultFolder:v1";
+const EXPORT_FOLDER_KEY = "easel:drive:exportFolder:v1";
+
+export interface FolderRef {
+  id: string;
+  name: string;
+}
+
+function readFolderPref(key: string): FolderRef | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "null") as (FolderRef & { email?: string }) | null;
+    const email = useDrive.getState().user?.emailAddress;
+    if (v && typeof v.id === "string" && typeof v.name === "string" && (!v.email || v.email === email)) return { id: v.id, name: v.name.slice(0, 200) };
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function writeFolderPref(key: string, f: FolderRef | null) {
+  try {
+    if (f) localStorage.setItem(key, JSON.stringify({ id: f.id, name: f.name, email: useDrive.getState().user?.emailAddress }));
+    else localStorage.removeItem(key);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** The folder new designs are saved in when none is chosen (null = Easel Designs). */
+export const defaultSaveFolder = () => readFolderPref(DEFAULT_FOLDER_KEY);
+export const setDefaultSaveFolder = (f: FolderRef | null) => writeFolderPref(DEFAULT_FOLDER_KEY, f);
+/** Last folder an export was saved to (the export picker opens there). */
+export const lastExportFolder = () => readFolderPref(EXPORT_FOLDER_KEY);
+
+const folderNames = new Map<string, string>();
+
+/** Display name of a Drive folder (cached; Easel Designs / My Drive known without a request). */
+export async function folderNameOf(id: string | null): Promise<string | null> {
+  if (!id) return null;
+  if (id === MY_DRIVE) return "My Drive";
+  if (id === useDrive.getState().rootId) return ROOT_FOLDER_NAME;
+  const hit = folderNames.get(id);
+  if (hit) return hit;
+  try {
+    const f = await getRepo().getFolder(id);
+    folderNames.set(id, f.name);
+    return f.name;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberFolderName(id: string, name: string) {
+  folderNames.set(id, name);
+}
+
+/** Keep `folderName` in step with `folderId`. */
+async function syncFolderName() {
+  const id = useDrive.getState().folderId;
+  const name = await folderNameOf(id);
+  if (useDrive.getState().folderId === id) useDrive.getState().set({ folderName: name });
 }
 
 // Batch 7T: saved templates sync through the same repository while signed in.
@@ -108,8 +178,10 @@ function restoreBinding(email: string) {
 
 function bind(docId: string | null, file: DriveFile | null) {
   boundDocId = file ? docId : null;
-  useDrive.getState().set({ fileId: file?.id ?? null, folderId: file?.parents?.[0] ?? useDrive.getState().folderId });
+  const before = useDrive.getState().folderId;
+  useDrive.getState().set({ fileId: file?.id ?? null, folderId: file?.parents?.[0] ?? before });
   writeBinding();
+  if (useDrive.getState().folderId !== before || !useDrive.getState().folderName) void syncFolderName();
 }
 
 // ---------------------------------------------------------------- session
@@ -126,6 +198,8 @@ export async function initDrive(): Promise<"restored" | "none"> {
     useDrive.getState().set({ status: "unconfigured", hint });
     return "none";
   }
+  // Batch 8: already connected in this page (e.g. signed in on /login, then a client-side navigation).
+  if (useDrive.getState().status === "signedIn" && session && readSession()) return "restored";
   const s = readSession();
   if (s) {
     await connect(s, hint);
@@ -142,6 +216,7 @@ export async function signIn() {
   useDrive.getState().set({ status: "connecting", authError: null });
   try {
     const s = await requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email, domain });
+    inflight = new AbortController();
     await connect(s, hint);
   } catch (e) {
     useDrive.getState().set({ status: e instanceof AuthError && e.kind === "unconfigured" ? "unconfigured" : hint ? "expired" : "signedOut", authError: describeAuthError(e) });
@@ -168,12 +243,19 @@ async function silentRefresh(): Promise<string | null> {
   }
 }
 
+/**
+ * The session ended (401 after a refresh attempt, revoked token): Drive sync
+ * pauses, every edit keeps going to the browser autosave, and the editor shows
+ * "Session expired — Re-authenticate". Nothing is discarded.
+ */
 function expire() {
+  const wasSignedIn = useDrive.getState().status === "signedIn";
   session = null;
   clearSession();
+  clearTimeout(saveTimer);
   setMediaStore(localMediaStore);
   const d = useDrive.getState();
-  d.set({ status: d.hint ? "expired" : "signedOut", sync: d.fileId ? "error" : "local", syncError: d.fileId ? describeDriveError(new DriveError("auth", "")) : null });
+  d.set({ status: d.hint ? "expired" : "signedOut", sync: d.fileId ? "error" : "local", syncError: d.fileId ? describeDriveError(new DriveError("auth", "")) : null, sessionLost: wasSignedIn || d.sessionLost });
 }
 
 async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>) {
@@ -193,11 +275,13 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
     if (hint && hint.email !== user.emailAddress) localStorage.removeItem(BINDING_KEY); // another account
     const newHint = { email: user.emailAddress, name: user.displayName || user.emailAddress };
     saveAccountHint(newHint);
-    d.set({ status: "signedIn", user, hint: newHint, authError: null });
+    d.set({ status: "signedIn", user, hint: newHint, authError: null, sessionLost: false });
     setMediaStore(driveMediaStore);
     const rootId = await repo.ensureRoot();
     const bound = restoreBinding(user.emailAddress);
-    d.set({ rootId, folderId: useDrive.getState().folderId ?? rootId });
+    // Batch 8: an unsaved design goes to the user's default save folder (if set), else Easel Designs.
+    d.set({ rootId, folderId: useDrive.getState().folderId ?? defaultSaveFolder()?.id ?? rootId });
+    void syncFolderName();
     d.bumpLists();
     void refreshMedia();
     void pullAll();
@@ -231,15 +315,30 @@ async function refuseAccount(email: string, domain: string) {
   useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: describeAuthError(e), fileId: null, folderId: null, rootId: null, sync: "local", syncError: null });
 }
 
-export async function signOut() {
-  if (isSignedIn()) await Promise.race([saveNow(), new Promise((r) => setTimeout(r, 4000))]).catch(() => undefined);
+/**
+ * Batch 8 sign-out teardown: one last save attempt (the browser autosave keeps
+ * the design whatever happens), then every in-flight Drive request is aborted,
+ * autosave and sync timers stop, the token is revoked with Google, GIS
+ * auto-select is disabled, and the token, profile, binding, folder caches and
+ * media list are wiped. Resolves `saved: false` if the last save failed (the
+ * design is still in this browser).
+ */
+export async function signOut(): Promise<{ saved: boolean }> {
+  let saved = true;
+  if (isSignedIn()) saved = (await Promise.race([saveNow(), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]).catch(() => false)) !== false;
   const t = session?.accessToken ?? null;
+  inflight.abort();
+  inflight = new AbortController();
   session = null;
   repo?.reset();
   repo = null;
   boundDocId = null;
   lastSavedDoc = null;
+  rerun = false;
   clearTimeout(saveTimer);
+  for (const k of Object.keys(syncTimers)) clearTimeout(syncTimers[k]);
+  mediaCache.clear();
+  folderNames.clear();
   try {
     localStorage.removeItem(BINDING_KEY);
   } catch {
@@ -247,7 +346,8 @@ export async function signOut() {
   }
   setMediaStore(localMediaStore);
   await revokeSession(t);
-  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, folderId: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, media: [], dialog: null });
+  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, media: [], dialog: null, sessionLost: false });
+  return { saved };
 }
 
 if (typeof window !== "undefined") {
@@ -303,13 +403,59 @@ async function makeThumbnail(doc: EditorDocument): Promise<Uint8Array | null> {
 }
 
 /**
- * Batch 7E: save an exported file (PPTX / PDF / PNG) to Google Drive next to the
- * designs (`Easel Designs/`, or the open design's folder) with its real extension
- * and MIME type. The editable Easel project itself keeps saving as before.
+ * Batch 7E / 8: save an exported file (PPTX / PDF / PNG / JPG / SVG) to the Drive
+ * folder the user picked (default: the open design's folder, else Easel Designs)
+ * with its real extension and MIME type. The editable project keeps saving as before.
  */
-export async function saveExportToDrive(o: { filename: string; kind: DriveExportKind; content: Blob }): Promise<DriveFile> {
+export async function saveExportToDrive(o: { filename: string; kind: DriveExportKind; content: Blob; folder?: FolderRef | null }): Promise<{ file: DriveFile; folderId: string }> {
   const d = useDrive.getState();
-  return getRepo().saveExport({ ...o, parentId: d.folderId ?? d.rootId ?? undefined, docId: useEditor.getState().doc.id });
+  const r = getRepo();
+  const folderId = o.folder?.id ?? d.folderId ?? d.rootId ?? (await r.ensureRoot());
+  const file = await r.saveExport({ filename: o.filename, kind: o.kind, content: o.content, parentId: folderId, docId: useEditor.getState().doc.id });
+  if (o.folder) {
+    rememberFolderName(o.folder.id, o.folder.name);
+    writeFolderPref(EXPORT_FOLDER_KEY, o.folder);
+  }
+  return { file, folderId: file.parents?.[0] ?? folderId };
+}
+
+/**
+ * Batch 8 (File › Save to folder…): save the open design into `folder`. Not yet in Drive:
+ * it is created there. Already saved elsewhere: it is moved there (same file, no copy).
+ * `makeDefault` also makes it the folder new designs are saved in.
+ */
+export async function saveToFolder(folder: FolderRef, o: { makeDefault?: boolean } = {}): Promise<boolean> {
+  rememberFolderName(folder.id, folder.name);
+  if (o.makeDefault) setDefaultSaveFolder(folder);
+  const d = useDrive.getState();
+  if (d.fileId && d.folderId !== folder.id) {
+    try {
+      await getRepo().move(d.fileId, folder.id);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  useDrive.getState().set({ folderId: folder.id, folderName: folder.name });
+  writeBinding();
+  useDrive.getState().bumpLists();
+  return saveNow({ thumbnail: true });
+}
+
+/**
+ * Batch 8: Ctrl+S / File › Save to Drive with feedback: "Saving…", then
+ * "Saved to <folder>" or "Save failed: … Your changes are kept in this browser."
+ */
+export async function saveWithFeedback(): Promise<boolean> {
+  const d = useDrive.getState();
+  if (d.status !== "signedIn") {
+    showToast(d.status === "expired" ? "Saved in this browser. Reconnect Google Drive to save there too." : "Saved in this browser");
+    return false;
+  }
+  showToast("Saving…");
+  const ok = await saveNow({ thumbnail: true });
+  const after = useDrive.getState();
+  showToast(ok ? `Saved to ${after.folderName ?? "Google Drive"}` : `Save failed: ${after.syncError ?? "Google Drive didn't accept the save."} Your changes are kept in this browser.`);
+  return ok;
 }
 
 /** Debounced autosave (called on every document change while signed in). */
@@ -420,6 +566,7 @@ export async function openDesign(fileId: string) {
     lastSavedDoc = doc;
     useDrive.getState().set({ fileId: file.id, folderId: file.parents?.[0] ?? null, sync: "saved", syncError: null, lastSavedAt: file.modifiedTime ?? null });
     writeBinding();
+    void syncFolderName();
     useEditor.getState().loadDocument(doc);
     void loadDocumentFonts(doc.pages);
   } catch (e) {
@@ -431,8 +578,9 @@ export async function openDesign(fileId: string) {
 export async function newDesign(folderId: string | null, width = 1920, height = 1080, from?: { pages: Page[]; title?: string }) {
   await saveNow();
   boundDocId = null;
-  useDrive.getState().set({ fileId: null, folderId: folderId ?? useDrive.getState().rootId });
+  useDrive.getState().set({ fileId: null, folderId: folderId ?? defaultSaveFolder()?.id ?? useDrive.getState().rootId });
   writeBinding();
+  void syncFolderName();
   useEditor.getState().newDocument(width, height);
   if (from?.pages.length) {
     const d = useEditor.getState().doc;
@@ -441,18 +589,20 @@ export async function newDesign(folderId: string | null, width = 1920, height = 
   if (isSignedIn()) await saveNow({ thumbnail: true });
 }
 
-/** Save As: a copy of the open design under a new name; the editor switches to the copy. */
-export async function saveAs(name: string) {
+/** Save As: a copy of the open design under a new name (Batch 8: in a chosen folder); the editor switches to the copy. */
+export async function saveAs(name: string, folder?: FolderRef | null) {
   await saveNow();
   const cur = useEditor.getState().doc;
   const now = new Date().toISOString();
   const copy: EditorDocument = { ...structuredClone(cur), id: newId("doc"), title: designName(name), createdAt: now, updatedAt: now };
   try {
     const d = useDrive.getState();
-    const file = await getRepo().saveDesign(copy, { parentId: d.folderId ?? d.rootId, thumbnail: await makeThumbnail(copy) });
+    if (folder) rememberFolderName(folder.id, folder.name);
+    const file = await getRepo().saveDesign(copy, { parentId: folder?.id ?? d.folderId ?? d.rootId, thumbnail: await makeThumbnail(copy) });
     boundDocId = copy.id;
     useDrive.getState().set({ fileId: file.id, folderId: file.parents?.[0] ?? d.folderId, sync: "saved", lastSavedAt: file.modifiedTime ?? now });
     writeBinding();
+    void syncFolderName();
     lastSavedDoc = copy;
     useEditor.getState().loadDocument(copy);
     useDrive.getState().bumpLists();
@@ -500,6 +650,7 @@ export async function moveFile(fileId: string, toFolderId: string) {
     if (fileId === useDrive.getState().fileId) {
       useDrive.getState().set({ folderId: toFolderId });
       writeBinding();
+      void syncFolderName();
     }
     useDrive.getState().bumpLists();
     return f;
@@ -647,7 +798,7 @@ export async function pullAll() {
 
 /** Subscriptions that push local brand / recents changes to Drive (debounced). */
 export function watchUserData(): () => void {
-  const timers: Record<string, ReturnType<typeof setTimeout>> = {};
+  const timers = syncTimers;
   const later = (k: string, fn: (r: DriveRepo) => Promise<void>) => {
     if (applyingRemote || !isSignedIn()) return;
     clearTimeout(timers[k]);

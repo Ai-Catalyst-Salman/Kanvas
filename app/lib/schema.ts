@@ -1,4 +1,4 @@
-import * as z from "zod";
+import { z } from "./zod";
 
 /**
  * Document schema v1: Document -> Pages[] -> Elements[].

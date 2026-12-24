@@ -12,8 +12,7 @@ import { openCommentComposer } from "@/components/editor/ProButtons";
 import { editorKeysBlocked } from "@/store/app";
 import { clearSlot, startCellEdit } from "@/components/editor/dataActions";
 import { colsOf, expandRange, rowsOf, stepCell, mergeCovering } from "@/lib/table";
-import { useDrive } from "@/store/drive";
-import { saveNow } from "@/components/editor/drive/driveRuntime";
+import { saveWithFeedback } from "@/components/editor/drive/driveRuntime";
 
 /** Keys while table cells are selected (not editing). Returns true when handled. */
 function handleCellKeys(e: KeyboardEvent): boolean {
@@ -113,7 +112,8 @@ export function useShortcuts() {
       // Batch 5: Ctrl+S saves to Google Drive now (signed in); never the browser's "Save page".
       if (mod && !e.altKey && !e.shiftKey && key === "s") {
         e.preventDefault();
-        if (useDrive.getState().status === "signedIn") void saveNow({ thumbnail: true });
+        // Batch 8: visible feedback ("Saving…" → "Saved to <folder>" / "Save failed …").
+        void saveWithFeedback();
         return;
       }
       if (isTypingTarget(e.target)) return;

@@ -3181,6 +3181,32 @@
         "node scripts/drawer-jitter.mjs http://localhost:3102 (199/199 STABLE, CLS 0)",
         "node scripts/smoke.mjs http://localhost:3102 (514/514, 0 console errors, 0 unhandled rejections)"
       ]
+    },
+    "B8-FINAL": {
+      "title": "Batch 8-FINAL: exact 1:1 Download / Save-to-Drive sizes at any zoom, Drive Folder Picker, /login + secure sign-out, OWASP hardening (CSP / COOP same-origin-allow-popups, SSRF, rate limits, eval-free)",
+      "completed": "2026-12-23",
+      "spec": "specs/parity/batch8-final-auth-drive-security.md",
+      "verification": [
+        "npm run typecheck; npm run lint (0 errors)",
+        "npm test (554/554: + 24 in tests/batch8-export-size-parity.test.ts, + 30 in tests/batch8-security-hardening.test.ts)",
+        "npm run build: startup 565.0 KB raw / 174.2 KB gz (baseline 564.8 / 174.1), 0 secrets / Supabase",
+        "next start -p 3101 (fresh): security headers on /, /login, /api/stock/pixabay; SSRF probes 403; burst 429 + Retry-After",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (all STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 (529/529, 0 console errors, 0 CSP violations, 0 unhandled rejections)"
+      ]
+    },
+    "B9-TOOLS-T1": {
+      "title": "Batch 9: Canva-style Tools panel (Enhance / Reimagine / Select elements / Edit & Effects) + Tier-1 on-device tools (Auto Focus, Face Retouch, Upscale, Magic Eraser, Magic Grab, Grab Text); Tier-2 honest AI API / GPU sheets",
+      "completed": "2026-12-24",
+      "spec": "specs/parity/batch9-tools-tier1.md",
+      "verification": [
+        "npm run typecheck; npm run lint (0 errors, 0 warnings)",
+        "npm test (592/592: + 38 in tests/batch9-tools-tier1.test.ts)",
+        "npm run build: startup 565.0 KB raw / 174.6 KB gz (B8 565.0 / 174.2); tesseract.js, inpaint worker and tool code only in lazy chunks; 0 secrets / Supabase; no eval / new Function in tool chunks",
+        "next start -p 3101 (fresh): CSP (no unsafe-eval, worker-src 'self' blob:, frame-ancestors 'none'), COOP same-origin-allow-popups, DENY on /, /login, /api/stock/pixabay, /ocr/*",
+        "node scripts/drawer-jitter.mjs http://localhost:3101 (199 STABLE, CLS 0)",
+        "node scripts/smoke.mjs http://localhost:3101 (543/543, 0 console errors, 0 CSP violations page + workers, 0 unhandled rejections; real self-hosted OCR). Two earlier runs were cut short by headless-Chrome renderer OOM on a 7.9 GB host with ~1 GB free (0 failed checks before the crash)"
+      ]
     }
   }
 }

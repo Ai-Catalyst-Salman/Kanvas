@@ -16,6 +16,7 @@ import * as rt from "@/components/editor/drive/driveRuntime";
 import { copyDesignLink, copyWithToast } from "@/components/editor/drive/AccountPopover";
 import { runContextAction } from "@/components/editor/ContextMenu";
 import { createDesign, goEditor, goHome, startFromTemplate } from "@/components/home/homeActions";
+import { readSession } from "@/lib/drive/auth";
 
 type Fake = ReturnType<typeof createFakeDrive>;
 let fake: Fake;
@@ -262,8 +263,11 @@ describe("Account popover", () => {
 
   it("Sign out revokes the session token and the status says signed out", async () => {
     await rt.signIn();
-    expect(sessionStorage.length).toBeGreaterThan(0);
+    // Batch 8: the token lives in memory only (never sessionStorage); sign-out wipes it.
+    expect(readSession()).not.toBeNull();
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain(readSession()!.accessToken);
     await rt.signOut();
+    expect(readSession()).toBeNull();
     const d = useDrive.getState();
     expect(d.status).toBe("signedOut");
     expect(accountStatus(d.status, d.sync).text).toMatch(/Signed out/);

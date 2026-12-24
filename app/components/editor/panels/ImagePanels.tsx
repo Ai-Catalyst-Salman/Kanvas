@@ -1,7 +1,37 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowLeft, ChevronDown, Crop, Droplets, FlipHorizontal2, FlipVertical2, Palette, SlidersHorizontal, Sparkles, Sun, SquareDashed, Wand2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+import {
+  ArrowLeft,
+  ChevronDown,
+  Clapperboard,
+  Crop,
+  Droplets,
+  Eraser,
+  Expand,
+  Focus,
+  FlipHorizontal2,
+  FlipVertical2,
+  Grab,
+  ImagePlus,
+  Images,
+  Layers,
+  Loader2,
+  Maximize2,
+  Palette,
+  ScanText,
+  Scissors,
+  Smile,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  SquareDashed,
+  Upload,
+  Wand2,
+} from "lucide-react";
+import { useImageTools, isRasterView, type Tier2Id, type ToolView } from "@/store/imageTools";
+import { useElements } from "@/store/elements";
 import { useActivePage, useEditor } from "@/store/editor";
 import type { Duotone, ImageAdjust } from "@/lib/schema";
 import { ADJUST_CONTROLS, DEFAULT_ADJUST, FILTER_PRESETS, adjustToCssFilter, findPreset, imageCssFilter, isDefaultAdjust } from "@/lib/imageFilters";
@@ -107,16 +137,45 @@ function SubHeader({ title, onBack }: { title: string; onBack: () => void }) {
   );
 }
 
-function ToolButton({ label, Icon, onClick, busy }: { label: string; Icon: typeof Sparkles; onClick: () => void; busy?: boolean }) {
+/**
+ * Batch 9: Canva-style circular tool tile: the selected image as a round
+ * thumbnail with the tool's icon on top (fixed 56 px circle, so the grid
+ * never shifts). Tier-2 tools carry a small "AI API" pill.
+ */
+function ToolButton({ label, Icon, onClick, busy, src, pill, disabled, title }: { label: string; Icon: typeof Sparkles; onClick: () => void; busy?: boolean; src?: string; pill?: string; disabled?: boolean; title?: string }) {
   return (
-    <button type="button" onClick={onClick} disabled={busy} aria-busy={busy || undefined} className="flex flex-col items-center gap-1 text-xs text-neutral-700 disabled:opacity-60">
-      <span className="flex h-14 w-14 items-center justify-center rounded-full border border-neutral-200 bg-white shadow-sm hover:bg-neutral-50">
-        <Icon size={20} />
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy || disabled}
+      title={title}
+      aria-label={pill ? `${label} (requires ${pill})` : undefined}
+      data-tool-tile={label}
+      aria-busy={busy || undefined}
+      className="group flex min-w-0 flex-col items-center gap-1 text-center text-xs leading-tight text-neutral-700 disabled:opacity-50"
+    >
+      <span className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-neutral-200 bg-neutral-50 shadow-sm transition-shadow group-hover:ring-2 group-hover:ring-violet-300 group-active:ring-violet-500">
+        {src && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt="" aria-hidden draggable={false} className="absolute inset-0 h-full w-full object-cover opacity-60" />
+        )}
+        <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-neutral-800 shadow-sm">{busy ? <Loader2 size={16} className="animate-spin" /> : <Icon size={16} />}</span>
+        {pill && <span aria-hidden className="absolute bottom-0 left-1/2 -translate-x-1/2 rounded-full bg-amber-100 px-1 text-[9px] font-semibold leading-3 text-amber-800">{pill}</span>}
       </span>
-      {label}
+      <span className="w-full truncate">{label}</span>
     </button>
   );
 }
+
+/** Batch 9: the on-device tool views load on first use (none of their code is in startup JS). */
+const ToolViewHost = dynamic(() => import("./tools/ToolViews"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-24 items-center justify-center text-xs text-neutral-500" data-tool-loading>
+      <Loader2 size={16} className="mr-1.5 animate-spin" aria-hidden /> Loading tool…
+    </div>
+  ),
+});
 
 /** Batch 4F: Blur tool (the Adjust blur value, on its own). */
 function BlurView({ target, onBack }: { target: ImageTarget; onBack: () => void }) {
@@ -249,47 +308,133 @@ function DuotoneSection({ target, onCustom }: { target: ImageTarget; onCustom: (
   );
 }
 
-type EditView = "root" | "adjust" | "shadows" | "blur" | "duotone";
+/** Open a tool view for the current image (also used by the toolbar's Eraser button). */
+export function openImageTool(view: ToolView, targetId: string | null) {
+  useImageTools.getState().setView(view, targetId);
+}
 
-/** "Edit image" side panel: Tools (Enhance / Edit), Filter dropdown, Duotone (Batch 4F layout). */
+function ToolGroup({ label, children, note }: { label: string; children: React.ReactNode; note?: string }) {
+  return (
+    <div role="group" aria-label={label}>
+      <h4 className="mb-2 flex items-center justify-between text-xs font-medium uppercase tracking-wide text-neutral-500">
+        {label}
+        {note && <span className="normal-case tracking-normal text-neutral-400">{note}</span>}
+      </h4>
+      <div className="grid grid-cols-4 gap-x-1.5 gap-y-3">{children}</div>
+    </div>
+  );
+}
+
+const TIER2: { id: Tier2Id; label: string; Icon: typeof Sparkles }[] = [
+  { id: "magic-edit", label: "Magic Edit", Icon: Sparkles },
+  { id: "image-to-video", label: "Image to Video", Icon: Clapperboard },
+  { id: "bg-generator", label: "BG Generator", Icon: ImagePlus },
+  { id: "magic-expand", label: "Magic Expand", Icon: Expand },
+];
+
+/** Nothing (or no image) selected: say so, and offer a way to get an image. */
+function ToolsEmptyState() {
+  const s = useEditor.getState;
+  return (
+    <div className="space-y-3" data-tools-empty>
+      <p className="text-sm text-neutral-600">Select an image to use editing tools.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            s().setSidePanel(null);
+            s().setRailTab("uploads");
+          }}
+          className="flex items-center justify-center gap-1.5 rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50"
+        >
+          <Upload size={15} aria-hidden /> Uploads
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            s().setSidePanel(null);
+            s().setRailTab("elements");
+            useElements.getState().openCategory("photos");
+          }}
+          className="flex items-center justify-center gap-1.5 rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50"
+        >
+          <Images size={15} aria-hidden /> Photos
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "Edit image" side panel (Batch 9 layout): circular tool tiles grouped as
+ * Enhance / Reimagine / Select elements, the existing Edit & Effects tools
+ * below them, then the Filter dropdown and Duotone (Batch 4F).
+ */
 export function ImageEditPanel() {
   const target = useImageTarget();
-  const [view, setView] = useState<EditView>("root");
+  const view = useImageTools((s) => s.view);
+  const toolTarget = useImageTools((s) => s.targetId);
+  const setView = (v: ToolView) => useImageTools.getState().setView(v, target?.id ?? null);
   const [enhancing, setEnhancing] = useState(false);
-  if (!target) return <p className="text-sm text-neutral-500">Select an image, or a frame that holds an image, to edit it.</p>;
-  if (view === "adjust") return <AdjustView target={target} onBack={() => setView("root")} />;
-  if (view === "shadows") return <ShadowPanel onBack={() => setView("root")} />;
-  if (view === "blur") return <BlurView target={target} onBack={() => setView("root")} />;
-  if (view === "duotone") return <DuotoneCustomView target={target} onBack={() => setView("root")} />;
+  const targetId = target?.id ?? null;
+  // Switching the selection (or closing the panel) closes a pixel tool and drops its strokes / results.
+  useEffect(() => {
+    const st = useImageTools.getState();
+    if (isRasterView(st.view) && st.targetId !== targetId) st.reset();
+  }, [targetId]);
+  useEffect(() => () => useImageTools.getState().reset(), []);
+  if (typeof view === "object") return <ToolViewHost view={view} el={null} />;
+  if (!target) return <ToolsEmptyState />;
+  const back = () => setView("root");
+  if (view === "adjust") return <AdjustView target={target} onBack={back} />;
+  if (view === "shadows") return <ShadowPanel onBack={back} />;
+  if (view === "blur") return <BlurView target={target} onBack={back} />;
+  if (view === "duotone") return <DuotoneCustomView target={target} onBack={back} />;
+  if (isRasterView(view) && toolTarget === target.id) return <ToolViewHost view={view} el={target.type === "image" ? target : null} />;
+  const src = lookOf(target).src;
+  const isImage = target.type === "image";
+  const raster = (v: ToolView, label: string, Icon: typeof Sparkles) => (
+    <ToolButton label={label} Icon={Icon} src={src} disabled={!isImage || target.locked} title={isImage ? undefined : "Available for images (not frames)"} onClick={() => setView(v)} />
+  );
   return (
     <div className="space-y-5">
-      <section aria-label="Tools" className="space-y-3">
+      <section aria-label="Tools" className="space-y-4">
         <h3 className="text-sm font-semibold text-neutral-800">Tools</h3>
-        <div role="group" aria-label="Enhance">
-          <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-neutral-500">Enhance</h4>
-          <div className="grid grid-cols-4 gap-2">
-            <ToolButton label="Adjust" Icon={SlidersHorizontal} onClick={() => setView("adjust")} />
-            <ToolButton
-              label="Auto enhance"
-              Icon={Wand2}
-              busy={enhancing}
-              onClick={() => {
-                setEnhancing(true);
-                void autoEnhance().finally(() => setEnhancing(false));
-              }}
-            />
-            <ToolButton label="Blur" Icon={Droplets} onClick={() => setView("blur")} />
-          </div>
-        </div>
-        <div role="group" aria-label="Edit">
-          <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-neutral-500">Edit</h4>
-          <div className="grid grid-cols-4 gap-2">
-            {target.type === "image" && <ToolButton label="Crop" Icon={Crop} onClick={() => void startCrop(target.id)} />}
-            <ToolButton label="Flip H" Icon={FlipHorizontal2} onClick={() => flip("x")} />
-            <ToolButton label="Flip V" Icon={FlipVertical2} onClick={() => flip("y")} />
-            <ToolButton label="Shadows" Icon={SquareDashed} onClick={() => setView("shadows")} />
-          </div>
-        </div>
+        <ToolGroup label="Enhance">
+          <ToolButton label="Adjust" Icon={SlidersHorizontal} src={src} onClick={() => setView("adjust")} />
+          {raster("upscale", "Upscale", Maximize2)}
+          {raster("bg-remover", "BG Remover", Scissors)}
+          {raster("eraser", "Magic Eraser", Eraser)}
+          <ToolButton label="Blur" Icon={Droplets} src={src} onClick={() => setView("blur")} />
+          {raster("autofocus", "Auto Focus", Focus)}
+          {raster("retouch", "Face Retouch", Smile)}
+        </ToolGroup>
+        <ToolGroup label="Reimagine" note="Tier 2">
+          {TIER2.map((t) => (
+            <ToolButton key={t.id} label={t.label} Icon={t.Icon} src={src} pill="AI API" onClick={() => setView({ info: t.id })} />
+          ))}
+        </ToolGroup>
+        <ToolGroup label="Select elements">
+          <ToolButton label="Magic Layers" Icon={Layers} src={src} pill="AI API" onClick={() => setView({ info: "magic-layers" })} />
+          {raster("grab", "Magic Grab", Grab)}
+          {raster("grabtext", "Grab Text", ScanText)}
+        </ToolGroup>
+        <ToolGroup label="Edit & Effects">
+          <ToolButton
+            label="Auto enhance"
+            Icon={Wand2}
+            src={src}
+            busy={enhancing}
+            onClick={() => {
+              setEnhancing(true);
+              void autoEnhance().finally(() => setEnhancing(false));
+            }}
+          />
+          {isImage && <ToolButton label="Crop" Icon={Crop} src={src} onClick={() => void startCrop(target.id)} />}
+          <ToolButton label="Flip H" Icon={FlipHorizontal2} src={src} onClick={() => flip("x")} />
+          <ToolButton label="Flip V" Icon={FlipVertical2} src={src} onClick={() => flip("y")} />
+          <ToolButton label="Shadows" Icon={SquareDashed} src={src} onClick={() => setView("shadows")} />
+        </ToolGroup>
       </section>
       <FilterSection target={target} />
       <DuotoneSection target={target} onCustom={() => setView("duotone")} />

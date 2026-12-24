@@ -1,6 +1,7 @@
-import * as z from "zod";
+import { z } from "./zod";
 import { DocumentSchema, ElementSchema, type EditorDocument, type EditorElement } from "./schema";
 import { sanitizeHtml, sanitizeSvg } from "./sanitize";
+import { safeJsonParse } from "./security";
 
 export const CLIPBOARD_MIME = "application/x-easel-elements+json";
 export const CLIPBOARD_TEXT_PREFIX = "easel-elements:";
@@ -51,12 +52,11 @@ export function sanitizeElements(els: EditorElement[]): EditorElement[] {
 }
 
 export function parseDocument(json: string): ParseResult {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(json);
-  } catch {
-    return { ok: false, error: "File is not valid JSON." };
-  }
+  // Batch 8: size-capped, and `__proto__` / `constructor` / `prototype` keys dropped at every depth before validation.
+  const parsed = safeJsonParse(json);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const raw = parsed.value;
+  if (!raw || typeof raw !== "object" || (raw as { schemaVersion?: unknown }).schemaVersion !== 1) return { ok: false, error: "Unsupported design file (schemaVersion must be 1)." };
   const result = DocumentSchema.safeParse(raw);
   if (!result.success) return { ok: false, error: z.prettifyError(result.error) };
   const doc = result.data;
@@ -71,7 +71,9 @@ export function parseDocument(json: string): ParseResult {
 export function parseClipboardElements(text: string): EditorElement[] | null {
   const body = text.startsWith(CLIPBOARD_TEXT_PREFIX) ? text.slice(CLIPBOARD_TEXT_PREFIX.length) : text;
   try {
-    const parsed = z.array(ElementSchema).safeParse(JSON.parse(body));
+    const json = safeJsonParse(body, 32 * 1024 * 1024);
+    if (!json.ok) return null;
+    const parsed = z.array(ElementSchema).safeParse(json.value);
     if (!parsed.success) return null;
     return sanitizeElements(parsed.data.filter(srcsAllowed));
   } catch {

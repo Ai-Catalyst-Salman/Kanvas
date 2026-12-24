@@ -1,5 +1,6 @@
 "use client";
 
+import { safeLinkUrl } from "@/lib/security";
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type { EditorElement, FrameElement, ImageElement, PathElement, ShapeElement, SvgElement, TextElement } from "@/lib/schema";
 import { coverPlacement, croppedImageRect, imageCssFilter, isFullCrop } from "@/lib/imageFilters";
@@ -30,7 +31,8 @@ interface Props {
 
 export const ElementView = memo(function ElementView({ el, interactive, editing = false, animTarget = false }: Props) {
   // Batch 5B: alt text names the element for screen readers; links open from Present and /view (never from the editor or thumbnails).
-  const link = !interactive && animTarget && el.link && /^(https?:|mailto:|tel:)/i.test(el.link) ? el.link : undefined;
+  // Batch 8: one tested gate (lib/security safeLinkUrl): http(s), mailto, tel only; never javascript:, data:, vbscript:.
+  const link = !interactive && animTarget ? (safeLinkUrl(el.link) ?? undefined) : undefined;
   return (
     <div
       data-element-id={interactive ? el.id : undefined}

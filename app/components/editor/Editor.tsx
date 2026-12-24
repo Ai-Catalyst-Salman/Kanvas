@@ -22,7 +22,7 @@ import { RECENTS_STORAGE_KEY, mergeRecents, parseRecents, serializeRecents } fro
 import { FONT_RECENTS_KEY, mergeFontRecents, parseFontRecents, serializeFontRecents } from "@/lib/fontRecents";
 import { useDrive } from "@/store/drive";
 import { initDrive, watchDocument, watchUserData } from "./drive/driveRuntime";
-import { DriveDialogHost } from "./drive/DriveUI";
+import { DriveDialogHost, SessionExpiredBanner } from "./drive/DriveUI";
 import { SaveTemplateDialogHost } from "./SaveTemplateDialog";
 import { useApp } from "@/store/app";
 import { persistElementsPrefs } from "@/store/elements";
@@ -227,6 +227,7 @@ export default function Editor() {
     </div>
     {view === "home" && <HomeDashboard />}
     <DriveDialogHost />
+    <SessionExpiredBanner />
     <SaveTemplateDialogHost />
     <Toaster />
     </>

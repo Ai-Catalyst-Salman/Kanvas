@@ -160,6 +160,11 @@ await context.route(/^https:\/\/(cdn\.)?pixabay\.com\//, (route) => {
   pxMock.direct.push(route.request().url());
   return route.fulfill({ status: 404, body: "" });
 });
+// Batch 8: every Content-Security-Policy violation is recorded (and also logged by Chrome as a console error).
+await context.addInitScript(() => {
+  window.__csp = [];
+  document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI} @ ${e.sourceFile}:${e.lineNumber}:${e.columnNumber}`));
+});
 // Batch 6P: the BG Remover runs its deterministic stand-in (no model download in smoke).
 await context.addInitScript(() => {
   window.__EASEL_BG_REMOVER__ = "mock";
@@ -221,6 +226,10 @@ await context.route((u) => u.pathname.startsWith("/templates/packs/fig-smoke-"),
 });
 await context.route((u) => u.pathname.startsWith("/templates/assets/smoke/"), (route) => route.fulfill({ status: 200, contentType: "image/png", body: FOX_PNG }));
 const page = await context.newPage();
+// Batch 9: say why a run stops early (renderer crash vs. browser exit) instead of a bare "Target closed".
+page.on("crash", () => console.log("DIAG renderer process crashed (out of memory?)"));
+let closingBrowser = false;
+browser.on("disconnected", () => !closingBrowser && console.log("DIAG browser disconnected"));
 page.on("request", (r) => /\/3d\/3d-v1\.json$/.test(r.url()) && T7.hits.d3++);
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
@@ -629,9 +638,9 @@ const editRegion = () => page.getByRole("region", { name: "Edit image", exact: t
 const imgState = async () => { await page.waitForTimeout(800); return page.evaluate((id) => JSON.parse(localStorage.getItem("easel:document:v1")).pages.flatMap((p) => p.elements).find((e) => e.id === id), imgId); };
 const imgId = await imgEl.getAttribute("data-element-id");
 const filterUrl = (loc) => loc.evaluate((n) => [...n.querySelectorAll("*")].map((x) => getComputedStyle(x).filter).find((f) => f.includes("url(")) ?? "none");
-// IE1. Tools: Enhance (Adjust, Auto enhance, Blur) and Edit (Crop, Flip H, Flip V, Shadows)
-const toolNames = async (group) => (await editRegion().getByRole("group", { name: group }).getByRole("button").allInnerTexts()).map((t) => t.trim()).join(",");
-check("IE1 Tools: Enhance and Edit groups", (await toolNames("Enhance")) === "Adjust,Auto enhance,Blur" && (await toolNames("Edit")) === "Crop,Flip H,Flip V,Shadows", `${await toolNames("Enhance")} | ${await toolNames("Edit")}`);
+// IE1. Tools (Batch 9 layout): Enhance keeps Adjust / Blur; Auto enhance, Crop, Flip H, Flip V, Shadows live under Edit & Effects
+const toolNames = async (group) => (await editRegion().getByRole("group", { name: group, exact: true }).locator("[data-tool-tile]").evaluateAll((n) => n.map((x) => x.getAttribute("data-tool-tile")))).join(",");
+check("IE1 Tools: Enhance and Edit & Effects groups", (await toolNames("Enhance")) === "Adjust,Upscale,BG Remover,Magic Eraser,Blur,Auto Focus,Face Retouch" && (await toolNames("Edit & Effects")) === "Auto enhance,Crop,Flip H,Flip V,Shadows", `${await toolNames("Enhance")} | ${await toolNames("Edit & Effects")}`);
 // IE2. Filter dropdown: preset, intensity drag = one step, Reset
 const filterBtn = () => editRegion().getByRole("button", { name: /^Filter, current: / });
 if ((await filterBtn().getAttribute("aria-expanded")) !== "true") await filterBtn().click();
@@ -2598,7 +2607,9 @@ check("Q0 duotone image on a fresh page", qImg?.duotone?.highlight === "#ff0000"
 // Q1. 1× / 2× / 3× radio group: exact output sizes
 await openDownload("PNG");
 const sizeGroup = dlDialog().getByRole("radiogroup", { name: "Size" });
-check("Q1 Size offers 1×, 2×, 3×", (await sizeGroup.getByRole("radio").allInnerTexts()).join(",") === "1×,2×,3×");
+// Batch 8: 1× is labelled as the exact canvas size; a Custom width sits beside the presets.
+const q1Labels = (await sizeGroup.getByRole("radio").allInnerTexts()).map((t) => t.trim()).join(",");
+check("Q1 Size offers 1× Exact, 2× Crisp, 3× Print, Custom", q1Labels === "1× Exact,2× Crisp,3× Print,Custom", q1Labels);
 await onlyPage(qPage);
 await sizeGroup.getByRole("radio", { name: "3×" }).click();
 check("Q1 3× shows the output pixel size", (await dlDialog().getByText(`${qDoc.size.width * 3} × ${qDoc.size.height * 3} px`).count()) === 1);
@@ -2779,7 +2790,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   check("R2 Drive file: validated design JSON, schemaVersion 1, JPEG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/jpeg;base64,\/9j\//.test(d0.thumbnailLink ?? ""));
   check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) === undo0 && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
   const st = await page.evaluate(() => ({ local: JSON.stringify(localStorage), session: JSON.stringify(sessionStorage) }));
-  check("R2 access token in sessionStorage only (never localStorage)", st.session.includes(FAKE_TOKEN) && !st.local.includes(FAKE_TOKEN));
+  // Batch 8: the token is held in memory only (never sessionStorage / localStorage).
+  check("R2 access token in memory only (never sessionStorage or localStorage)", !st.session.includes(FAKE_TOKEN) && !st.local.includes(FAKE_TOKEN));
   await waitFor(() => drive.byRole("settings").length >= 3 && drive.byRole("uploads").length === 1);
   const settingNames = drive.byRole("settings").map((f) => f.name).sort().join(",");
   const sysId = drive.byRole("system")[0]?.id;
@@ -2987,6 +2999,10 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   check("R16 expired: Reconnect badge, edit kept in this browser", /reconnect/i.test(await statusText()) && (await savedDoc()).title === "Expired edit", await statusText());
   drive.addToken("renewed-token");
   await page.evaluate(() => Object.assign(window.__FAKE_GIS__, { deny: false, token: "renewed-token" }));
+  // Batch 8: tokens live in memory, so later page loads sign in again; the fake GIS keeps issuing the renewed token.
+  await page.context().addInitScript(() => {
+    window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [], requests: 0 }, { token: "renewed-token" });
+  });
   await reconnect.click();
   check("R16 reconnect resumes Drive saves", await waitFor(() => drive.files.get(fileId).name === "Expired edit"));
 
@@ -2999,12 +3015,18 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // R18. Sign out: revoked, session / binding / account hint gone, design kept in this browser.
   await page.getByRole("menuitem", { name: /^Google account:/ }).click();
   await page.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+  // Batch 8: sign-out lands on /login?signedOut=1 ("Signed out securely"); Continue offline returns to the design.
+  await page.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
+  await page.locator("[data-signed-out]").waitFor();
+  const out = await page.evaluate(() => ({ s: sessionStorage.getItem("easel:drive:session:v1"), store: JSON.stringify({ ...sessionStorage, ...localStorage }), b: localStorage.getItem("easel:drive:binding:v1"), a: localStorage.getItem("easel:drive:account:v1"), revoked: window.__FAKE_GIS__.revoked }));
+  const banner = await page.locator("[data-signed-out]").innerText();
+  await page.getByRole("button", { name: "Continue offline (browser only)" }).click();
+  await page.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
   await signInBtn().waitFor();
-  const out = await page.evaluate(() => ({ s: sessionStorage.getItem("easel:drive:session:v1"), b: localStorage.getItem("easel:drive:binding:v1"), a: localStorage.getItem("easel:drive:account:v1"), revoked: window.__FAKE_GIS__.revoked }));
   check(
-    "R18 sign out: token revoked; session, binding and account hint cleared; design kept locally",
-    !out.s && !out.b && !out.a && out.revoked.includes("renewed-token") && (await savedDoc()).title === "Expired edit" && /Saved in this browser/.test(await statusText()),
-    JSON.stringify({ ...out, status: await statusText() }),
+    "R18 sign out: token revoked; session, binding and account hint cleared; /login?signedOut=1 says so; design kept locally",
+    !out.s && !out.store.includes("renewed-token") && !out.b && !out.a && out.revoked.includes("renewed-token") && /Signed out securely/.test(banner) && (await savedDoc()).title === "Expired edit" && /Saved in this browser/.test(await statusText()),
+    JSON.stringify({ s: out.s, b: out.b, a: out.a, revoked: out.revoked, banner, status: await statusText() }),
   );
 
   // ================= Batch 5B: no dev badge, Home dashboard, account popover, element context menu =================
@@ -3193,11 +3215,20 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   check("S11 Open from Continue designing loads the design", await waitFor(async () => (await titleBox().inputValue()) === "Home Post"));
   check("S11 Home ↔ editor switching adds no undo step", (await undoBtn().isDisabled()) === true && undoS1 !== undefined);
 
-  // S12. Landing: a restored session lands on Home; ?view=editor keeps the direct editor route.
+  // S12. Batch 8: the token lives in memory only, so a reload asks for one Reconnect click (no account chooser:
+  // the remembered account is pre-selected); ?view=editor keeps the direct editor route.
   await page.reload();
-  await home().waitFor({ timeout: 10000 });
-  check("S12 reload with a Google session lands on Home", (await home().count()) === 1);
+  const reconnectBtn = page.getByRole("menuitem", { name: /^Reconnect Google Drive/ });
+  await reconnectBtn.waitFor({ timeout: 10000 });
+  const reqs0 = await page.evaluate(() => window.__FAKE_GIS__?.requests ?? 0);
+  await reconnectBtn.click();
+  await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+  const gisAfter = await page.evaluate(() => ({ prompt: window.__FAKE_GIS__?.lastPrompt, hint: window.__FAKE_GIS__?.lastLoginHint, requests: window.__FAKE_GIS__?.requests }));
+  const stS12 = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
+  check("S12 reload: no token survives it; one Reconnect click (remembered account, no chooser) restores Drive", gisAfter.prompt === "" && gisAfter.hint === "test.user@example.com" && gisAfter.requests === (reqs0 || 0) + 1 && !stS12.includes(FAKE_TOKEN), JSON.stringify(gisAfter));
   await page.goto(`${BASE}/?view=editor`);
+  await reconnectBtn.waitFor({ timeout: 10000 });
+  await reconnectBtn.click();
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   await page.waitForTimeout(600);
   check("S12 ?view=editor stays in the editor", (await home().count()) === 0 && (await titleBox().inputValue()) === "Home Post", `${await home().count()} / ${await titleBox().inputValue()}`);
@@ -4520,6 +4551,11 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   };
   const elP = page.getByRole("tabpanel", { name: "Elements" });
   if (await dlDialog().count()) await page.keyboard.press("Escape");
+  // Batch 8: earlier reloads dropped the in-memory token: reconnect once (remembered account).
+  if (await page.getByRole("menuitem", { name: /^Reconnect Google Drive/ }).count()) {
+    await page.getByRole("menuitem", { name: /^Reconnect Google Drive/ }).click();
+    await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+  }
   await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
   // A same-origin image with a known editor box (the Business 3D rocket).
   await page.getByRole("tab", { name: "Elements" }).click();
@@ -4567,8 +4603,16 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const before = new Set(drive.files.keys());
   const saveBtn = dlDialog().getByRole("button", { name: "Save to Google Drive" });
   const btnShown = (await saveBtn.count()) === 1;
-  if (btnShown) await saveBtn.click();
-  const link = dlDialog().getByRole("link", { name: "Open in Google Drive" });
+  if (btnShown) {
+    // Batch 8: the folder picker opens in the design's folder; "Save here" uploads there.
+    await saveBtn.click();
+    const picker = page.locator("[data-folder-picker]");
+    await picker.waitFor();
+    await picker.getByRole("button", { name: "Save here" }).waitFor();
+    await eWait(async () => picker.getByRole("button", { name: "Save here" }).isEnabled(), 10000);
+    await picker.getByRole("button", { name: "Save here" }).click();
+  }
+  const link = dlDialog().getByRole("link", { name: "Open file in Drive" });
   const linked = await eWait(async () => (await link.count()) === 1, 60000);
   const added = [...drive.files.values()].filter((f) => !before.has(f.id) && f.appProperties?.easel === "export");
   const up = added[0];
@@ -4606,12 +4650,651 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   if ((await page.getByRole("menu").count()) > 0) await page.keyboard.press("Escape");
 }
 
+// ================= Batch 8-FINAL: /login, folder picker, exact 1:1 export sizes at any zoom, selection, save/export to a chosen folder, sign-out =================
+{
+  const { default: JSZip } = await import("jszip");
+  const { PDFDocument } = await import("pdf-lib");
+  const bWait = async (fn, ms = 15000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn().catch(() => false)) return true;
+      await page.waitForTimeout(150);
+    }
+    return false;
+  };
+  const csp = [];
+  const takeCsp = async () => csp.push(...(await page.evaluate(() => window.__csp?.splice(0) ?? []).catch(() => [])));
+  const ihdr = (b) => ({ w: (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19], h: (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23] });
+  /** Decode an image in the page and return its size + the bbox of pixels that differ from the background. */
+  const paintedBox = (bytes, mime) =>
+    page.evaluate(
+      async ({ b64, mime }) => {
+        const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const bmp = await createImageBitmap(new Blob([bin], { type: mime }));
+        const c = new OffscreenCanvas(bmp.width, bmp.height);
+        const ctx = c.getContext("2d");
+        ctx.drawImage(bmp, 0, 0);
+        const d = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+        const bg = [d[0], d[1], d[2], d[3]];
+        let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+        const far = (i) => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60;
+        for (let y = 0; y < bmp.height; y++)
+          for (let x = 0; x < bmp.width; x++)
+            if (far((y * bmp.width + x) * 4)) {
+              if (x < x0) x0 = x;
+              if (x > x1) x1 = x;
+              if (y < y0) y0 = y;
+              if (y > y1) y1 = y;
+            }
+        const px = (x, y) => Array.from(d.slice((y * bmp.width + x) * 4, (y * bmp.width + x) * 4 + 4));
+        return { w: bmp.width, h: bmp.height, box: [x0, y0, x1 + 1, y1 + 1], corners: [px(0, 0), px(bmp.width - 1, 0), px(0, bmp.height - 1), px(bmp.width - 1, bmp.height - 1)] };
+      },
+      { b64: Buffer.from(bytes).toString("base64"), mime },
+    );
+  const near = (a, b, tol) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
+  const titleBox = () => page.getByRole("textbox", { name: "Design title" });
+  const statusText = () => page.locator("[data-sync]").innerText();
+  const home = () => page.locator("[data-home]");
+  const menu = () => page.getByRole("menu", { name: "Element actions" });
+
+  // 8-0. Security headers on the production server (page + API).
+  const hdr = {};
+  for (const p of ["/", "/login", "/api/stock/pixabay?probe=1"]) {
+    const r = await page.request.get(`${BASE}${p}`);
+    hdr[p] = r.headers();
+  }
+  const hOk = Object.values(hdr).every(
+    (h) =>
+      /default-src 'self'/.test(h["content-security-policy"] ?? "") && /frame-ancestors 'none'/.test(h["content-security-policy"]) && /object-src 'none'/.test(h["content-security-policy"]) &&
+      h["cross-origin-opener-policy"] === "same-origin-allow-popups" && h["x-content-type-options"] === "nosniff" && h["x-frame-options"] === "DENY" && h["referrer-policy"] === "strict-origin-when-cross-origin" && /camera=\(\)/.test(h["permissions-policy"] ?? "") && !h["x-powered-by"],
+  );
+  const prodCsp = !/'unsafe-eval'/.test(hdr["/"]["content-security-policy"] ?? "");
+  check("8-0 security headers on /, /login, /api/stock/pixabay: CSP (no unsafe-eval), COOP same-origin-allow-popups, nosniff, DENY, Referrer/Permissions-Policy, no X-Powered-By", hOk && prodCsp, JSON.stringify(hdr["/login"]).slice(0, 600));
+
+  // 8-1. /login: OAuth diagnostics show this origin; ?next= is sanitised (an external next lands on /); sign-in stays in memory.
+  await takeCsp();
+  await page.goto(`${BASE}/login?next=${encodeURIComponent("https://evil.example/steal")}`);
+  const signInGoogle = page.getByRole("button", { name: "Sign in with Google" });
+  await signInGoogle.waitFor();
+  const origin = await page.locator("[data-login-origin]").count() ? await page.locator("[data-login-origin]").innerText() : await page.evaluate(() => location.origin);
+  const offlineBtn = (await page.getByRole("button", { name: "Continue offline (browser only)" }).count()) === 1;
+  await page.evaluate(() => Object.assign((window.__FAKE_GIS__ = window.__FAKE_GIS__ || { revoked: [], requests: 0 }), { deny: false, token: "renewed-token" }));
+  await signInGoogle.click();
+  await page.waitForURL((u) => u.pathname === "/" && u.host === new URL(BASE).host, { timeout: 15000 });
+  // A signed-in landing opens Home (Batch 5B); either view proves the session is live.
+  await page.getByRole("menuitem", { name: "Google account: Test User" }).or(home()).first().waitFor({ timeout: 15000 });
+  const gis8 = await page.evaluate(() => ({ hd: window.__FAKE_GIS__.lastHd, store: JSON.stringify({ ...localStorage, ...sessionStorage }), url: location.href }));
+  check("8-1 /login: diagnostics show the origin; Sign in with Google (hd) → open redirect blocked (lands on /); Continue offline offered; token never stored", origin.includes(new URL(BASE).host) && offlineBtn && gis8.hd === "example.com" && !gis8.store.includes("renewed-token") && !gis8.url.includes("evil"), JSON.stringify({ origin, hd: gis8.hd, url: gis8.url }));
+  if (await home().count()) {
+    await page.goto(`${BASE}/?view=editor`);
+    await page.getByRole("menuitem", { name: /^Reconnect Google Drive/ }).click();
+    await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+  }
+
+  // Fixture: 1920×1080, full-bleed navy background, a 400×300 orange shape and a 200×150 green shape.
+  const shape = (id, x, y, w, h, fill) => ({ id, x, y, width: w, height: h, rotation: 0, opacity: 1, locked: false, lockAspect: false, shadow: { kind: "none", size: 50, blur: 20, angle: 62, distance: 50, intensity: 50, color: "#000000" }, type: "shape", shape: "rect", fill, stroke: "transparent", strokeWidth: 0, strokeDash: "solid", cornerRadius: 0, sides: 6, points: 5, innerRatio: 0.5, startCap: "none", endCap: "none" });
+  const B8 = { schemaVersion: 1, id: "b8-parity", title: "B8 Parity", createdAt: "2026-12-23T00:00:00.000Z", updatedAt: "2026-12-23T00:00:00.000Z", size: { width: 1920, height: 1080 }, pages: [{ id: "b8p1", title: "", background: "#1e3a8a", elements: [shape("b8a", 760, 390, 400, 300, "#f97316"), shape("b8b", 100, 100, 200, 150, "#10b981")] }] };
+  const b8Path = join(OUT, "b8-parity.json");
+  writeFileSync(b8Path, JSON.stringify(B8));
+  page.once("dialog", (d) => d.accept().catch(() => {}));
+  await page.getByRole("menuitem", { name: "File" }).click();
+  const chooser8 = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: /^Import JSON/ }).click();
+  await (await chooser8).setFiles(b8Path);
+  await bWait(async () => (await els().count()) === 2 && (await titleBox().inputValue()) === "B8 Parity", 10000);
+  const WANT_BOX = [100, 100, 1160, 690]; // union of both shapes, page units
+
+  const pngAt = async (zoom, scaleLabel) => {
+    await page.getByRole("slider", { name: "Zoom" }).fill(String(zoom));
+    await settle();
+    await openDownload("PNG");
+    await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: new RegExp(`^${scaleLabel}`) }).click();
+    const readout = await dlDialog().locator("[data-output-size]").innerText();
+    const r = await runDownload();
+    const pb = await paintedBox(r.bytes, "image/png");
+    await page.keyboard.press("Escape");
+    return { ...r, readout, dims: ihdr(r.bytes), pb, zoomShown: await page.getByRole("slider", { name: "Zoom" }).inputValue() };
+  };
+  // 8-2. PNG at 40 % zoom: 1× = 1920×1080, 2× = 3840×2160; content bbox = the shapes (×scale); corners = full-bleed background.
+  const p40 = await pngAt(40, "1×");
+  const p40x2 = await pngAt(40, "2×");
+  const p150 = await pngAt(150, "1×");
+  const bgPx = [0x1e, 0x3a, 0x8a, 255];
+  const pngOk = (p, s) => p.dims.w === 1920 * s && p.dims.h === 1080 * s && p.pb.w === 1920 * s && near(p.pb.box, WANT_BOX.map((v) => v * s), 2 * s) && p.pb.corners.every((c) => near(c, bgPx, 3));
+  check("8-2 PNG 1× at 40 % zoom = 1920×1080, painted bbox = shapes, full-bleed corners; dialog says 1× exact", pngOk(p40, 1) && /1920 × 1080 px \(1× exact canvas size\)/.test(p40.readout) && p40.zoomShown === "40", JSON.stringify({ dims: p40.dims, box: p40.pb.box, readout: p40.readout, zoom: p40.zoomShown }));
+  check("8-3 PNG 2× at 40 % zoom = 3840×2160, bbox exactly doubled", pngOk(p40x2, 2), JSON.stringify({ dims: p40x2.dims, box: p40x2.pb.box }));
+  check("8-4 zoom parity: PNG 1× at 150 % zoom identical size and bbox to 40 %", pngOk(p150, 1) && near(p150.pb.box, p40.pb.box, 0) && p150.zoomShown === "150", JSON.stringify({ d40: p40.dims, d150: p150.dims, b40: p40.pb.box, b150: p150.pb.box }));
+  await page.getByRole("slider", { name: "Zoom" }).fill("40");
+  await settle();
+
+  // 8-5. JPG 1× = 1920×1080 at 40 % zoom.
+  await openDownload("JPG");
+  await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: /^1×/ }).click();
+  const j1 = await runDownload();
+  const jb = await paintedBox(j1.bytes, "image/jpeg");
+  await page.keyboard.press("Escape");
+  check("8-5 JPG 1× at 40 % zoom = 1920×1080, bbox = shapes", sniff(j1.bytes) === "jpg" && jb.w === 1920 && jb.h === 1080 && near(jb.box, WANT_BOX, 3), JSON.stringify(jb));
+
+  // 8-6. PDF: one page, MediaBox 1440×810 pt (= 1920×1080 px), no paper size, page image full-bleed.
+  await openDownload("PDF");
+  const pdf8 = await runDownload();
+  await page.keyboard.press("Escape");
+  const pd = await PDFDocument.load(pdf8.bytes);
+  const mb = pd.getPage(0).getMediaBox();
+  check("8-6 PDF MediaBox = 1440 × 810 pt (exact canvas, no A4/Letter, no margins)", sniff(pdf8.bytes) === "pdf" && pd.getPageCount() === 1 && mb.x === 0 && mb.y === 0 && mb.width === 1440 && mb.height === 810, JSON.stringify(mb));
+
+  // 8-7. PPTX: sldSz = 1920×1080 px in EMU (16:9).
+  await openDownload("PPTX");
+  const ppt8 = await runDownload();
+  const pres8 = await (await JSZip.loadAsync(ppt8.bytes)).file("ppt/presentation.xml").async("string");
+  const [, scx, scy] = /<p:sldSz cx="(\d+)" cy="(\d+)"/.exec(pres8).map(Number);
+  check("8-7 PPTX slide = 18288000 × 10287000 EMU (1920 × 1080 px, 16:9)", scx === 18288000 && scy === 10287000, `${scx} × ${scy}`);
+
+  // 8-8. Save to Google Drive (PPTX) through the folder picker: create a folder, save into it; Open file / Open folder links.
+  const before8 = new Set(drive.files.keys());
+  await dlDialog().getByRole("button", { name: "Save to Google Drive" }).click();
+  const picker = page.locator("[data-folder-picker]");
+  await picker.waitFor();
+  await picker.getByRole("textbox", { name: "New folder name" }).fill("B8 Client Decks");
+  await picker.getByRole("button", { name: "New folder" }).click();
+  await bWait(async () => (await picker.locator("[data-picker-destination]").innerText()).includes("B8 Client Decks"), 10000);
+  const destId = await picker.locator("[data-picker-destination]").getAttribute("data-picker-destination");
+  await picker.getByRole("button", { name: "Save here" }).click();
+  const fileLink = dlDialog().getByRole("link", { name: "Open file in Drive" });
+  await bWait(async () => (await fileLink.count()) === 1, 60000);
+  const up8 = [...drive.files.values()].filter((f) => !before8.has(f.id) && f.appProperties?.easel === "export");
+  const folder8 = drive.files.get(destId);
+  const folderLink = (await dlDialog().getByRole("link", { name: "Open folder" }).count()) ? await dlDialog().getByRole("link", { name: "Open folder" }).getAttribute("href") : "";
+  const g8 = up8[0] ? /<p:sldSz cx="(\d+)" cy="(\d+)"/.exec(await (await JSZip.loadAsync(up8[0].content)).file("ppt/presentation.xml").async("string")) : null;
+  check(
+    "8-8 Export → Save to Google Drive: picker creates 'B8 Client Decks', .pptx uploaded there with the OOXML MIME type and 1:1 slide size; Open file / Open folder links",
+    !!folder8 && folder8.mimeType === "application/vnd.google-apps.folder" && folder8.parents?.length === 1 && up8.length === 1 && up8[0].parents?.[0] === destId && up8[0].name === "B8 Parity.pptx" &&
+      up8[0].mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" && g8 && Number(g8[1]) === 18288000 && folderLink === `https://drive.google.com/drive/folders/${destId}`,
+    JSON.stringify({ folder: folder8 && { name: folder8.name, parents: folder8.parents }, up: up8.map((f) => ({ name: f.name, mime: f.mimeType, parents: f.parents })), folderLink }),
+  );
+  await page.keyboard.press("Escape");
+  if (await dlDialog().count()) await page.keyboard.press("Escape");
+
+  // 8-9. Download selection: two shapes → one PNG tight to their joint bounds (1060 × 590 at 2×), no blank page around them.
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await page.locator('[data-element-id="b8a"]').click();
+  await page.locator('[data-element-id="b8b"]').click({ modifiers: ["Shift"] });
+  const sb = await page.locator('[data-element-id="b8a"]').boundingBox();
+  await page.mouse.click(sb.x + sb.width / 2, sb.y + sb.height / 2, { button: "right" });
+  await menu().waitFor();
+  const [selDl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), menu().getByRole("menuitem", { name: "Download selection" }).click()]);
+  const selPath = join(OUT, selDl.suggestedFilename());
+  await selDl.saveAs(selPath);
+  const selBytes = new Uint8Array(readFileSync(selPath));
+  const selPb = await paintedBox(selBytes, "image/png");
+  check("8-9 Download selection (2 shapes) = 2120 × 1180 px (joint bounds × 2), tight: no page background", selPb.w === 2120 && selPb.h === 1180 && selPb.corners.every((c) => c[3] === 255 || c[3] === 0) && near(selPb.corners[0], [0x10, 0xb9, 0x81, 255], 3), JSON.stringify({ w: selPb.w, h: selPb.h, corners: selPb.corners }));
+  await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+
+  // 8-10. File → Save to folder… → pick the new folder → the design (.easel project JSON) moves there; Ctrl+S feedback "Saved to <Folder>".
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: /^Save to folder/ }).click();
+  const pk2 = page.locator("[data-folder-picker]");
+  await pk2.waitFor();
+  const openB8 = pk2.getByRole("button", { name: "Open folder B8 Client Decks" });
+  // The picker opens in the design's folder; wait for its listing before deciding to navigate.
+  await pk2.locator("[data-picker-destination]").filter({ hasText: /\S/ }).waitFor({ timeout: 10000 }).catch(() => {});
+  await openB8.waitFor({ timeout: 10000 }).catch(() => {});
+  if (!(await openB8.count())) {
+    for (let i = 0; i < 4 && !(await openB8.count()); i++) {
+      if (await pk2.getByRole("button", { name: "Up one folder" }).isEnabled().catch(() => false)) await pk2.getByRole("button", { name: "Up one folder" }).click();
+      await page.waitForTimeout(400);
+    }
+  }
+  if (await openB8.count()) await openB8.click();
+  await bWait(async () => (await pk2.locator("[data-picker-destination]").getAttribute("data-picker-destination")) === destId, 10000);
+  await pk2.getByRole("button", { name: "Save here" }).click();
+  await pk2.waitFor({ state: "detached", timeout: 30000 }).catch(() => {});
+  const designIn = await bWait(async () => drive.byRole("design").some((f) => f.name === "B8 Parity" && f.parents?.[0] === destId), 30000);
+  await page.keyboard.press("Control+s");
+  const savedTo = await bWait(async () => /Saved to B8 Client Decks/.test(await statusText()), 15000);
+  const dfile = drive.byRole("design").find((f) => f.name === "B8 Parity");
+  check("8-10 Save Design to the chosen folder: project JSON lives in 'B8 Client Decks' (application/vnd.easel.design+json); Ctrl+S → 'Saved to B8 Client Decks'", designIn && savedTo && dfile?.mimeType === "application/vnd.easel.design+json", JSON.stringify({ designIn, status: await statusText(), parents: dfile?.parents, destId }));
+
+  // 8-11. Nothing anywhere in Drive was created without a parent; internal metadata stays under .easel.
+  const unparented = [...drive.files.values()].filter((f) => !f.parents?.length);
+  const meta = [...drive.byRole("settings"), ...drive.byRole("template")];
+  const underEasel = (f) => {
+    for (let p = drive.files.get(f.parents?.[0]), i = 0; p && i < 8; p = drive.files.get(p.parents?.[0]), i++) if (p.name === ".easel") return true;
+    return false;
+  };
+  check("8-11 Drive hygiene: 0 unparented files; settings / brand / template JSON only under .easel", unparented.length === 0 && meta.length > 0 && meta.every(underEasel), JSON.stringify({ unparented: unparented.map((f) => f.name), meta: meta.map((f) => f.name) }));
+
+  // 8-12. 1,218 fonts still listed (Google Fonts manifest + built-ins).
+  const fontCount = await page.evaluate(async () => (await (await fetch("/fonts/google-fonts-v1.json")).json()).fonts?.length ?? 0).catch(() => 0);
+  check("8-12 Google Fonts manifest still ships >= 1,200 families (1,218 listed in the drawer, see 7F-1)", fontCount >= 1200, String(fontCount));
+
+  // 8-13. Sign out → /login?signedOut=1 "Signed out securely"; token revoked and wiped; CSP violations: none.
+  await page.getByRole("menuitem", { name: /^Google account:/ }).click();
+  await page.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
+  const so = await page.locator("[data-signed-out]").innerText();
+  const left = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
+  const rev = await page.evaluate(() => window.__FAKE_GIS__?.revoked ?? []);
+  await takeCsp();
+  check("8-13 Sign out → /login?signedOut=1 'Signed out securely', token revoked, nothing stored", /Signed out securely/.test(so) && rev.includes("renewed-token") && !left.includes("renewed-token"), JSON.stringify({ so, rev }));
+  check("8-14 0 Content-Security-Policy violations (GIS, Google Fonts, Iconify, API routes, workers)", csp.length === 0, csp.slice(0, 4).join(" | "));
+  await page.getByRole("button", { name: "Continue offline (browser only)" }).click();
+  await page.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
+}
+
+// ================= Batch 9 (B9-TOOLS-T1): Tools panel groups, Tier-2 honesty, on-device Auto Focus / Face Retouch / Upscale / Magic Eraser / Magic Grab / Grab Text =================
+{
+  const bWait = async (fn, ms = 15000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn().catch(() => false)) return true;
+      await page.waitForTimeout(150);
+    }
+    return false;
+  };
+  const csp9 = [];
+  const workerCsp = [];
+  const onWorker = (w) => w.on("console", (m) => /Content Security Policy|Refused to/i.test(m.text()) && workerCsp.push(`${m.text().slice(0, 200)} @ ${w.url().slice(-60)}`));
+  page.on("worker", onWorker);
+  const takeCsp9 = async () => csp9.push(...(await page.evaluate(() => window.__csp?.splice(0) ?? []).catch(() => [])));
+  await takeCsp9();
+  csp9.length = 0;
+  if (!/view=editor/.test(page.url())) await page.goto(`${BASE}/?view=editor`);
+  await page.getByRole("button", { name: "Add page" }).waitFor({ timeout: 15000 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Add page" }).click();
+  await settle();
+
+  // Fixtures (drawn in the page, written to disk): a photo-like PNG and a flat one.
+  const makePng = (kind) =>
+    page.evaluate((kind) => {
+      const c = document.createElement("canvas");
+      c.width = 600;
+      c.height = 400;
+      const x = c.getContext("2d");
+      if (kind === "flat") {
+        x.fillStyle = "#94a3b8";
+        x.fillRect(0, 0, 600, 400);
+      } else {
+        x.fillStyle = "#e5e7eb";
+        x.fillRect(0, 0, 600, 400);
+        x.fillStyle = "#dc2626";
+        x.beginPath();
+        x.arc(300, 250, 100, 0, Math.PI * 2);
+        x.fill();
+        x.fillStyle = "#111111";
+        x.font = "bold 56px Arial, Helvetica, sans-serif";
+        x.textBaseline = "top";
+        x.fillText("EASEL TOOLS", 120, 40);
+        x.fillStyle = "#2563eb";
+        x.fillRect(520, 330, 30, 30);
+      }
+      return c.toDataURL("image/png").split(",")[1];
+    }, kind);
+  const photoPath = join(OUT, "b9-photo.png");
+  const flatPath = join(OUT, "b9-flat.png");
+  writeFileSync(photoPath, Buffer.from(await makePng("photo"), "base64"));
+  writeFileSync(flatPath, Buffer.from(await makePng("flat"), "base64"));
+
+  const upload = async (path, name) => {
+    await openTab("Uploads");
+    await page.locator('input[type="file"]').setInputFiles(path);
+    await page.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+    await settle();
+  };
+  await upload(photoPath, "b9-photo.png");
+  const photo = els().last();
+  const photoId = await photo.getAttribute("data-element-id");
+  const srcOf = (id) => page.locator(`[data-element-id="${id}"] img`).first().getAttribute("src");
+  const natOf = (id) => page.locator(`[data-element-id="${id}"] img`).first().evaluate((n) => (n.complete ? [n.naturalWidth, n.naturalHeight] : null));
+  /** The element's frame in page units (independent of zoom, scroll and open drawers). */
+  const boxOf = (id) =>
+    page.evaluate((id) => {
+      const e = document.querySelector(`[data-element-id="${id}"]`);
+      const p = e?.closest("[data-page-id]");
+      if (!e || !p) return null;
+      const pr = p.getBoundingClientRect();
+      const er = e.getBoundingClientRect();
+      const k = pr.width / p.offsetWidth;
+      return [(er.left - pr.left) / k, (er.top - pr.top) / k, er.width / k, er.height / k].map((v) => Math.round(v * 10) / 10);
+    }, id);
+  const sameBox = (a, b, tol = 0.6) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) <= tol);
+  /** Decode a data URL in the page and read one pixel at a fraction of the image. */
+  const pixelAt = (src, fx, fy) =>
+    page.evaluate(
+      async ({ src, fx, fy }) => {
+        const b = await (await fetch(src)).blob();
+        const bmp = await createImageBitmap(b);
+        const c = new OffscreenCanvas(bmp.width, bmp.height);
+        const x = c.getContext("2d");
+        x.drawImage(bmp, 0, 0);
+        return Array.from(x.getImageData(Math.floor(fx * bmp.width), Math.floor(fy * bmp.height), 1, 1).data);
+      },
+      { src, fx, fy },
+    );
+  const region = () => page.getByRole("region", { name: "Edit image", exact: true });
+  const openTools = async () => {
+    await photo.click({ force: true });
+    if (!(await region().count())) await toolbar().getByRole("button", { name: "Edit", exact: true }).click();
+    await region().waitFor();
+  };
+  const tile = (name) => region().locator(`[data-tool-tile="${name}"]`);
+  const back9 = async () => {
+    if (await region().getByRole("button", { name: "Go back" }).count()) await region().getByRole("button", { name: "Go back" }).first().click();
+  };
+  const origSrc = await srcOf(photoId);
+  const origBox = await boxOf(photoId);
+
+  // B9-1. Tools groups (circular tiles) + toolbar order.
+  await openTools();
+  const groupNames = async (g) => (await region().getByRole("group", { name: g, exact: true }).locator("[data-tool-tile]").evaluateAll((n) => n.map((x) => x.getAttribute("data-tool-tile")))).join(",");
+  const groups = {
+    Enhance: await groupNames("Enhance"),
+    Reimagine: await groupNames("Reimagine"),
+    "Select elements": await groupNames("Select elements"),
+    "Edit & Effects": await groupNames("Edit & Effects"),
+  };
+  const round = await tile("Upscale").locator("span").first().evaluate((n) => getComputedStyle(n).borderRadius);
+  check(
+    "B9-1 Tools panel: Enhance / Reimagine / Select elements / Edit & Effects circular tiles; Tier-2 tiles carry an AI API pill",
+    groups.Enhance === "Adjust,Upscale,BG Remover,Magic Eraser,Blur,Auto Focus,Face Retouch" &&
+      groups.Reimagine === "Magic Edit,Image to Video,BG Generator,Magic Expand" &&
+      groups["Select elements"] === "Magic Layers,Magic Grab,Grab Text" &&
+      groups["Edit & Effects"] === "Auto enhance,Crop,Flip H,Flip V,Shadows" &&
+      (await region().getByRole("button", { name: "Magic Edit (requires AI API)" }).count()) === 1 &&
+      /e\+|9999|50%|28px/.test(round),
+    JSON.stringify({ groups, round }),
+  );
+  const tbNames = (await toolbar().evaluate((t) => [...t.querySelectorAll("button, input")].map((b) => (b.getAttribute("aria-label") || b.textContent || "").trim()))).filter(Boolean);
+  const pos = (re) => tbNames.findIndex((n) => re.test(n));
+  const order = [/^Edit/, /^Replace/, /^Remove background|^BG Remover/, /^Eraser$/, /^Border colou?r/, /^Stroke/, /^Corner/, /^Crop$/, /^Flip$/, /fit/i, /^Aspect ratio/, /^Transparency/, /^Animate/, /^Position/, /^Copy style/].map(pos);
+  const ordered = order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1]));
+  const rows = {};
+  for (const w of [1280, 1440]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await settle();
+    const tbb = await toolbar().boundingBox();
+    const firstB = await toolbar().locator("button").first().boundingBox();
+    rows[w] = tbb && firstB ? Math.round(tbb.height / (firstB.height + 4)) : -1;
+  }
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await settle();
+  check("B9-2 image toolbar order Edit | Replace | BG Remover | Eraser | Border | Stroke | Corners | Crop | Flip | Fit | 1:1 | Transparency | Animate | Position | Style; one row at 1280 and 1440 px", ordered && rows[1280] === 1 && rows[1440] === 1, JSON.stringify({ order, rows, tbNames: tbNames.slice(0, 20) }));
+
+  // B9-3. Tier-2 info sheet: honest badge, zero network calls (lazy JS chunk aside).
+  const net = [];
+  const onReq = (r) => !/\/_next\/static\//.test(r.url()) && !r.url().startsWith("data:") && !r.url().startsWith("blob:") && net.push(r.url());
+  page.on("request", onReq);
+  for (const t of ["Magic Edit", "Image to Video", "BG Generator", "Magic Expand", "Magic Layers"]) {
+    await tile(t).click();
+    await region().locator("[data-tool-view='tier2']").waitFor();
+    const ok = (await region().locator("[data-ai-api-badge]").innerText()).includes("Requires AI API / GPU");
+    if (!ok) net.push(`no badge for ${t}`);
+    await page.waitForTimeout(250);
+    await back9();
+  }
+  page.off("request", onReq);
+  check("B9-3 Tier-2 tools (Magic Edit, Image to Video, BG Generator, Magic Expand, Magic Layers) open an info sheet with 'Requires AI API / GPU' and make 0 network calls", net.length === 0, net.slice(0, 4).join(" | "));
+
+  // B9-4. Auto Focus (subject mask from the cached BG Remover mock): preview, Before/After hold, Apply = 1 step, frame kept.
+  await tile("Auto Focus").click();
+  const af = region().locator("[data-tool-view='autofocus']");
+  await af.waitFor();
+  const afApply = af.getByRole("button", { name: "Apply", exact: true });
+  await bWait(() => afApply.isEnabled(), 20000);
+  await af.getByRole("slider", { name: "Background blur" }).fill("24");
+  await bWait(async () => (await af.locator("canvas[data-tool-preview]").count()) === 1, 10000);
+  const cmp = af.getByRole("button", { name: "Hold to compare with the original" });
+  await bWait(() => cmp.isEnabled(), 10000);
+  const cb = await cmp.boundingBox();
+  await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2);
+  await page.mouse.down();
+  const beforeShown = (await af.locator("canvas[data-tool-preview]").getAttribute("data-tool-preview")) === "before";
+  await page.mouse.up();
+  const afterShown = (await af.locator("canvas[data-tool-preview]").getAttribute("data-tool-preview")) === "after";
+  const subjectMode = (await af.getByRole("radio", { name: "Subject" }).getAttribute("aria-checked")) === "true";
+  await afApply.click();
+  await bWait(async () => (await srcOf(photoId)) !== origSrc, 30000);
+  const afSrc = await srcOf(photoId);
+  const afBox = await boxOf(photoId);
+  // The circle centre (subject) stays sharp red; the background shifts only where blurred near edges.
+  const afSubject = await pixelAt(afSrc, 0.5, 0.625);
+  await page.keyboard.press("Escape");
+  await photo.click({ force: true });
+  await pressUndo();
+  await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+  check(
+    "B9-4 Auto Focus: subject mode via cached mask, live preview + Before/After hold, Apply changes pixels only (frame identical), undone in ONE step",
+    subjectMode && beforeShown && afterShown && afSrc !== origSrc && sameBox(afBox, origBox) && afSubject[0] > 180 && afSubject[1] < 80 && (await srcOf(photoId)) === origSrc,
+    JSON.stringify({ subjectMode, beforeShown, afterShown, afBox, origBox, afSubject }),
+  );
+
+  // B9-5. Auto Focus fallback: a flat image has no subject -> manual (radial) focus, still appliable; Cancel changes nothing.
+  await upload(flatPath, "b9-flat.png");
+  const flat = els().last();
+  const flatId = await flat.getAttribute("data-element-id");
+  const flatSrc = await srcOf(flatId);
+  if (!(await region().count())) await toolbar().getByRole("button", { name: "Edit", exact: true }).click();
+  await back9();
+  await tile("Auto Focus").click();
+  const af2 = region().locator("[data-tool-view='autofocus']");
+  const fellBack = await bWait(async () => (await af2.locator("[data-autofocus-fallback]").count()) === 1, 20000);
+  const radial = (await af2.getByRole("radio", { name: "Radial" }).getAttribute("aria-checked")) === "true";
+  const subjDisabled = await af2.getByRole("radio", { name: "Subject" }).isDisabled();
+  const canApply = await af2.getByRole("button", { name: "Apply", exact: true }).isEnabled();
+  await af2.getByRole("button", { name: "Cancel", exact: true }).click();
+  const cancelled = (await region().locator("[data-tool-tile='Auto Focus']").count()) === 1 && (await srcOf(flatId)) === flatSrc;
+  check("B9-5 Auto Focus fallback: no subject found -> manual radial focus (Subject disabled, message shown), Apply available; Cancel leaves the image untouched", fellBack && radial && subjDisabled && canApply && cancelled, JSON.stringify({ fellBack, radial, subjDisabled, canApply, cancelled }));
+  await flat.click({ force: true });
+  await page.keyboard.press("Delete");
+  await settle();
+
+  // B9-6. Face Retouch: all sliders 0 = no-op (Apply disabled); smoothing applies as one step, frame kept.
+  await openTools();
+  await back9();
+  await tile("Face Retouch").click();
+  const fr = region().locator("[data-tool-view='retouch']");
+  await fr.waitFor();
+  const sub = (await fr.innerText()).includes("On-device skin & tone smoothing");
+  await fr.getByRole("slider", { name: "Smoothness" }).fill("0");
+  const zeroDisabled = await fr.getByRole("button", { name: "Apply", exact: true }).isDisabled();
+  await fr.getByRole("slider", { name: "Smoothness" }).fill("70");
+  await fr.getByRole("slider", { name: "Warmth" }).fill("30");
+  await fr.getByRole("button", { name: "Apply", exact: true }).click();
+  await bWait(async () => (await srcOf(photoId)) !== origSrc, 30000);
+  const frBox = await boxOf(photoId);
+  const frChanged = (await srcOf(photoId)) !== origSrc;
+  await page.keyboard.press("Escape");
+  await photo.click({ force: true });
+  await pressUndo();
+  await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+  check("B9-6 Face Retouch ('On-device skin & tone smoothing'): all-zero is a no-op (Apply disabled); Apply = new pixels, same frame; ONE undo step", sub && zeroDisabled && frChanged && sameBox(frBox, origBox) && (await srcOf(photoId)) === origSrc, JSON.stringify({ sub, zeroDisabled, frChanged, frBox }));
+
+  // B9-7. Upscale: readout, 4x, frame invariant, natural size x4, undo.
+  await openTools();
+  await back9();
+  await tile("Upscale").click();
+  const up = region().locator("[data-tool-view='upscale']");
+  await up.waitFor();
+  const read2 = await up.locator("[data-upscale-readout]").innerText();
+  await up.getByRole("radio", { name: "4×" }).click();
+  const read4 = await up.locator("[data-upscale-readout]").innerText();
+  await up.getByRole("button", { name: "Apply", exact: true }).click();
+  await bWait(async () => (await up.locator("[data-tool-done]").count()) === 1, 60000);
+  await bWait(async () => JSON.stringify(await natOf(photoId)) === "[2400,1600]", 10000);
+  const upNat = await natOf(photoId);
+  const upBox = await boxOf(photoId);
+  await page.keyboard.press("Escape");
+  await photo.click({ force: true });
+  await pressUndo();
+  await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+  check(
+    "B9-7 Upscale: 'Before: 600 × 400 px → After: 1200 × 800 px' (2×) / 2400 × 1600 (4×); result 2400×1600 px in the SAME frame; ONE undo step",
+    read2 === "Before: 600 × 400 px → After: 1200 × 800 px" && read4 === "Before: 600 × 400 px → After: 2400 × 1600 px" && JSON.stringify(upNat) === "[2400,1600]" && sameBox(upBox, origBox) && (await srcOf(photoId)) === origSrc,
+    JSON.stringify({ read2, read4, upNat, upBox, origBox }),
+  );
+
+  // B9-8. Magic Eraser from the toolbar: overlay aligned 1:1 (two zoom levels), stroke / undo stroke, Apply Erase removes the blue square only, ONE undo step.
+  await photo.click({ force: true });
+  await toolbar().getByRole("button", { name: "Eraser", exact: true }).click();
+  const ov = page.locator("[data-eraser-overlay]");
+  await ov.waitFor({ timeout: 10000 });
+  const aligned = [];
+  for (const z of ["60", "100"]) {
+    await page.getByRole("slider", { name: "Zoom" }).fill(z);
+    await settle();
+    const a = await ov.boundingBox();
+    const b = await photo.boundingBox();
+    aligned.push(!!a && !!b && Math.abs(a.x - b.x) < 1.5 && Math.abs(a.y - b.y) < 1.5 && Math.abs(a.width - b.width) < 1.5 && Math.abs(a.height - b.height) < 1.5);
+  }
+  const er = region().locator("[data-tool-view='eraser']");
+  await er.getByRole("slider", { name: "Brush size" }).fill("50");
+  const pb = await photo.boundingBox();
+  const at = (fx, fy) => [pb.x + fx * pb.width, pb.y + fy * pb.height];
+  const strokeAt = async (fx, fy) => {
+    const [sx, sy] = at(fx, fy);
+    await page.mouse.move(sx - 6, sy);
+    await page.mouse.down();
+    await page.mouse.move(sx + 6, sy, { steps: 4 });
+    await page.mouse.up();
+  };
+  await strokeAt(0.25, 0.85);
+  const s1 = await er.locator("[data-eraser-strokes]").getAttribute("data-eraser-strokes");
+  await er.getByRole("button", { name: "Undo stroke" }).click();
+  const s0 = await er.locator("[data-eraser-strokes]").getAttribute("data-eraser-strokes");
+  await strokeAt(535 / 600, 345 / 400);
+  await er.getByRole("button", { name: "Apply Erase" }).click();
+  await bWait(async () => (await srcOf(photoId)) !== origSrc, 30000);
+  const erSrc = await srcOf(photoId);
+  const blueGone = await pixelAt(erSrc, 535 / 600, 345 / 400);
+  const redKept = await pixelAt(erSrc, 0.5, 0.625);
+  const erBox = await boxOf(photoId);
+  await page.keyboard.press("Escape");
+  await photo.click({ force: true });
+  await pressUndo();
+  await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+  check(
+    "B9-8 Magic Eraser (toolbar Eraser): overlay aligned 1:1 at 60 % and 100 % zoom; stroke / Undo stroke; Apply Erase fills the blue square from its surroundings, rest untouched, same frame; ONE undo step",
+    aligned.every(Boolean) && s1 === "1" && s0 === "0" && Math.abs(blueGone[0] - 229) < 20 && Math.abs(blueGone[1] - 231) < 20 && Math.abs(blueGone[2] - 235) < 20 && redKept[0] > 200 && redKept[1] < 60 && sameBox(erBox, origBox, 1) && (await srcOf(photoId)) === origSrc,
+    JSON.stringify({ aligned, s1, s0, blueGone, redKept, erBox, origBox, restored: (await srcOf(photoId)) === origSrc }),
+  );
+
+  // B9-9. Magic Grab: subject on its own aligned layer + patched background, ONE undo step.
+  await openTools();
+  await back9();
+  await tile("Magic Grab").click();
+  const n0 = await count();
+  await region().getByRole("button", { name: "Grab subject" }).click();
+  await bWait(async () => (await count()) === n0 + 1, 30000);
+  const subjId = await els().nth(n0).getAttribute("data-element-id").catch(() => null);
+  const grabSel = await page.evaluate(() => document.querySelectorAll("[data-element-id]").length);
+  const subjBox = subjId ? await boxOf(subjId) : null;
+  const bgSrc = await srcOf(photoId);
+  await page.keyboard.press("Escape");
+  await pressUndo();
+  await bWait(async () => (await count()) === n0, 5000);
+  check("B9-9 Magic Grab: one new subject layer exactly over the image (same box), background patched, ONE undo step restores", subjId !== photoId && sameBox(subjBox, origBox, 1) && bgSrc !== origSrc && grabSel === n0 + 1 && (await count()) === n0 && (await srcOf(photoId)) === origSrc, JSON.stringify({ subjBox, origBox, n0 }));
+
+  // B9-10. Grab Text: offline -> actionable error + Retry; real on-device OCR (self-hosted tesseract, CSP-clean) finds the text; overlay boxes; Convert = ONE step.
+  await openTools();
+  await back9();
+  await tile("Grab Text").click();
+  const gt = region().locator("[data-tool-view='grabtext']");
+  await page.evaluate(() => (window.__EASEL_OCR__ = "offline"));
+  await gt.getByRole("button", { name: "Find text" }).click();
+  await gt.locator("[data-tool-error]").waitFor({ timeout: 10000 });
+  const offMsg = await gt.locator("[data-tool-error]").innerText();
+  const hasRetry = (await gt.getByRole("button", { name: "Retry" }).count()) === 1;
+  await page.evaluate(() => delete window.__EASEL_OCR__);
+  const ocrReq = [];
+  const onOcr = (r) => /\/ocr\//.test(r.url()) && ocrReq.push(new URL(r.url()).pathname);
+  const offsite = [];
+  const onAny = (r) => !r.url().startsWith(BASE) && !/^(data|blob):/.test(r.url()) && offsite.push(r.url());
+  page.on("request", onOcr);
+  page.on("request", onAny);
+  await gt.getByRole("button", { name: "Retry" }).click();
+  const found = await bWait(async () => (await gt.locator("[data-grabtext-count]").count()) === 1 || (await gt.locator("[data-tool-error]").count()) === 1 || (await gt.locator("[data-tool-done]").count()) === 1, 120000);
+  page.off("request", onOcr);
+  page.off("request", onAny);
+  const lines = (await gt.locator("[data-grabtext-count]").count()) ? Number(await gt.locator("[data-grabtext-count]").getAttribute("data-grabtext-count")) : 0;
+  const ocrText = lines ? (await gt.getByRole("list", { name: "Detected text" }).innerText()).replace(/\s+/g, " ") : await gt.innerText();
+  const boxes = await page.locator("[data-grabtext-overlay] button").count();
+  check("B9-10 Grab Text offline: actionable 'unavailable … try again' error with Retry (no crash)", /unavailable/i.test(offMsg) && /try again/i.test(offMsg) && hasRetry, offMsg);
+  check(
+    "B9-11 Grab Text real on-device OCR: lazy self-hosted tesseract (/ocr/ worker, core, eng model; 0 third-party requests) reads 'EASEL TOOLS'; one overlay box per line",
+    found && lines >= 1 && /EASEL/i.test(ocrText) && boxes === lines && ocrReq.some((p) => p.endsWith("/ocr/worker.min.js")) && ocrReq.some((p) => /eng\.traineddata/.test(p)) && offsite.length === 0,
+    JSON.stringify({ lines, ocrText: ocrText.slice(0, 120), boxes, ocrReq: [...new Set(ocrReq)], offsite: offsite.slice(0, 3) }),
+  );
+  if (lines) {
+    const n1 = await count();
+    await gt.getByRole("button", { name: "Convert to editable text" }).click();
+    await bWait(async () => (await count()) === n1 + lines, 30000);
+    const texts = await page.locator("[data-element-id] .easel-text").allInnerTexts();
+    const made = (await count()) - n1;
+    const cleaned = (await srcOf(photoId)) !== origSrc;
+    await page.keyboard.press("Escape");
+    await pressUndo();
+    await bWait(async () => (await count()) === n1, 5000);
+    check("B9-12 Convert to editable text: text layers created (sanitized plain text) + old text inpainted, ONE undo step restores", made === lines && cleaned && texts.some((t) => /EASEL/i.test(t)) && (await count()) === n1 && (await srcOf(photoId)) === origSrc, JSON.stringify({ made, lines, cleaned, texts: texts.slice(-3) }));
+  } else check("B9-12 Convert to editable text", false, "no OCR lines");
+  await page.keyboard.press("Escape");
+
+  // B9-13. PNG export of the page still matches the image element's bounds (1× exact).
+  const ps = await page.evaluate((id) => {
+    const e = document.querySelector(`[data-element-id="${id}"]`);
+    const p = e.closest("[data-page-id]");
+    const pr = p.getBoundingClientRect();
+    const er = e.getBoundingClientRect();
+    const k = pr.width / p.offsetWidth;
+    return { pw: p.offsetWidth, ph: p.offsetHeight, box: [(er.left - pr.left) / k, (er.top - pr.top) / k, (er.right - pr.left) / k, (er.bottom - pr.top) / k] };
+  }, photoId);
+  await openDownload("PNG");
+  await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: /^1×/ }).click();
+  let pngDl = await runDownload();
+  await page.keyboard.press("Escape");
+  if (sniff(pngDl.bytes) === "zip") {
+    // Several pages: the export is a ZIP with one PNG per page; take the active page's.
+    const { default: JSZip } = await import("jszip");
+    const zip = await JSZip.loadAsync(pngDl.bytes);
+    const names = Object.keys(zip.files).filter((n) => n.endsWith(".png")).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const cur = Number((await page.getByText(/^Page \d+ \/ \d+$/).first().innerText()).match(/Page (\d+)/)[1]) - 1;
+    pngDl = { ...pngDl, bytes: new Uint8Array(await zip.file(names[cur]).async("uint8array")) };
+  }
+  const pngPb = await page.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bin], { type: "image/png" }));
+    const c = new OffscreenCanvas(bmp.width, bmp.height);
+    const x = c.getContext("2d");
+    x.drawImage(bmp, 0, 0);
+    const d = x.getImageData(0, 0, bmp.width, bmp.height).data;
+    const bg = [d[0], d[1], d[2]];
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    for (let y = 0; y < bmp.height; y++)
+      for (let xx = 0; xx < bmp.width; xx++) {
+        const i = (y * bmp.width + xx) * 4;
+        if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 30) {
+          if (xx < x0) x0 = xx;
+          if (xx > x1) x1 = xx;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    return { w: bmp.width, h: bmp.height, box: [x0, y0, x1 + 1, y1 + 1] };
+  }, Buffer.from(pngDl.bytes).toString("base64"));
+  check("B9-13 PNG 1× export after the tools: page size exact, painted bbox = the image element's bounds", sniff(pngDl.bytes) === "png" && pngPb.w === ps.pw && pngPb.h === ps.ph && pngPb.box.every((v, i) => Math.abs(v - ps.box[i]) <= 2), JSON.stringify({ pngPb, ps }));
+
+  await takeCsp9();
+  page.off("worker", onWorker);
+  check("B9-14 0 CSP violations across the Batch 9 tools (page + OCR / inpaint workers), no 'unsafe-eval'", csp9.length === 0 && workerCsp.length === 0, [...csp9, ...workerCsp].slice(0, 4).join(" | "));
+}
+
 {
   const unhandledEnd = await page.evaluate(() => window.__unhandled?.slice() ?? []).catch(() => []);
   check("no unhandled promise rejections (Batch 0)", unhandledEnd.length === 0, unhandledEnd.slice(0, 2).join(" | "));
 }
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 if (errors.length && failedRequests.length) console.log("failed requests:\n  " + [...failedRequests.filter((f) => !/ERR_ABORTED/.test(f)), ...failedRequests.filter((f) => /ERR_ABORTED/.test(f))].slice(0, 16).join("\n  "));
+closingBrowser = true;
 await browser.close();
 
 const failed = results.filter((r) => !r.ok);

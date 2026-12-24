@@ -1,4 +1,5 @@
 import type { EditorElement, ImageElement, Page } from "./schema";
+import { safeLinkUrl } from "./security";
 import { isLineLike } from "./shapes";
 
 /**
@@ -81,6 +82,8 @@ export function contextMenuModel(selection: EditorElement[], o: { canPaste: bool
         { id: "comment", label: "Comment", shortcut: `${mod}${alt}N`, keys: "Control+Alt+N", disabled: !single },
         { id: "alt", label: "Alternative text", disabled: !single },
         { id: "timing", label: "Show element timing", disabled: !single },
+        // Batch 8: several elements download together, tightly cropped to their joint bounds.
+        ...(selection.length > 1 ? [{ id: "download" as const, label: "Download selection" }] : []),
       ],
     },
   ];
@@ -128,6 +131,12 @@ export function placeMenu(x: number, y: number, w: number, h: number, vw: number
 export function normalizeLink(input: string): string | null | undefined {
   const v = input.trim();
   if (!v) return null;
+  const out = normalizeLinkInner(v);
+  // Batch 8: the final gate is lib/security safeLinkUrl (same rules as rendering).
+  return out === null || out === undefined ? out : (safeLinkUrl(out) ?? undefined);
+}
+
+function normalizeLinkInner(v: string): string | null | undefined {
   if (/^(https?:\/\/|mailto:|tel:)/i.test(v)) {
     if (/^https?:\/\//i.test(v)) {
       try {
@@ -140,7 +149,7 @@ export function normalizeLink(input: string): string | null | undefined {
     return v.length > 7 && !/\s/.test(v) ? v : undefined;
   }
   if (/^[a-z][\w+.-]*:/i.test(v)) return undefined; // any other scheme (javascript:, data:, …)
-  if (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?$/.test(v)) return normalizeLink(`https://${v}`);
+  if (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?$/.test(v)) return normalizeLinkInner(`https://${v}`);
   return undefined;
 }
 
