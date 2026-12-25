@@ -56,7 +56,7 @@ const FORMATS: { id: ExportFormat; label: string; desc: string; badge?: string; 
   { id: "jpg", label: "JPG", desc: "Small photos for sharing", Icon: FileImage },
   { id: "svg", label: "SVG", desc: "Vector graphics: sharp at any size, editable text", Icon: PenTool },
   { id: "gif", label: "GIF", desc: "Animated slides as a short looping clip", Icon: Film },
-  { id: "json", label: "JSON", desc: "Editable Easel backup of the whole design", Icon: FileJson },
+  { id: "json", label: "JSON", desc: "Editable Kanvas backup of the whole design", Icon: FileJson },
 ];
 
 function useDismiss(ref: React.RefObject<HTMLElement | null>, open: boolean, close: () => void) {
@@ -805,7 +805,7 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
             type="button"
             disabled={validPages.length === 0}
             onClick={() => setPicking(true)}
-            title={`Choose a Google Drive folder for a real .${format} file. Your editable Easel design keeps saving separately.`}
+            title={`Choose a Google Drive folder for a real .${format} file. Your editable Kanvas design keeps saving separately.`}
             className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50"
           >
             <CloudUpload size={16} /> Save to Google Drive

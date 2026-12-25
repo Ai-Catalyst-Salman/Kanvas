@@ -451,7 +451,7 @@ function OpenversePhotosBody({ chip, query, filtered }: { chip: string; query: s
   const search = usePhotoSearch(query.trim() || photoTopic(chip));
   return (
     <>
-      {filtered && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Colour, style and motion filters apply to Easel&apos;s own elements; photo filters arrive with Batch 6D.</p>}
+      {filtered && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Colour, style and motion filters apply to Kanvas&apos;s own elements; photo filters arrive with Batch 6D.</p>}
       <p className="text-xs text-neutral-500">Click to add (or fill the selected frame or grid slot). Drag onto the page, a frame or a grid slot.</p>
       <PhotoGrid search={search} />
     </>

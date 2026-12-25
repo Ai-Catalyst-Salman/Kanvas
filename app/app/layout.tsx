@@ -5,7 +5,7 @@ import "./globals.css";
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Easel: presentation & poster editor",
+  title: "Kanvas: presentation & poster editor",
   description: "Clean-room design editor (Milestone 1)",
 };
 

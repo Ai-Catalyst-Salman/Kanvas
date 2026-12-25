@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Batch 9: vendored tesseract.js worker/core copied by scripts/copy-ocr-assets.mjs (not our source).
     "public/ocr/**",
+    // Batch 14: vendored onnxruntime-web glue copied by scripts/copy-ort-assets.mjs (not our source).
+    "public/ort/**",
   ]),
 ]);
 

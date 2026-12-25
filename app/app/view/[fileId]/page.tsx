@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { ClientViewer } from "@/components/viewer/ClientViewer";
 
 export const metadata: Metadata = {
-  title: "View design · Easel",
+  title: "View design · Kanvas",
   robots: { index: false, follow: false },
   // The file id is a capability: don't leak it to linked sites.
   referrer: "no-referrer",

@@ -346,7 +346,7 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     await rt.signIn(); // the fake account is test.user@example.com
     expect(gis().lastHd).toBe("example.org");
     expect(useDrive.getState()).toMatchObject({ status: "signedOut", user: null, hint: null });
-    expect(useDrive.getState().authError).toMatch(/Easel is for @example\.org accounts/);
+    expect(useDrive.getState().authError).toMatch(/Kanvas is for @example\.org accounts/);
     expect(fake.files.size).toBe(0); // no root folder, no design
     expect(gis().revoked).toContain(FAKE_TOKEN);
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();

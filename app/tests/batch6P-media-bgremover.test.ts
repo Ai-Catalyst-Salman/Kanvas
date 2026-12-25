@@ -26,12 +26,26 @@ vi.mock("@/lib/stock", async (orig) => {
 });
 
 const libCalls: string[] = [];
-vi.mock("@imgly/background-removal", () => ({
-  preload: vi.fn(async () => void libCalls.push("preload")),
-  removeBackground: vi.fn(async () => {
-    libCalls.push("removeBackground");
-    return new Blob(["CUT"], { type: "image/png" });
-  }),
+// Batch 14: the real path runs ONNX Runtime directly. "preload" = session created (model loaded),
+// "removeBackground" = inference run.
+vi.mock("onnxruntime-web/wasm", () => ({
+  env: { wasm: {} },
+  Tensor: class {
+    constructor(public type: string, public data: Float32Array, public dims: number[]) {}
+  },
+  InferenceSession: {
+    create: vi.fn(async () => {
+      libCalls.push("preload");
+      return {
+        inputNames: ["input"],
+        outputNames: ["output"],
+        run: vi.fn(async () => {
+          libCalls.push("removeBackground");
+          return { output: { data: new Float32Array(1024 * 1024).fill(1), dispose: () => {} } };
+        }),
+      };
+    }),
+  },
 }));
 
 /**
@@ -254,17 +268,19 @@ describe("BG Remover", () => {
   const get = (id: string) => getActivePage().elements.find((e) => e.id === id) as ImageElement;
   const steps = () => useEditor.temporal.getState().pastStates.length;
 
-  it("loads @imgly/background-removal only through a dynamic import()", () => {
+  // Batch 14: the remover calls ONNX Runtime directly (imgly's build needs eval / blob: scripts the CSP forbids).
+  it("loads the ONNX runtime (onnxruntime-web/wasm) only through a dynamic import(); imgly is never imported", () => {
     const lib = readFileSync(join(__dirname, "../lib/bgRemover.ts"), "utf8");
-    expect(lib).toMatch(/await import\("@imgly\/background-removal"\)/);
-    expect(lib).not.toMatch(/^import[^;]*@imgly/m);
+    expect(lib).toMatch(/await import\("onnxruntime-web\/wasm"\)/);
+    expect(lib).not.toMatch(/^import[^;]*(@imgly|onnxruntime)/m);
+    expect(lib).not.toMatch(/import\(\s*["']@imgly\/background-removal/);
     // No other source file imports it, and the toolbar imports the remover module lazily too.
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const n of readdirSync(dir)) {
         const p = join(dir, n);
         if (statSync(p).isDirectory()) walk(p);
-        else if (/\.(ts|tsx)$/.test(n) && !p.endsWith("bgRemover.ts") && /@imgly\/background-removal|from "@\/lib\/bgRemover"/.test(readFileSync(p, "utf8"))) offenders.push(p);
+        else if (/\.(ts|tsx)$/.test(n) && !n.endsWith(".d.ts") && !p.endsWith("bgRemover.ts") && /@imgly\/background-removal|onnxruntime-web|from "@\/lib\/bgRemover"/.test(readFileSync(p, "utf8"))) offenders.push(p);
       }
     };
     for (const d of ["app", "components", "lib", "store", "hooks"]) walk(join(__dirname, "..", d));
@@ -307,7 +323,28 @@ describe("BG Remover", () => {
     const { removeImageBackground, setBgRemoverImpl } = await import("@/lib/bgRemover");
     setBgRemoverImpl(null);
     libCalls.length = 0;
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }))));
+    // Model listing + one verified chunk; anything else is the source image.
+    const chunk = new Uint8Array([7, 7, 7, 7]);
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", chunk)), (x) => x.toString(16).padStart(2, "0")).join("");
+    vi.stubGlobal("fetch", vi.fn(async (u: RequestInfo | URL) => {
+      const url = String(u);
+      if (url.endsWith("/resources.json")) return new Response(JSON.stringify({ "/models/isnet_fp16": { size: 4, chunks: [{ hash, name: hash, offsets: [0, 4] }] } }));
+      if (url.endsWith(hash)) return new Response(chunk);
+      return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }));
+    }));
+    // jsdom has no bitmap / OffscreenCanvas / ImageData: minimal stand-ins (the cut-out encodes to "CUT").
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 2, height: 2, close: () => {} })));
+    vi.stubGlobal("ImageData", class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+    vi.stubGlobal("OffscreenCanvas", class {
+      constructor(public width: number, public height: number) {}
+      getContext() {
+        const w = this.width, h = this.height;
+        return { drawImage() {}, clearRect() {}, putImageData() {}, getImageData: () => ({ data: new Uint8ClampedArray(w * h * 4) }) };
+      }
+      async convertToBlob() {
+        return new Blob(["CUT"], { type: "image/png" });
+      }
+    });
     try {
       const out = await removeImageBackground(SRC, { onProgress: (s) => libCalls.push(s) });
       expect(out.src).toBe(CUT);

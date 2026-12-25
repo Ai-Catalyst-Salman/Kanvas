@@ -233,7 +233,7 @@ export function DriveFolderPicker({
         {children && <div className="mt-3 space-y-2">{children}</div>}
 
         <p className="mt-2 truncate text-xs text-neutral-600" data-picker-destination={current?.id ?? ""}>
-          {atMyDrive ? "Open or create a folder: Easel never saves loose files in My Drive." : `Saving to ${pathText}`}
+          {atMyDrive ? "Open or create a folder: Kanvas never saves loose files in My Drive." : `Saving to ${pathText}`}
         </p>
         <p role="alert" className="min-h-4 text-xs text-red-600">
           {error ?? listError}

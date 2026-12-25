@@ -57,7 +57,7 @@ export default function LoginScreen() {
       <div className="w-full max-w-[420px]">
         <div className="mb-6 flex items-center justify-center gap-2">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-600 text-lg font-bold text-white shadow-sm">E</span>
-          <span className="text-2xl font-semibold tracking-tight">Easel</span>
+          <span className="text-2xl font-semibold tracking-tight">Kanvas</span>
         </div>
 
         <section aria-labelledby="login-title" className="rounded-2xl bg-white p-6 shadow-[0_8px_30px_rgba(0,0,0,0.08)] ring-1 ring-neutral-200">
@@ -70,7 +70,7 @@ export default function LoginScreen() {
             )}
           </div>
           <h1 id="login-title" className="mt-2 text-xl font-semibold">
-            Sign in to Easel
+            Sign in to Kanvas
           </h1>
           <p className="mt-1 text-sm text-neutral-600">
             {cfg.domain ? (
@@ -88,7 +88,7 @@ export default function LoginScreen() {
                 Signed in as <strong>{user.emailAddress}</strong>.
               </p>
               <button type="button" onClick={() => router.replace(next)} className="flex h-11 w-full items-center justify-center rounded-lg bg-violet-600 text-sm font-semibold text-white hover:bg-violet-700">
-                Continue to Easel
+                Continue to Kanvas
               </button>
             </div>
           ) : (
@@ -116,7 +116,7 @@ export default function LoginScreen() {
 
           <p className="mt-2 flex items-start gap-1.5 text-xs text-neutral-500">
             <ShieldCheck size={14} className="mt-px shrink-0" />
-            Easel only sees the files it creates in your Drive. Your sign-in stays in this tab&apos;s memory and is revoked when you sign out.
+            Kanvas only sees the files it creates in your Drive. Your sign-in stays in this tab&apos;s memory and is revoked when you sign out.
           </p>
         </section>
 

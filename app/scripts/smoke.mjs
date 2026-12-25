@@ -733,9 +733,9 @@ check(
   (await page.getByRole("button", { name: "Open template Luxury Event Pitch Deck" }).count()) === 1 && (await page.getByRole("button", { name: "Open template Modern Resume" }).count()) === 0,
 );
 await page.getByRole("searchbox", { name: "Search templates" }).fill("");
-// Batch 7T: Canva-style chips (Resumes, Posters and Flyers fold into Business).
+// Batch 15: 8 studio categories (Business = Modern Resume + 12 studio templates).
 await page.getByRole("button", { name: "Business", exact: true }).click();
-check("C7 category pill filters", (await page.getByRole("button", { name: /^Open template / }).count()) === 3 && (await page.getByRole("button", { name: "Open template Modern Resume" }).count()) === 1);
+check("C7 category pill filters", (await page.getByRole("button", { name: /^Open template / }).count()) === 13 && (await page.getByRole("button", { name: "Open template Modern Resume" }).count()) === 1);
 await page.getByRole("button", { name: "All", exact: true }).click();
 {
   const BUILTIN = ["Luxury Event Pitch Deck", "Moodboard & Decor Concept", "Corporate Event Proposal", "Grand Opening Social Post", "Save the Date Story", "Jazz Night Poster", "Harvest Market Flyer", "Quarterly Business Review", "Modern Resume", "Classic Wedding Invitation"];
@@ -743,7 +743,7 @@ await page.getByRole("button", { name: "All", exact: true }).click();
   for (const n of BUILTIN) builtins += await page.getByRole("button", { name: `Open template ${n}`, exact: true }).count();
   await page.getByRole("button", { name: "Open template Fixture Pitch Deck" }).waitFor({ timeout: 8000 }).catch(() => {});
   const total = await page.getByRole("button", { name: /^Open template / }).count();
-  check("C7 ten templates listed (+ the imported ones)", builtins === 10 && total === 10 + T7.manifest.templates.length, `${builtins} built-in, ${total} total`);
+  check("C7 ten built-ins + 77 studio templates listed (+ the imported ones)", builtins === 10 && total === 10 + 77 + T7.manifest.templates.length, `${builtins} built-in, ${total} total`);
 }
 await page.getByRole("button", { name: "Open template Luxury Event Pitch Deck" }).click();
 const before = await pageTotal();
@@ -5702,6 +5702,440 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await takeCsp11();
   check("B11-7 0 CSP violations across Animations / 3D / Charts / Frames / Grids (lazy chunks, no eval)", csp11.length === 0, csp11.slice(0, 4).join(" | "));
   await page.screenshot({ path: join(OUT, "batch11-elements.png") });
+}
+
+// ================= Batch 14 (B14-FIX-BG-REMOVER-WASM-CSP): the REAL BG Remover under the production CSP =================
+// Own context: no BG Remover mock and no staticimgly block, so ONNX Runtime + the ISNet model really load
+// (88 MB model download on a cold cache). Proves the same-origin /ort/ runtime needs no blob: script / eval.
+{
+  const ctx14 = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  await ctx14.addInitScript(() => {
+    window.__csp14 = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__csp14.push(`${e.violatedDirective} ${e.blockedURI} @ ${e.sourceFile}:${e.lineNumber}:${e.columnNumber}`));
+  });
+  const p14 = await ctx14.newPage();
+  const err14 = [];
+  // B14-4 injects one model-listing failure on purpose; the browser logs that load.
+  const injected14 = (m) => /Failed to load resource/.test(m.text()) && /staticimgly\.com\/.*resources\.json/.test(m.location()?.url ?? "");
+  p14.on("console", (m) => m.type() === "error" && !injected14(m) && err14.push(m.text()));
+  p14.on("pageerror", (e) => err14.push(String(e)));
+  const ortReq = [];
+  p14.on("request", (r) => /\/ort\/ort-wasm-simd-threaded\.(mjs|wasm)$/.test(r.url()) && ortReq.push(new URL(r.url()).pathname));
+  const bWait14 = async (fn, ms = 15000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn().catch(() => false)) return true;
+      await p14.waitForTimeout(150);
+    }
+    return false;
+  };
+  await p14.goto(BASE + "/", { waitUntil: "networkidle" });
+  await p14.keyboard.press("Escape");
+  // An opaque photo-like fixture: shaded background, red disc + stem as the subject.
+  const photo14 = join(OUT, "b14-photo.png");
+  writeFileSync(photo14, Buffer.from(await p14.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 640;
+    c.height = 480;
+    const x = c.getContext("2d");
+    for (let y = 0; y < 480; y++) {
+      x.fillStyle = `rgb(${60 + (y >> 4)},${100 + (y >> 4)},${150 + (y >> 5)})`;
+      x.fillRect(0, y, 640, 1);
+    }
+    x.fillStyle = "#d62828";
+    x.beginPath();
+    x.ellipse(320, 240, 100, 120, 0, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = "#784620";
+    x.fillRect(290, 330, 60, 130);
+    return c.toDataURL("image/png").split(",")[1];
+  }), "base64"));
+  const tb14 = () => p14.getByRole("toolbar", { name: "Selection toolbar" });
+  const els14 = () => p14.locator("[data-element-id]");
+  const upload14 = async () => {
+    const t = p14.getByRole("tab", { name: "Uploads" });
+    if ((await t.getAttribute("aria-selected")) !== "true") await t.click();
+    await p14.locator('input[type="file"]').setInputFiles(photo14);
+    await p14.getByRole("button", { name: /b14-photo\.png/ }).first().click();
+  };
+  const srcOf14 = (id) => p14.locator(`[data-element-id="${id}"] img`).first().getAttribute("src");
+  const boxOf14 = (id) =>
+    p14.evaluate((id) => {
+      const e = document.querySelector(`[data-element-id="${id}"]`);
+      const pg = e?.closest("[data-page-id]");
+      if (!e || !pg) return null;
+      const pr = pg.getBoundingClientRect();
+      const er = e.getBoundingClientRect();
+      const k = pr.width / pg.offsetWidth;
+      return [(er.left - pr.left) / k, (er.top - pr.top) / k, er.width / k, er.height / k].map((v) => Math.round(v * 10) / 10);
+    }, id);
+  const same14 = (a, b, tol = 0.6) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) <= tol);
+  const alphaAt14 = (src) =>
+    p14.evaluate(async (src) => {
+      const bmp = await createImageBitmap(await (await fetch(src)).blob());
+      const c = new OffscreenCanvas(bmp.width, bmp.height);
+      const x = c.getContext("2d");
+      x.drawImage(bmp, 0, 0);
+      const a = (fx, fy) => x.getImageData(Math.floor(fx * bmp.width), Math.floor(fy * bmp.height), 1, 1).data[3];
+      return { w: bmp.width, h: bmp.height, corners: [a(0.02, 0.02), a(0.98, 0.02), a(0.02, 0.98), a(0.98, 0.98)], centre: a(0.5, 0.5) };
+    }, src);
+
+  // B14-1. Real cut-out: session starts (no "no available backend"), transparent corners, opaque subject,
+  // the image is untouched while busy, same frame, ONE undo step.
+  await upload14();
+  const ph14 = els14().last();
+  const id14 = await ph14.getAttribute("data-element-id");
+  await bWait14(async () => (await srcOf14(id14))?.startsWith("data:image/"), 15000);
+  const orig14 = await srcOf14(id14);
+  const box14 = await boxOf14(id14);
+  await tb14().getByRole("button", { name: "BG Remover", exact: true }).click();
+  const busySeen = await bWait14(async () => (await tb14().locator('[data-bg-remover="busy"]').count()) === 1, 10000);
+  const untouchedWhileBusy = (await srcOf14(id14)) === orig14;
+  const t14 = Date.now();
+  const done14 = await Promise.race([
+    tb14().getByRole("button", { name: "Restore original", exact: true }).waitFor({ timeout: 300000 }).then(() => "cutout"),
+    tb14().locator('[data-bg-remover-pop="error"]').waitFor({ timeout: 300000 }).then(async () => "error: " + (await tb14().locator('[data-bg-remover-pop="error"]').innerText())),
+  ]).catch((e) => "timeout: " + String(e).slice(0, 80));
+  const secs14 = Math.round((Date.now() - t14) / 1000);
+  const cut14 = await srcOf14(id14);
+  const a14 = done14 === "cutout" ? await alphaAt14(cut14) : null;
+  const cutBox14 = await boxOf14(id14);
+  await p14.locator("#canvas").click({ position: { x: 5, y: 5 } });
+  await p14.keyboard.press("Control+z");
+  const undone14 = await bWait14(async () => (await srcOf14(id14)) === orig14, 5000);
+  check(
+    "B14-1 REAL BG Remover under production CSP: ONNX session starts (same-origin /ort/ glue + wasm), PNG cut-out with transparent corners and opaque subject, image untouched while busy, same frame, ONE undo step",
+    done14 === "cutout" && busySeen && untouchedWhileBusy && cut14?.startsWith("data:image/png") && a14?.corners.every((v) => v === 0) && a14.centre >= 250 && same14(cutBox14, box14) && undone14 &&
+      ortReq.includes("/ort/ort-wasm-simd-threaded.mjs") && ortReq.includes("/ort/ort-wasm-simd-threaded.wasm"),
+    JSON.stringify({ done14: done14.slice(0, 160), secs14, busySeen, untouchedWhileBusy, a14, box14, cutBox14, undone14, ortReq: [...new Set(ortReq)] }),
+  );
+
+  // B14-2. Auto Focus on the real mask (seeded by B14-1, so the model does not run again): Subject mode, Apply, ONE undo step.
+  const region14 = () => p14.getByRole("region", { name: "Edit image", exact: true });
+  const openTools14 = async () => {
+    await ph14.click({ force: true });
+    if (!(await region14().count())) await tb14().getByRole("button", { name: "Edit", exact: true }).click();
+    await region14().waitFor();
+    if (await region14().getByRole("button", { name: "Go back" }).count()) await region14().getByRole("button", { name: "Go back" }).first().click();
+  };
+  const tile14 = (name) => region14().locator(`[data-tool-tile="${name}"]`);
+  await openTools14();
+  await tile14("Auto Focus").click();
+  const af14 = region14().locator("[data-tool-view='autofocus']");
+  await af14.waitFor();
+  const afApply14 = af14.getByRole("button", { name: "Apply", exact: true });
+  await bWait14(() => afApply14.isEnabled(), 60000);
+  const afSubject14 = (await af14.getByRole("radio", { name: "Subject" }).getAttribute("aria-checked")) === "true" && (await af14.locator("[data-autofocus-fallback]").count()) === 0;
+  await afApply14.click();
+  const afChanged14 = await bWait14(async () => (await srcOf14(id14)) !== orig14, 60000);
+  const afBox14 = await boxOf14(id14);
+  await p14.keyboard.press("Escape");
+  await ph14.click({ force: true });
+  await p14.keyboard.press("Control+z");
+  const afUndone14 = await bWait14(async () => (await srcOf14(id14)) === orig14, 5000);
+  check("B14-2 Auto Focus on the REAL subject mask: Subject mode (no fallback), Apply changes pixels only (same frame), ONE undo step", afSubject14 && afChanged14 && same14(afBox14, box14) && afUndone14, JSON.stringify({ afSubject14, afChanged14, afBox14, afUndone14 }));
+
+  // B14-3. Magic Grab on the real mask: subject layer exactly over the photo, background patched, ONE undo step.
+  await openTools14();
+  await tile14("Magic Grab").click();
+  const n14 = await els14().count();
+  await region14().getByRole("button", { name: "Grab subject" }).click();
+  const grabbed14 = await bWait14(async () => (await els14().count()) === n14 + 1, 60000);
+  const subj14 = grabbed14 ? await els14().nth(n14).getAttribute("data-element-id") : null;
+  const subjBox14 = subj14 ? await boxOf14(subj14) : null;
+  const subjAlpha14 = subj14 ? await alphaAt14(await srcOf14(subj14)) : null;
+  const patched14 = (await srcOf14(id14)) !== orig14;
+  await p14.keyboard.press("Escape");
+  await p14.keyboard.press("Control+z");
+  const grabUndone14 = await bWait14(async () => (await els14().count()) === n14 && (await srcOf14(id14)) === orig14, 5000);
+  check(
+    "B14-3 Magic Grab on the REAL subject mask: one subject layer (transparent corners) exactly over the photo, background patched, ONE undo step restores",
+    grabbed14 && subj14 !== id14 && same14(subjBox14, box14, 1) && subjAlpha14?.corners.every((v) => v === 0) && patched14 && grabUndone14,
+    JSON.stringify({ grabbed14, subjBox14, box14, subjAlpha14, patched14, grabUndone14 }),
+  );
+
+  // B14-4. Busy and error states never widen the toolbar: identical box idle / busy / error, one row at 1280 and 1440 px;
+  // the full error text + Retry sit in a popover. Induced on a fresh page with the model listing failing.
+  const p14b = await ctx14.newPage();
+  p14b.on("console", (m) => m.type() === "error" && !injected14(m) && err14.push(m.text()));
+  p14b.on("pageerror", (e) => err14.push(String(e)));
+  let release14 = () => {};
+  const gate14 = new Promise((r) => (release14 = r));
+  await p14b.route(/staticimgly\.com\/.*resources\.json/, async (route) => {
+    await gate14; // hold the "loading" state until the busy box is measured
+    await route.fulfill({ status: 503, body: "" });
+  });
+  await p14b.goto(BASE + "/", { waitUntil: "networkidle" });
+  await p14b.keyboard.press("Escape");
+  {
+    const t = p14b.getByRole("tab", { name: "Uploads" });
+    if ((await t.getAttribute("aria-selected")) !== "true") await t.click();
+    await p14b.locator('input[type="file"]').setInputFiles(photo14);
+    await p14b.getByRole("button", { name: /b14-photo\.png/ }).first().click();
+  }
+  const tbB = () => p14b.getByRole("toolbar", { name: "Selection toolbar" });
+  const rowsOf = async () => {
+    const tb = await tbB().boundingBox();
+    const b = await tbB().locator("button").first().boundingBox();
+    return tb && b ? Math.round(tb.height / (b.height + 4)) : -1;
+  };
+  const boxes = {};
+  for (const w of [1280, 1440]) {
+    await p14b.setViewportSize({ width: w, height: 900 });
+    await p14b.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    boxes[w] = { idle: await tbB().boundingBox(), idleRows: await rowsOf() };
+  }
+  await tbB().getByRole("button", { name: "BG Remover", exact: true }).click();
+  await tbB().locator('[data-bg-remover-pop="busy"]').waitFor({ timeout: 30000 });
+  for (const w of [1440, 1280]) {
+    await p14b.setViewportSize({ width: w, height: 900 });
+    await p14b.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    boxes[w].busy = await tbB().boundingBox();
+    boxes[w].busyRows = await rowsOf();
+  }
+  release14();
+  const pop14 = tbB().locator('[data-bg-remover-pop="error"]');
+  await pop14.waitFor({ timeout: 30000 });
+  const errText14 = await pop14.innerText();
+  const retry14 = (await pop14.getByRole("button", { name: "Retry", exact: true }).count()) === 1;
+  for (const w of [1280, 1440]) {
+    await p14b.setViewportSize({ width: w, height: 900 });
+    await p14b.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    boxes[w].error = await tbB().boundingBox();
+    boxes[w].errorRows = await rowsOf();
+  }
+  const sameRect = (a, b) => !!a && !!b && ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) < 0.5);
+  const stable14 = [1280, 1440].every((w) => boxes[w].idleRows === 1 && boxes[w].busyRows === 1 && boxes[w].errorRows === 1 && sameRect(boxes[w].idle, boxes[w].busy) && sameRect(boxes[w].idle, boxes[w].error));
+  check(
+    "B14-4 BG Remover busy / error never move the toolbar: same box idle = busy = error, one row at 1280 and 1440 px; full offline message + Retry in a popover",
+    stable14 && /Couldn't download the background-removal model\. Check your connection and try again\./.test(errText14) && retry14,
+    JSON.stringify({ boxes, errText14: errText14.slice(0, 140), retry14 }),
+  );
+  const cspB14 = await p14b.evaluate(() => window.__csp14?.slice() ?? []).catch(() => ["(page gone)"]);
+  await p14b.close();
+
+  // B14-5. Console / CSP across the real run (both pages).
+  const csp14 = [...(await p14.evaluate(() => window.__csp14?.slice() ?? []).catch(() => ["(page gone)"])), ...cspB14];
+  check("B14-5 0 CSP violations and 0 console errors across the real BG Remover, Auto Focus and Magic Grab (no 'unsafe-eval', no blob: script)", csp14.length === 0 && err14.length === 0, [...csp14, ...err14].slice(0, 4).join(" | "));
+  await ctx14.close();
+}
+
+// ================= Batch 15 (B15-STUDIO-TEMPLATES-84): studio library, 8 categories, formats, stars, Load more, multi-page decks, Brand Kit style, 1:1 exports =================
+{
+  const tpl = page.getByRole("tabpanel", { name: "Templates" });
+  const w15 = async (fn, ms = 10000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (await fn().catch(() => false)) return true;
+      await page.waitForTimeout(120);
+    }
+    return false;
+  };
+  const csp15 = [];
+  const takeCsp15 = async () => csp15.push(...(await page.evaluate(() => window.__csp?.splice(0) ?? []).catch(() => [])));
+  await takeCsp15();
+  csp15.length = 0;
+  const openT = async () => {
+    const t = page.getByRole("tab", { name: "Templates" });
+    if ((await t.getAttribute("aria-selected")) !== "true" || !(await tpl.count())) await t.click();
+    await tpl.waitFor();
+    for (let i = 0; i < 3 && (await tpl.getByRole("button", { name: /^(Go back|Back to Templates)$/ }).count()); i++) await tpl.getByRole("button", { name: /^(Go back|Back to Templates)$/ }).first().click();
+  };
+  const undo15 = async () => {
+    await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
+    await pressUndo();
+  };
+  // Layout position independent of scrolling: top inside the scroll container's content.
+  const layoutBox = (loc) => loc.evaluate((n) => {
+    let sc = n.parentElement;
+    while (sc && !(sc.scrollHeight > sc.clientHeight && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+    const r = n.getBoundingClientRect();
+    const top = r.top - (sc ? sc.getBoundingClientRect().top - sc.scrollTop : 0);
+    return { x: Math.round(r.left), top: Math.round(top), width: r.width, height: r.height };
+  });
+  const geo = (d) => d.pages.map((pg) => pg.elements.map((e) => [e.type, Math.round(e.x), Math.round(e.y), Math.round(e.width), Math.round(e.height)].join(":")).join("|"));
+  const colours = (d) => new Set((JSON.stringify(d.pages).match(/#[0-9a-f]{6}\b/gi) ?? []).map((c) => c.toLowerCase()));
+  page.once("dialog", (d) => d.accept().catch(() => {}));
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+  await w15(async () => (await count()) === 0, 8000);
+  await openT();
+  const cats = page.getByRole("group", { name: "Template categories" });
+
+  // B15-1. Chips + 8 category shelves with counts; See all = full grid.
+  const CATS = ["Events & Wedding", "Presentations", "Social Media", "Business", "Posters & Flyers", "Invitations & Cards", "Menus & Forms", "Infographics"];
+  await w15(async () => (await tpl.locator("[data-template-shelf]").count()) >= 8);
+  const shelves15 = await tpl.locator("[data-template-shelf]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-template-shelf")));
+  const chipNames = await cats.getByRole("button").allInnerTexts();
+  const fmtNames = await tpl.getByRole("group", { name: "Template formats" }).getByRole("button").allInnerTexts();
+  const shelfCount = async (s) => tpl.locator(`[data-template-shelf="${s}"] [data-template-card]`).count();
+  const counts15 = {};
+  for (const s of CATS) counts15[s] = await shelfCount(s);
+  const MIN = { "Events & Wedding": 14, Presentations: 12, "Social Media": 14, Business: 12, "Posters & Flyers": 12, "Invitations & Cards": 8, "Menus & Forms": 6, Infographics: 6 };
+  const total15 = Object.values(counts15).reduce((a, b) => a + b, 0);
+  check("B15-1 Templates: chips All + 8 categories + Brand / Saved + Starred, format chips, 8 shelves with See all; 84+ templates (each category at its minimum)",
+    CATS.every((c) => chipNames.includes(c) && shelves15.includes(c) && counts15[c] >= MIN[c]) && chipNames.includes("Starred") && chipNames.includes("Brand / Saved") && ["All sizes", "16:9 Deck", "1:1 Post", "9:16 Story", "A4 / Print", "Multi-page"].every((f) => fmtNames.includes(f)) && total15 >= 84 + T7.manifest.templates.length,
+    JSON.stringify({ counts15, total15, chipNames, fmtNames }));
+
+  // B15-2. Search across title / tags / size; studio thumbnails render real pages once visible.
+  const search = tpl.getByRole("searchbox", { name: "Search templates" });
+  const hits = {};
+  for (const q of ["wedding", "gst", "pitch", "1080", "resume", "form", "diwali"]) {
+    await search.fill(q);
+    await w15(async () => (await tpl.getByRole("button", { name: /^Open template / }).count()) > 0, 3000);
+    hits[q] = await tpl.getByRole("button", { name: /^Open template / }).count();
+  }
+  await search.fill("gst");
+  const gst = (await tpl.getByRole("button", { name: "Open template GST Tax Invoice", exact: true }).count()) === 1;
+  const thumbOk = await w15(async () => (await tpl.locator("[data-template-card] [data-thumb-ready]").count()) > 0, 10000);
+  await search.fill("");
+  check("B15-2 search covers title, tags, size and format (wedding / gst / pitch / 1080 / resume / form / diwali); GST Tax Invoice found; studio thumbnails render",
+    Object.values(hits).every((n) => n > 0) && gst && thumbOk, JSON.stringify({ hits, gst, thumbOk }));
+
+  // B15-3. Format chip (Multi-page) + chunked grid: 24 cards, "Load more (N remaining)", nothing above moves (CLS 0).
+  await tpl.getByRole("group", { name: "Template formats" }).getByRole("button", { name: "Multi-page", exact: true }).click();
+  const grid = tpl.locator("[data-template-grid]").last();
+  await grid.waitFor({ timeout: 8000 });
+  const nMp = Number(await grid.getAttribute("data-template-grid"));
+  const shown0 = Number(await grid.getAttribute("data-template-shown"));
+  const more = tpl.getByRole("button", { name: /^Load more \(\d+ remaining\)$/ });
+  const moreText = (await more.count()) ? await more.innerText() : "";
+  const firstBox0 = await layoutBox(grid.locator("[data-template-card]").first());
+  const badges = await grid.locator("[data-template-card]").evaluateAll((ns) => ns.slice(0, 24).map((n) => n.innerText));
+  if (await more.count()) await more.click();
+  await settle();
+  const shown1 = Number(await grid.getAttribute("data-template-shown"));
+  const firstBox1 = await layoutBox(grid.locator("[data-template-card]").first());
+  await tpl.getByRole("group", { name: "Template formats" }).getByRole("button", { name: "All sizes", exact: true }).click();
+  check("B15-3 Multi-page filter: first 24 cards + 'Load more (N remaining)'; Load more appends the rest without moving cards above (CLS 0)",
+    nMp > 24 && shown0 === 24 && moreText === `Load more (${nMp - 24} remaining)` && shown1 === nMp && (await more.count()) === 0 && !!firstBox0 && JSON.stringify(firstBox0) === JSON.stringify(firstBox1) && badges.every((b) => /\d+ pages/.test(b)),
+    JSON.stringify({ nMp, shown0, shown1, moreText, firstBox0, firstBox1 }));
+
+  // B15-4. Multi-page detail: ← Templates, dims, page badge, palette, Brand Kit toggle; Apply all / Add as new pages / one page = 1 undo step each.
+  await tpl.getByRole("button", { name: "See all Presentations", exact: true }).click();
+  await tpl.getByRole("button", { name: "Open template Startup Investor Pitch Deck", exact: true }).click();
+  const det = tpl.locator("[data-template-detail]");
+  await det.waitFor();
+  const applyAll = tpl.getByRole("button", { name: "Apply all 6 pages", exact: true });
+  await w15(async () => !(await applyAll.isDisabled()));
+  const detText = await det.innerText();
+  const pageBtns = await tpl.getByRole("button", { name: /^Apply page \d of Startup Investor Pitch Deck$/ }).count();
+  const hasBrand = (await tpl.getByRole("checkbox", { name: "Apply Brand Kit style" }).count()) === 1;
+  const dots = await det.locator('[aria-label="Colour palette"]').first().locator("span").count();
+  await applyAll.click();
+  const all6 = await w15(async () => { const d = await savedDoc(); return d.pages.length === 6 && d.size.width === 1920 && d.size.height === 1080; });
+  const plain = await savedDoc();
+  await undo15();
+  const undoAll = await w15(async () => (await savedDoc()).pages.length === 1 && (await count()) === 0);
+  await openT();
+  await tpl.getByRole("button", { name: "See all Presentations", exact: true }).click();
+  await tpl.getByRole("button", { name: "Open template Startup Investor Pitch Deck", exact: true }).click();
+  await w15(async () => !(await applyAll.isDisabled()));
+  let brandOk = !hasBrand;
+  if (hasBrand) {
+    await tpl.getByRole("checkbox", { name: "Apply Brand Kit style" }).check();
+    await applyAll.click();
+    await w15(async () => (await savedDoc()).pages.length === 6);
+    const branded = await savedDoc();
+    const a = colours(plain);
+    const b = colours(branded);
+    brandOk = JSON.stringify(geo(plain)) === JSON.stringify(geo(branded)) && [...b].some((c) => !a.has(c));
+    await undo15();
+    brandOk = brandOk && (await w15(async () => (await savedDoc()).pages.length === 1 && (await count()) === 0));
+    await openT();
+    await tpl.getByRole("button", { name: "See all Presentations", exact: true }).click();
+    await tpl.getByRole("button", { name: "Open template Startup Investor Pitch Deck", exact: true }).click();
+    await w15(async () => !(await applyAll.isDisabled()));
+    await tpl.getByRole("checkbox", { name: "Apply Brand Kit style" }).uncheck();
+  }
+  await tpl.getByRole("button", { name: "Apply page 3 of Startup Investor Pitch Deck", exact: true }).click();
+  const one3 = await w15(async () => (await savedDoc()).pages.length === 1 && (await count()) > 0);
+  await tpl.getByRole("button", { name: "Add as new pages", exact: true }).click();
+  const added = await w15(async () => (await savedDoc()).pages.length === 7);
+  await undo15();
+  const undoAdd = await w15(async () => (await savedDoc()).pages.length === 1);
+  check("B15-4 multi-page deck: ← Templates, 1920 × 1080 · 6 pages, palette dots, 6 page thumbs; Apply all 6 pages (adopts 16:9) / Brand Kit style (same geometry, kit colours) / one page / Add as new pages — each 1 undo step",
+    /Templates/.test(detText) && /1920 × 1080 px · 6 pages/.test(detText) && pageBtns === 6 && dots === 5 && all6 && undoAll && brandOk && one3 && added && undoAdd,
+    JSON.stringify({ pageBtns, dots, hasBrand, all6, undoAll, brandOk, one3, added, undoAdd }));
+
+  // B15-5. Star / Unstar persisted + Starred chip; single-page Use template = 1 step.
+  await openT();
+  await search.fill("flash sale");
+  const flash = tpl.getByRole("group", { name: "Flash Sale Promo" });
+  await flash.hover();
+  await tpl.getByRole("button", { name: "Star template Flash Sale Promo", exact: true }).click();
+  const pressed = await tpl.getByRole("button", { name: "Unstar template Flash Sale Promo", exact: true }).getAttribute("aria-pressed");
+  const stored = await page.evaluate(() => localStorage.getItem("easel:template-stars:v1") ?? "");
+  await search.fill("");
+  await cats.getByRole("button", { name: "Starred", exact: true }).click();
+  const starredCards = await tpl.getByRole("button", { name: /^Open template / }).allInnerTexts().then(() => tpl.getByRole("button", { name: /^Open template / }).count());
+  const els0 = await count();
+  await flash.hover();
+  await tpl.getByRole("button", { name: "Use template Flash Sale Promo", exact: true }).click();
+  const used = await w15(async () => (await count()) > els0 || (await savedDoc()).pages.length === 2);
+  await undo15();
+  const usedUndone = await w15(async () => (await savedDoc()).pages.length === 1 && (await count()) === els0);
+  await openT();
+  await cats.getByRole("button", { name: "Starred", exact: true }).click();
+  await flash.hover();
+  await tpl.getByRole("button", { name: "Unstar template Flash Sale Promo", exact: true }).click();
+  const unstarred = (await tpl.getByRole("button", { name: /^Open template / }).count()) === 0;
+  await cats.getByRole("button", { name: "All", exact: true }).click();
+  check("B15-5 Star persists (localStorage) + Starred chip lists it; single-page Use template = 1 undo step; Unstar clears it",
+    pressed === "true" && /flash-sale-promo/.test(stored) && starredCards === 1 && used && usedUndone && unstarred, JSON.stringify({ pressed, stored, starredCards, used, usedUndone, unstarred }));
+
+  // B15-6. A4 studio template on a blank design: PNG / JPG / SVG / PDF / PPTX all exactly 1240 × 1754 (computed ₹ values, no formulas).
+  page.once("dialog", (d) => d.accept().catch(() => {}));
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+  await w15(async () => (await count()) === 0, 8000);
+  await openT();
+  await search.fill("gst");
+  await tpl.getByRole("group", { name: "GST Tax Invoice" }).hover();
+  await tpl.getByRole("button", { name: "Use template GST Tax Invoice", exact: true }).click();
+  await w15(async () => { const d = await savedDoc(); return d.size.width === 1240 && d.size.height === 1754 && d.pages[0].elements.length > 5; });
+  await search.fill("");
+  const size15 = (await savedDoc()).size;
+  await page.getByRole("button", { name: "Fit to screen" }).click();
+  await settle();
+  await page.screenshot({ path: join(OUT, "batch15-gst.png") });
+  const dl15 = async (type) => {
+    await openDownload(type);
+    if (type === "PNG" || type === "JPG") await dlDialog().getByRole("radiogroup", { name: "Size" }).getByRole("radio", { name: /^1×/ }).click();
+    const r = await runDownload();
+    await page.keyboard.press("Escape");
+    return r.bytes;
+  };
+  const png = await dl15("PNG");
+  const pngWH = [(png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19], (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23]];
+  const jpg = await dl15("JPG");
+  let jpgWH = null;
+  for (let i = 2; i < jpg.length - 9; ) {
+    if (jpg[i] !== 0xff) { i++; continue; }
+    const m = jpg[i + 1];
+    if (m >= 0xc0 && m <= 0xc3) { jpgWH = [(jpg[i + 7] << 8) | jpg[i + 8], (jpg[i + 5] << 8) | jpg[i + 6]]; break; }
+    i += 2 + ((jpg[i + 2] << 8) | jpg[i + 3]);
+  }
+  const svgT = new TextDecoder().decode(await dl15("SVG"));
+  const vb15 = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svgT)?.slice(1).map(Number);
+  const pdfMb15 = (await PDFDocument.load(await dl15("PDF"))).getPage(0).getMediaBox();
+  const pz15 = await JSZip.loadAsync(await dl15("PPTX"));
+  const sld15 = /<p:sldSz cx="(\d+)" cy="(\d+)"/.exec(await pz15.file("ppt/presentation.xml").async("string")).slice(1).map(Number);
+  const slide15 = await pz15.file("ppt/slides/slide1.xml").async("string");
+  const W15 = size15.width;
+  const H15 = size15.height;
+  const exp15 = {
+    png: sniff(png) === "png" && pngWH[0] === W15 && pngWH[1] === H15,
+    jpg: sniff(jpg) === "jpg" && jpgWH?.[0] === W15 && jpgWH?.[1] === H15,
+    svg: vb15?.[0] === W15 && vb15?.[1] === H15 && svgT.includes("₹") && !/=ROUND\(|=SUM\(/.test(svgT) && !/<script/i.test(svgT),
+    pdf: pdfMb15.width === W15 * 0.75 && pdfMb15.height === H15 * 0.75,
+    pptx: sld15[0] === W15 * 9525 && sld15[1] === H15 * 9525 && slide15.includes("₹") && !/=ROUND\(|=SUM\(/.test(slide15),
+  };
+  check("B15-6 A4 GST Tax Invoice adopts 1240 × 1754 on a blank design; PNG / JPG 1× px, SVG viewBox, PDF MediaBox (× 0.75 pt), PPTX sldSz all 1:1 with computed ₹ values (no formulas)",
+    W15 === 1240 && H15 === 1754 && Object.values(exp15).every(Boolean), JSON.stringify({ size15, exp15, pngWH, jpgWH, vb15, pdfMb15, sld15 }));
+
+  await takeCsp15();
+  check("B15-7 0 CSP violations across the studio library (lazy chunks, data: SVG art, 3D, charts, sheets, forms, exports)", csp15.length === 0, csp15.slice(0, 4).join(" | "));
 }
 
 {

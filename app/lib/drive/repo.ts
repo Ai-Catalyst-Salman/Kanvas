@@ -214,7 +214,7 @@ export class DriveRepo {
     const [file, res] = await Promise.all([this.client.get(fileId), this.client.download(fileId)]);
     if (file.trashed) throw new DriveError("notFound", "This design is in the trash. Restore it first.", 404);
     const r = parseDocument(await res.text());
-    if (!r.ok) throw new DriveError("invalid", `This file isn't a valid Easel design: ${r.error}`);
+    if (!r.ok) throw new DriveError("invalid", `This file isn't a valid Kanvas design: ${r.error}`);
     return { file, doc: file.name && file.name !== r.doc.title ? { ...r.doc, title: file.name } : r.doc };
   }
 

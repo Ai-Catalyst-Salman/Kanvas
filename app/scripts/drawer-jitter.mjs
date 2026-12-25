@@ -209,6 +209,21 @@ const steps = [
   ["Templates chip Presentations", () => tplPanel().getByRole("button", { name: "Presentations", exact: true }).click()],
   ["Templates chip Brand / Saved", () => tplPanel().getByRole("button", { name: "Brand / Saved", exact: true }).click()],
   ["Templates chip All", () => tplPanel().getByRole("button", { name: "All", exact: true }).click()],
+  // Batch 15: 8 studio shelves, category / format chips, Starred, chunked "Load more", multi-page deck drill-down.
+  ...["Posters & Flyers", "Invitations & Cards", "Menus & Forms", "Infographics"].flatMap((name) => [
+    [`Templates See all ${name} (B15)`, () => tplPanel().getByRole("button", { name: `See all ${name}`, exact: true }).click()],
+    [`Templates back from ${name} (B15)`, () => tplPanel().getByRole("button", { name: "Back to Templates", exact: true }).click()],
+  ]),
+  ["Templates chip Infographics (B15)", () => tplPanel().getByRole("group", { name: "Template categories" }).getByRole("button", { name: "Infographics", exact: true }).click()],
+  ["Templates chip Starred (B15)", () => tplPanel().getByRole("group", { name: "Template categories" }).getByRole("button", { name: "Starred", exact: true }).click()],
+  ["Templates chip All (B15)", () => tplPanel().getByRole("group", { name: "Template categories" }).getByRole("button", { name: "All", exact: true }).click()],
+  ["Templates format 16:9 Deck (B15)", () => tplPanel().getByRole("group", { name: "Template formats" }).getByRole("button", { name: "16:9 Deck", exact: true }).click()],
+  ["Templates format Multi-page (B15)", () => tplPanel().getByRole("group", { name: "Template formats" }).getByRole("button", { name: "Multi-page", exact: true }).click()],
+  ["Templates Load more (B15)", () => tplPanel().getByRole("button", { name: /^Load more \(\d+ remaining\)$/ }).click()],
+  ["Templates format 9:16 Story (B15)", () => tplPanel().getByRole("group", { name: "Template formats" }).getByRole("button", { name: "9:16 Story", exact: true }).click()],
+  ["Templates format All sizes (B15)", () => tplPanel().getByRole("group", { name: "Template formats" }).getByRole("button", { name: "All sizes", exact: true }).click()],
+  ["Templates open deck (B15)", () => tplPanel().getByRole("button", { name: "Open template Startup Investor Pitch Deck", exact: true }).click()],
+  ["Templates deck back (B15)", () => tplPanel().getByRole("button", { name: "Go back", exact: true }).click()],
   ["switch -> Elements (7T)", () => tab("Elements").click()],
   // Batch 7F: the Font drawer (full catalogue): open, category filter, search, scroll the list, nothing selected (browse), close.
   [null, async () => {

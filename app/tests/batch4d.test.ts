@@ -183,7 +183,7 @@ describe("stock media (batch 4D §2)", () => {
     expect(licenseLabel("by-sa", "4.0")).toBe("CC BY-SA 4.0");
     expect(licenseLabel("pdm", null)).toBe("Public Domain Mark");
     expect(creditLine({ provider: "openverse", title: "Fox", creator: "Ana", license: "CC BY 2.0" })).toBe("“Fox” by Ana, CC BY 2.0");
-    expect(creditLine({ provider: "curated", title: "Ocean waves", creator: "", license: "" })).toBe("Ocean waves (Easel curated)");
+    expect(creditLine({ provider: "curated", title: "Ocean waves", creator: "", license: "" })).toBe("Ocean waves (Kanvas curated)");
   });
 
   it("parses Iconify search results and rejects odd ids", () => {

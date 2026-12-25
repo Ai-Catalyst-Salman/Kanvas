@@ -162,7 +162,7 @@ export function ElementsPanel() {
   );
   const networkNote = filterCount > 0 && (pill === "all" || pill === "photos" || pill === "graphics") && (
     <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-filter-note>
-      Filters apply to Easel&apos;s own elements. Stock photos and icons are hidden while filters are on (their filters arrive in Batches 6B and 6D).
+      Filters apply to Kanvas&apos;s own elements. Stock photos and icons are hidden while filters are on (their filters arrive in Batches 6B and 6D).
     </p>
   );
 

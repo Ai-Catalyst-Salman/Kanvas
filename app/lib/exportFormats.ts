@@ -185,8 +185,8 @@ export async function buildPdf(pages: EncodedPage[], meta: { title: string }): P
   const { PDFDocument } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
   pdf.setTitle(meta.title || "Design");
-  pdf.setCreator("Easel");
-  pdf.setProducer("Easel export (pdf-lib)");
+  pdf.setCreator("Kanvas");
+  pdf.setProducer("Kanvas export (pdf-lib)");
   for (const p of pages) {
     // pdf-lib reads through a DataView of the whole buffer, so views must start at offset 0.
     const bytes = p.bytes.byteOffset ? p.bytes.slice() : p.bytes;
@@ -520,8 +520,8 @@ export async function buildPptx(
   pptx.defineLayout({ name: "EASEL", width: IN(doc.size.width), height: IN(doc.size.height) });
   pptx.layout = "EASEL";
   pptx.title = doc.title;
-  pptx.author = "Easel";
-  pptx.company = "Easel";
+  pptx.author = "Kanvas";
+  pptx.company = "Kanvas";
   for (const idx of pageIndexes) {
     const page = doc.pages[idx];
     if (!page) continue;

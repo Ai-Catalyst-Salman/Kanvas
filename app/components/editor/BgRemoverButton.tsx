@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Loader2, Undo2, Wand2, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { AlertCircle, Loader2, Undo2, Wand2, X } from "lucide-react";
 import type { ImageElement } from "@/lib/schema";
 import { useEditor } from "@/store/editor";
 import { cx } from "./ui";
 
 /**
  * Batch 6P: "BG Remover" in the image toolbar. The remover module (and with it
- * the AI library) is imported only on click. Progress shows inline
- * with Cancel; the cutout replaces `src` as one undo step and keeps the
+ * the AI library) is imported only on click. Progress (with Cancel) and errors
+ * (with Retry) show in a popover under the button, so the toolbar never grows
+ * (Batch 14). The cutout replaces `src` as one undo step and keeps the
  * previous source in `originalSrc`; "Restore original" is one step too.
  */
 
@@ -38,6 +39,7 @@ const btn = "inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-sm text-n
 export function BgRemoverButton({ el }: { el: ImageElement }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const ctrl = useRef<AbortController | null>(null);
+  const popId = useId();
   // Leaving the element (or the toolbar) cancels a run in flight.
   useEffect(() => () => ctrl.current?.abort(), [el.id]);
 
@@ -63,31 +65,60 @@ export function BgRemoverButton({ el }: { el: ImageElement }) {
     }
   };
 
-  if (phase.kind === "busy")
-    return (
-      <span role="status" aria-live="polite" className="inline-flex h-8 items-center gap-1.5 rounded-md bg-violet-50 px-2 text-xs font-medium text-violet-800" data-bg-remover="busy">
-        <Loader2 size={14} className="animate-spin" aria-hidden />
-        {phase.stage === "loading_model" ? "Loading AI model…" : "Removing background…"}
-        <button type="button" aria-label="Cancel background removal" onMouseDown={(e) => e.preventDefault()} onClick={() => ctrl.current?.abort()} className="ml-0.5 flex h-6 w-6 items-center justify-center rounded hover:bg-violet-100">
-          <X size={13} aria-hidden />
-        </button>
-      </span>
-    );
-
+  // Batch 14: idle, busy and error share one fixed-footprint button (only the icon changes), so the
+  // toolbar row never grows; progress and the full error text sit in a popover anchored under it.
+  const busy = phase.kind === "busy";
+  const Icon = busy ? Loader2 : phase.kind === "error" ? AlertCircle : Wand2;
   return (
     <>
-      <button type="button" aria-label="BG Remover" title="Remove the background (runs on this device)" disabled={el.locked} onMouseDown={(e) => e.preventDefault()} onClick={() => void run()} className={btn} data-bg-remover="idle">
-        <Wand2 size={14} aria-hidden /> <span className="easel-tb-label">BG Remover</span>
-      </button>
+      <span className="relative inline-flex">
+        <button
+          type="button"
+          aria-label="BG Remover"
+          aria-busy={busy || undefined}
+          aria-describedby={phase.kind === "idle" ? undefined : popId}
+          title="Remove the background (runs on this device)"
+          disabled={el.locked}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void run()}
+          className={cx(btn, phase.kind === "error" && "text-red-600")}
+          data-bg-remover={phase.kind}
+        >
+          <Icon size={14} className={cx(busy && "animate-spin text-violet-700")} aria-hidden /> <span className="easel-tb-label">BG Remover</span>
+        </button>
+        {phase.kind !== "idle" && (
+          <span
+            id={popId}
+            role={busy ? "status" : "alert"}
+            aria-live={busy ? "polite" : "assertive"}
+            data-bg-remover-pop={phase.kind}
+            className={cx(
+              "absolute left-0 top-full z-40 mt-2 flex w-max max-w-[320px] items-start gap-2 rounded-lg border px-3 py-2 text-xs shadow-lg",
+              busy ? "border-violet-200 bg-violet-50 font-medium text-violet-800" : "border-red-200 bg-white text-red-700",
+            )}
+          >
+            <span className="min-w-0 whitespace-normal break-words">{busy ? (phase.stage === "loading_model" ? "Loading AI model…" : "Removing background…") : phase.message}</span>
+            {phase.kind === "error" && (
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void run()} className="shrink-0 rounded px-1.5 py-0.5 font-medium text-red-700 underline hover:bg-red-50">
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={busy ? "Cancel background removal" : "Dismiss error"}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => (busy ? ctrl.current?.abort() : setPhase({ kind: "idle" }))}
+              className={cx("flex h-5 w-5 shrink-0 items-center justify-center rounded", busy ? "hover:bg-violet-100" : "hover:bg-red-50")}
+            >
+              <X size={13} aria-hidden />
+            </button>
+          </span>
+        )}
+      </span>
       {el.bgRemoved && el.originalSrc && (
         <button type="button" aria-label="Restore original" title="Put the original image back" disabled={el.locked} onMouseDown={(e) => e.preventDefault()} onClick={() => restoreOriginal(el.id)} className={btn}>
           <Undo2 size={14} aria-hidden /> <span className="easel-tb-label">Restore original</span>
         </button>
-      )}
-      {phase.kind === "error" && (
-        <span role="alert" className={cx("max-w-[180px] truncate text-xs text-red-600")} title={phase.message}>
-          {phase.message}
-        </span>
       )}
     </>
   );

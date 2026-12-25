@@ -150,7 +150,7 @@ export interface AccountStatus {
 export function accountStatus(status: DriveStatusLike, sync: SyncLike, root = "Easel Designs"): AccountStatus {
   if (status === "signedIn") {
     if (sync === "offline") return { tone: "warn", text: "Offline · changes are kept in this browser" };
-    if (sync === "error") return { tone: "warn", text: "Not saved to Drive · Easel will retry" };
+    if (sync === "error") return { tone: "warn", text: "Not saved to Drive · Kanvas will retry" };
     return { tone: "ok", text: `${root}/ ready in Google Drive` };
   }
   if (status === "connecting") return { tone: "warn", text: "Connecting to Google Drive…" };

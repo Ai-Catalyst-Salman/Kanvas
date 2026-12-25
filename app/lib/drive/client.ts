@@ -93,13 +93,13 @@ export function describeDriveError(e: unknown): string {
     case "auth":
       return "Your Google session has expired. Reconnect to keep saving to Drive.";
     case "permission":
-      return "Easel doesn't have permission for this Drive file. Open it from Easel or ask the owner for access.";
+      return "Kanvas doesn't have permission for this Drive file. Open it from Kanvas or ask the owner for access.";
     case "notFound":
-      return "This file doesn't exist in your Drive any more, or it isn't shared with Easel.";
+      return "This file doesn't exist in your Drive any more, or it isn't shared with Kanvas.";
     case "rateLimit":
-      return "Google Drive is busy. Easel will try again shortly.";
+      return "Google Drive is busy. Kanvas will try again shortly.";
     case "server":
-      return "Google Drive is having trouble right now. Easel will try again shortly.";
+      return "Google Drive is having trouble right now. Kanvas will try again shortly.";
     default:
       return e.message || "Google Drive rejected the request.";
   }

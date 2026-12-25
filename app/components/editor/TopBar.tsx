@@ -142,7 +142,7 @@ export function TopBar() {
     <header className="flex h-14 shrink-0 items-center gap-1 bg-gradient-to-r from-violet-700 to-indigo-600 px-3 text-white">
       <div role="menubar" aria-label="Main" aria-orientation="horizontal" className="flex flex-1 items-center gap-1">
         <div className="flex items-center gap-1" role="group" aria-label="Document controls">
-          <span className="mr-2 select-none font-semibold tracking-tight">Easel</span>
+          <span className="mr-2 select-none font-semibold tracking-tight">Kanvas</span>
           <button
             role="menuitem"
             type="button"

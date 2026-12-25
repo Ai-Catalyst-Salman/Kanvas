@@ -54,7 +54,7 @@ export function driveViewSource(fileId: string, deps: { fetch?: typeof fetch } =
       if (!isDriveId(fileId)) throw new Error("This view link isn't valid.");
       const session = readSession();
       const { apiKey } = googleConfig();
-      if (!session && !apiKey) throw new Error("Sign in to Easel with the Google account this design was shared with, then open the link again.");
+      if (!session && !apiKey) throw new Error("Sign in to Kanvas with the Google account this design was shared with, then open the link again.");
       const viaToken = new DriveClient({ token: () => session?.accessToken ?? null, apiKey: session ? null : apiKey, fetch: deps.fetch, retries: 2 });
       let res: Response;
       try {
@@ -70,7 +70,7 @@ export function driveViewSource(fileId: string, deps: { fetch?: typeof fetch } =
         }
       }
       const r = parseDocument(await res.text());
-      if (!r.ok) throw new Error(`This file isn't a valid Easel design: ${r.error}`);
+      if (!r.ok) throw new Error(`This file isn't a valid Kanvas design: ${r.error}`);
       return r.doc;
     },
   };
@@ -79,7 +79,7 @@ export function driveViewSource(fileId: string, deps: { fetch?: typeof fetch } =
 function viewError(e: unknown): string {
   if (!(e instanceof DriveError)) return "The shared design could not be loaded.";
   if (e.kind === "notFound" || e.kind === "permission") return "This design isn't shared with you, or the link is wrong. Ask the owner to turn on “Anyone with the link can view”.";
-  if (e.kind === "auth") return "Sign in to Easel with the Google account this design was shared with, then open the link again.";
+  if (e.kind === "auth") return "Sign in to Kanvas with the Google account this design was shared with, then open the link again.";
   return describeDriveError(e);
 }
 

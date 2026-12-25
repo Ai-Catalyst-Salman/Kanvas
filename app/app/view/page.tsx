@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ClientViewer } from "@/components/viewer/ClientViewer";
 
 export const metadata: Metadata = {
-  title: "View design · Easel",
+  title: "View design · Kanvas",
   robots: { index: false, follow: false },
 };
 

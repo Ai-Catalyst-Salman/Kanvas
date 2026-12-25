@@ -47,3 +47,5 @@ next-env.d.ts
 
 # Batch 9: OCR assets copied from node_modules at build time (scripts/copy-ocr-assets.mjs)
 /public/ocr/
+# Batch 14: ONNX Runtime WASM copied from node_modules at build time (scripts/copy-ort-assets.mjs)
+/public/ort/

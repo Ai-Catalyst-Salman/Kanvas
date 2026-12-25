@@ -202,7 +202,7 @@ export default function Editor() {
       <a href="#canvas" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
         Skip to canvas
       </a>
-      <h1 className="sr-only">Easel editor</h1>
+      <h1 className="sr-only">Kanvas editor</h1>
       <TopBar />
       <div className="flex min-h-0 flex-1">
         {!gridView && <LeftRail />}

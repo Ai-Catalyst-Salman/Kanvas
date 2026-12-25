@@ -514,7 +514,7 @@ function MagicGrabView({ el }: { el: ImageElement }) {
     <div className="flex min-h-full flex-col" data-tool-view="grab">
       <ToolHeader title="Magic Grab" subtitle="Lift the subject onto its own layer" onBack={back} />
       <div className="flex-1 space-y-3">
-        <p className="text-sm text-neutral-700">Easel finds the main subject, puts it on a new layer in exactly the same place, and fills the gap it leaves in the background. Move, resize or restyle the subject on its own afterwards.</p>
+        <p className="text-sm text-neutral-700">Kanvas finds the main subject, puts it on a new layer in exactly the same place, and fills the gap it leaves in the background. Move, resize or restyle the subject on its own afterwards.</p>
         <button type="button" disabled={!!job.busy} onClick={grab} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
           <Sparkles size={15} aria-hidden /> Grab subject
         </button>
@@ -613,7 +613,7 @@ function GrabTextView({ el }: { el: ImageElement }) {
         {job.busy && <Busy label={job.busy} onCancel={job.cancel} />}
         {job.error && <ErrorNote message={job.error} onRetry={res ? convert : find} />}
         {job.note && <p role="status" data-tool-done className="text-xs text-neutral-700">{job.note}</p>}
-        <p className="text-xs text-neutral-500">Text recognition runs on this device; the English model loads from Easel on first use.</p>
+        <p className="text-xs text-neutral-500">Text recognition runs on this device; the English model loads from Kanvas on first use.</p>
       </div>
     </div>
   );
@@ -672,7 +672,7 @@ function Tier2View({ id }: { id: Tier2Id }) {
       </span>
       <p className="text-sm text-neutral-700">{info.what}</p>
       <p className="text-sm text-neutral-600">
-        This needs a large generative model: a cloud AI API key or a self-hosted GPU backend. Easel&apos;s on-device tools can&apos;t run it in the browser, so it&apos;s planned for Tier 2 and is not available yet.
+        This needs a large generative model: a cloud AI API key or a self-hosted GPU backend. Kanvas&apos;s on-device tools can&apos;t run it in the browser, so it&apos;s planned for Tier 2 and is not available yet.
       </p>
       <p className="text-xs text-neutral-500">Nothing is sent anywhere from this sheet.</p>
     </div>

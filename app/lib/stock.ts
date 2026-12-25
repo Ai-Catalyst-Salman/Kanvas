@@ -267,7 +267,7 @@ const CURATED: CuratedDef[] = [
   },
 ];
 
-const CURATED_CREDIT: MediaCredit = { provider: "curated", title: "", creator: "Easel curated", license: "Free to use" };
+const CURATED_CREDIT: MediaCredit = { provider: "curated", title: "", creator: "Kanvas curated", license: "Free to use" };
 
 let curatedCache: StockPhoto[] | null = null;
 
@@ -374,7 +374,7 @@ export function licenseLabel(code: string | null | undefined, version: string | 
 
 /** Plain-text attribution line ("“Title” by Creator, CC BY 2.0"). */
 export function creditLine(c: MediaCredit): string {
-  if (c.provider === "curated") return c.title ? `${c.title} (Easel curated)` : "Easel curated";
+  if (c.provider === "curated") return c.title ? `${c.title} (Kanvas curated)` : "Kanvas curated";
   const title = c.title ? `“${c.title}”` : "Untitled";
   return [`${title}${c.creator ? ` by ${c.creator}` : ""}`, c.license].filter(Boolean).join(", ");
 }

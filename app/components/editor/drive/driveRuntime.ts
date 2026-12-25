@@ -311,7 +311,7 @@ async function refuseAccount(email: string, domain: string) {
   repo = null;
   setMediaStore(localMediaStore);
   await revokeSession(t);
-  const e = new AuthError("domain", `Easel is for @${domain} accounts. You chose ${email}; sign in with your @${domain} Google account.`);
+  const e = new AuthError("domain", `Kanvas is for @${domain} accounts. You chose ${email}; sign in with your @${domain} Google account.`);
   useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: describeAuthError(e), fileId: null, folderId: null, rootId: null, sync: "local", syncError: null });
 }
 
@@ -521,7 +521,7 @@ async function runSave(forceThumb: boolean): Promise<boolean> {
     useDrive.getState().set({
       sync: changedSince ? "saving" : "saved",
       lastSavedAt: file.modifiedTime ?? new Date().toISOString(),
-      syncError: recreated ? "The Drive file was missing, so Easel saved this design as a new file." : null,
+      syncError: recreated ? "The Drive file was missing, so Kanvas saved this design as a new file." : null,
     });
     if (!fileId || recreated || renamed) useDrive.getState().bumpLists();
     if (changedSince) rerun = true;

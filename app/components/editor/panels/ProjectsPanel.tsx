@@ -39,7 +39,7 @@ function SignedOut() {
             ? "Google sign-in isn't set up for this site, so designs are saved in this browser only."
             : status === "expired"
               ? `Your Google session ended${hint ? ` (${hint.email})` : ""}. Your work is still saved in this browser; reconnect to sync it to Drive.`
-              : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_NAME}” folder in your Drive. Easel can only see files it creates.`}
+              : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_NAME}” folder in your Drive. Kanvas can only see files it creates.`}
         </p>
         {!off && domain && (
           <p className="mt-1 text-xs leading-5 text-neutral-600" data-workspace-domain={domain}>

@@ -3237,6 +3237,62 @@
         "scripts/smoke.mjs: 557/557, 0 console errors, 0 CSP violations, 0 unhandled rejections",
         "server stopped, 0 orphan processes, D:\\rea-tmp empty, 0 mojibake"
       ]
+    },
+    "B12-REBRAND-KANVAS": {
+      "title": "Batch 12: display-name-only rebrand Easel -> Kanvas (metadata titles, wordmarks, UI copy, messages, export file properties); Drive MIME, .easel, Easel Designs, storage keys, identifiers and schema unchanged",
+      "completed": "2026-12-24",
+      "spec": "specs/parity/batch12-rebrand-kanvas.md",
+      "verification": [
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run (705/705: + 4 in tests/batch12-rebrand-kanvas.test.ts; 2 label assertions synced)",
+        "next build: startup 8 chunks 565.2 KB raw / 174.7 KB gz (no change from B11); 0 secret / Supabase hits",
+        "next start -p 3101: <title> Kanvas; CSP 'wasm-unsafe-eval' only, COOP same-origin-allow-popups, nosniff, DENY on /, /login, /api/stock/pixabay, /ocr/*",
+        "scripts/drawer-jitter.mjs: 243 STABLE, CLS 0",
+        "scripts/smoke.mjs: 557/557, 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "server stopped, 0 orphan processes, D:\\rea-tmp empty, 0 mojibake"
+      ]
+    },
+    "B13-FAVICON-KANVAS-LOGO": {
+      "title": "Batch 13: Kanvas logo favicon and app icons (logo moved to public/brand/; multi-size favicon.ico 16/32/48 replaces the Next.js N icon; icon.png 512 and apple-icon.png 180, square with 9% padding on the logo's plum background)",
+      "completed": "2026-12-24",
+      "spec": "specs/parity/batch13-favicon-kanvas-logo.md",
+      "verification": [
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run (710/710: + 5 in tests/batch13-favicon-kanvas-logo.test.ts)",
+        "next build: /icon.png and /apple-icon.png static routes; startup 8 chunks 565.2 KB raw / 174.7 KB gz (no change); 0 secret / Supabase hits",
+        "next start -p 3101: /, /login, /view emit favicon.ico + icon.png + apple-touch-icon links; all 200, bytes match disk; CSP 'wasm-unsafe-eval' only, nosniff, COOP same-origin-allow-popups",
+        "headless Chrome: / and /login 0 console errors, 0 CSP violations; icons centered and unclipped at 16/32/180",
+        "server stopped, 0 orphan processes, D:\\rea-tmp empty, 0 mojibake"
+      ]
+    },
+    "B14-FIX-BG-REMOVER-WASM-CSP": {
+      "title": "Batch 14: real BG Remover fixed under the unchanged production CSP. imgly 1.7.0 needed a blob: script (ORT glue) and eval (inlined ndarray); the remover now calls onnxruntime-web/wasm directly with same-origin /ort/ glue + wasm, 1 thread and a SHA-256-checked isnet_fp16 model; toolbar busy/error states moved into a popover (no wrap)",
+      "completed": "2026-12-24",
+      "spec": "specs/parity/batch14-bg-remover-fix.md",
+      "verification": [
+        "reproduced: script-src-elem blob: violation -> 'no available backend found'; then 'unsafe-eval' violation from ndarray in the lazy chunk",
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run (720/720: + 12 in tests/batch14-bg-remover-fix.test.ts; batch6P real-path test ported from the imgly mock to an ORT mock with the same assertions)",
+        "next build: startup 8 chunks 565.2 KB raw / 174.7 KB gz (no change); onnxruntime only in lazy chunks, 0 eval; 0 secret / Supabase hits",
+        "next start -p 3101: CSP identical to HEAD (no 'unsafe-eval', no blob: script); nosniff, DENY, COOP same-origin-allow-popups on /, /login, /api/stock/pixabay, /ocr/*, /ort/*",
+        "scripts/drawer-jitter.mjs: 243 STABLE, CLS 0",
+        "scripts/smoke.mjs: 562/562 incl. B14-1..5 with the REAL model (cut-out corners alpha 0, centre 255; Auto Focus + Magic Grab on the real mask; toolbar box identical idle/busy/error at 1280/1440), 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "server stopped, 0 orphan processes, 0 mojibake; D:\\rea-tmp holds this batch's diagnostics (the automatic delete was blocked; remove by hand)"
+      ]
+    },
+    "B15-STUDIO-TEMPLATES-84": {
+      "title": "Batch 15: studio template library: 77 new parametric templates (144 pages) + 10 built-ins = 87 templates / 167 pages across 8 categories; lazy metadata index + per-category builder chunks; Canva-style Templates panel (category / format / Starred chips, shelves with counts, 24-card chunked grid + Load more, multi-page detail with Apply all / Add as new pages / single page, Brand Kit style), all applies 1 undo step",
+      "completed": "2026-12-25",
+      "spec": "specs/parity/batch15-studio-templates.md",
+      "verification": [
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run (739/739: + 19 in tests/batch15-studio-templates.test.ts incl. schema v1 for every page, sanitize / src allow-list / no external URL, no eval, layout uniqueness, 1-step undo per apply mode + Brand Kit, Figma + legacy contract, mutation sanity)",
+        "next build: startup 8 chunks 565.2 KB raw / 174.3 KB gz (B14: 565.2 / 174.7); no template payload strings in startup chunks; index, manifest and 8 builder chunks lazy; lib/modulePresets still dynamic-only",
+        "next start -p 3101: CSP / nosniff / DENY / COOP unchanged on /, /login, /view, /api/stock/pixabay (no 'unsafe-eval'); securityHeaders.ts untouched",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0 (+15 B15 steps: 4 See all, chips, formats, Load more, deck drill-down)",
+        "scripts/smoke.mjs: 569/569 incl. C7 (new counts) and B15-1..7 (chips / shelves / minimums, search, Load more CLS 0, deck + Brand Kit + 1-step applies, stars, A4 invoice PNG/JPG/SVG/PDF/PPTX exactly 1240 x 1754, 0 CSP violations); 0 console errors, 0 unhandled rejections. An earlier run was 568/569: the B15-3 check measured viewport y across the Load-more scroll; it now measures layout position",
+        "user-approved stop of the pre-existing next start (PID 18404); our server stopped, 0 orphan processes, D:\\rea-tmp emptied, 0 mojibake; no commit"
+      ]
     }
   }
 }

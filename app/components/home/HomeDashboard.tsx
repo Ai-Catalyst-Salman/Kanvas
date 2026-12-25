@@ -298,9 +298,9 @@ export function HomeDashboard() {
   const shownTemplates = mode === "templates" ? templates : templates.slice(0, 8);
 
   useEffect(() => {
-    document.title = `${mode === "templates" ? "Templates" : "Home"} – Easel`;
+    document.title = `${mode === "templates" ? "Templates" : "Home"} – Kanvas`;
     return () => {
-      document.title = "Easel";
+      document.title = "Kanvas";
     };
   }, [mode]);
 
