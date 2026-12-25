@@ -7,6 +7,7 @@
  * stores markup produced in the browser.
  */
 import createDOMPurify, { type DOMPurify } from "dompurify";
+import { stripXmlIllegal } from "./security";
 
 const HTML_TAGS = ["b", "strong", "i", "em", "u", "s", "br", "div", "p", "span", "ul", "ol", "li"];
 const HTML_STYLES = new Set(["font-weight", "font-style", "text-decoration", "color"]);
@@ -86,6 +87,27 @@ export function sanitizeHtml(html: string): string {
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
+}
+
+const renderCache = new Map<string, string>();
+
+/**
+ * Batch 16: rich text as it is put into the DOM (dangerouslySetInnerHTML /
+ * contentEditable). Every ingress path already sanitizes; this re-check at the
+ * sink means a path that forgets cannot become stored XSS. Cached, so renders
+ * of unchanged text cost a map lookup. On the server (no DOM, built-in content
+ * only) the markup is returned as is so hydration matches.
+ */
+export function renderSafeHtml(html: string): string {
+  if (typeof html !== "string") return "";
+  if (!hasDom()) return html;
+  let out = renderCache.get(html);
+  if (out === undefined) {
+    out = sanitizeHtml(html);
+    if (renderCache.size >= 1000) renderCache.delete(renderCache.keys().next().value!);
+    renderCache.set(html, out);
+  }
+  return out;
 }
 
 /**
@@ -192,7 +214,8 @@ export function sanitizeExportSvg(markup: string, fontCss = ""): string | null {
     style.textContent = faces.join("\n");
     defs.insertBefore(style, defs.firstChild);
   }
-  let xml = new XMLSerializer().serializeToString(svg);
+  // Batch 16: XMLSerializer keeps C0 control characters from text, which makes the .svg unparseable.
+  let xml = stripXmlIllegal(new XMLSerializer().serializeToString(svg));
   if (!/^<svg[^>]*\sxmlns=/.test(xml)) xml = xml.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
   return xml;
 }

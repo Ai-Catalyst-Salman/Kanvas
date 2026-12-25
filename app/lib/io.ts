@@ -133,6 +133,11 @@ export function svgDataUrl(markup: string): string {
 }
 
 /** Read a local image file as a data URL (local preview; R2 upload arrives in M2). */
+/** Batch 16: largest raster Kanvas decodes (browser texture edge 16384 px; 120 MP covers any camera photo). */
+export const MAX_IMAGE_EDGE = 16384;
+export const MAX_IMAGE_PIXELS = 120_000_000;
+export const imageDimsAllowed = (w: number, h: number) => !(w > MAX_IMAGE_EDGE || h > MAX_IMAGE_EDGE || w * h > MAX_IMAGE_PIXELS);
+
 export function readImageFile(file: File): Promise<LoadedImage> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith("image/")) return reject(new Error("Not an image file."));
@@ -141,7 +146,11 @@ export function readImageFile(file: File): Promise<LoadedImage> {
     reader.onload = () => {
       const src = String(reader.result);
       const img = new Image();
-      img.onload = () => resolve({ src, width: img.naturalWidth || 400, height: img.naturalHeight || 300, name: file.name });
+      img.onload = () => {
+        // Batch 16: refuse decompression bombs (a tiny 65535 x 65535 PNG) from the header size, before any full decode.
+        if (!imageDimsAllowed(img.naturalWidth, img.naturalHeight)) return reject(new Error("Image dimensions are too large."));
+        resolve({ src, width: img.naturalWidth || 400, height: img.naturalHeight || 300, name: file.name });
+      };
       img.onerror = () => reject(new Error("Could not decode image."));
       img.src = src;
     };

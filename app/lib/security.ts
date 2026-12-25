@@ -217,8 +217,102 @@ export class RateLimiter {
   }
 }
 
-/** Best-effort client key for rate limiting (first X-Forwarded-For hop, else one shared local bucket). */
-export function clientKey(headers: Headers): string {
-  const xf = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return (xf || headers.get("x-real-ip") || "local").slice(0, 64);
+/** Batch 16: an IP literal as a proxy reports it (IPv4 / IPv6 characters only), else null. */
+function ipToken(v: string | null | undefined): string | null {
+  const t = (v ?? "").trim();
+  return t && t.length <= 45 && /^[0-9A-Fa-f:.]+$/.test(t) ? t.toLowerCase() : null;
+}
+
+export type ClientKeyEnv = { readonly [k: string]: string | undefined };
+
+/**
+ * Batch 16: client key for rate limiting. Client-supplied forwarding headers
+ * are trusted only where a known edge sets them, so rotating a spoofed
+ * `X-Forwarded-For` can no longer mint a fresh budget per request:
+ * - Vercel (`VERCEL=1`): `x-vercel-forwarded-for` (set by Vercel's edge, client values overwritten);
+ * - Cloudflare in front (`KANVAS_TRUST_CLOUDFLARE=1`, origin reachable only through Cloudflare): `cf-connecting-ip`;
+ * - another reverse proxy (`KANVAS_TRUST_PROXY=1`): the last `X-Forwarded-For` hop, the one that proxy appended.
+ * Otherwise (bare `next start`) every request shares one "local" bucket.
+ */
+export function clientKey(headers: Headers, env: ClientKeyEnv = process.env): string {
+  if (env.KANVAS_TRUST_CLOUDFLARE === "1") {
+    const cf = ipToken(headers.get("cf-connecting-ip"));
+    if (cf) return `cf:${cf}`;
+  }
+  if (env.VERCEL === "1") {
+    const v = ipToken(headers.get("x-vercel-forwarded-for")?.split(",")[0]) ?? ipToken(headers.get("x-real-ip"));
+    if (v) return `vercel:${v}`;
+  }
+  if (env.KANVAS_TRUST_PROXY === "1") {
+    const hops = (headers.get("x-forwarded-for") ?? "").split(",");
+    const last = ipToken(hops[hops.length - 1]);
+    if (last) return `proxy:${last}`;
+  }
+  return "local";
+}
+
+// ---------------------------------------------------------------- L7 flood bounds (Batch 16)
+
+/** Longest query string the /api/stock/* routes accept (the longest legitimate one is ~300 chars). */
+export const MAX_QUERY_CHARS = 2048;
+
+/** True when the request URL's query string is over MAX_QUERY_CHARS (answer 414 before any work). */
+export function queryTooLong(url: string, max = MAX_QUERY_CHARS): boolean {
+  const i = url.indexOf("?");
+  return i >= 0 && url.length - i - 1 > max;
+}
+
+/**
+ * Bounded number of concurrent upstream requests per server instance: slow
+ * upstream answers can't pile up sockets and memory (connection-pool
+ * starvation). `acquire()` returns a release function, or null when full.
+ */
+export class InFlightLimiter {
+  private n = 0;
+  constructor(public readonly max: number) {}
+  acquire(): (() => void) | null {
+    if (this.n >= this.max) return null;
+    this.n++;
+    let done = false;
+    return () => {
+      if (!done) {
+        done = true;
+        this.n--;
+      }
+    };
+  }
+  get active() {
+    return this.n;
+  }
+}
+
+// ---------------------------------------------------------------- XML exports (Batch 16)
+
+/** Characters XML 1.0 forbids anywhere (C0 controls except tab / LF / CR, U+FFFE / U+FFFF, lone surrogates). */
+const XML_ILLEGAL_TEST = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const XML_ILLEGAL = new RegExp(XML_ILLEGAL_TEST.source, "g");
+
+/** Drop XML-illegal characters (a pasted \u0001 used to make PowerPoint refuse the .pptx). */
+export const stripXmlIllegal = (s: string): string => (XML_ILLEGAL_TEST.test(s) ? s.replace(XML_ILLEGAL, "") : s);
+
+/** stripXmlIllegal on every string of a JSON-like value (new objects only where something changed). */
+export function xmlSafeDeep<T>(v: T, depth = 0): T {
+  if (typeof v === "string") return stripXmlIllegal(v) as T;
+  if (!v || typeof v !== "object" || depth > 64) return v;
+  if (Array.isArray(v)) {
+    let changed = false;
+    const out = v.map((x) => {
+      const y = xmlSafeDeep(x, depth + 1);
+      if (y !== x) changed = true;
+      return y;
+    });
+    return (changed ? out : v) as T;
+  }
+  if (Object.getPrototypeOf(v) !== Object.prototype) return v;
+  let out: Record<string, unknown> | null = null;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    const y = xmlSafeDeep(x, depth + 1);
+    if (y !== x) (out ??= { ...(v as Record<string, unknown>) })[k] = y;
+  }
+  return (out ?? v) as T;
 }

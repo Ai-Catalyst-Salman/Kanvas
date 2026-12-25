@@ -40,8 +40,22 @@ export function buildCsp(dev = false): string {
     .join("; ");
 }
 
-export function securityHeaders(dev = false): { key: string; value: string }[] {
+/** Batch 16: HSTS value (no `preload` yet: that is a one-way commitment for the whole domain). */
+export const HSTS = "max-age=31536000; includeSubDomains";
+
+/**
+ * Batch 16: emit HSTS only for production HTTPS deployments: on Vercel
+ * (`VERCEL=1`, always HTTPS) or when the host opts in with `KANVAS_HSTS=1`
+ * (HTTPS behind Cloudflare / another TLS proxy). Never for `next dev` or a
+ * plain `next start` on http://localhost / 127.0.0.1, which HSTS would lock out.
+ */
+export function hstsEnabled(env: { readonly [k: string]: string | undefined } = process.env): boolean {
+  return env.NODE_ENV === "production" && (env.VERCEL === "1" || env.KANVAS_HSTS === "1");
+}
+
+export function securityHeaders(dev = false, opts: { hsts?: boolean } = {}): { key: string; value: string }[] {
   return [
+    ...(opts.hsts && !dev ? [{ key: "Strict-Transport-Security", value: HSTS }] : []),
     { key: "Content-Security-Policy", value: buildCsp(dev) },
     { key: "X-Content-Type-Options", value: "nosniff" },
     { key: "X-Frame-Options", value: "DENY" },

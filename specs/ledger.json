@@ -3293,6 +3293,23 @@
         "scripts/smoke.mjs: 569/569 incl. C7 (new counts) and B15-1..7 (chips / shelves / minimums, search, Load more CLS 0, deck + Brand Kit + 1-step applies, stars, A4 invoice PNG/JPG/SVG/PDF/PPTX exactly 1240 x 1754, 0 CSP violations); 0 console errors, 0 unhandled rejections. An earlier run was 568/569: the B15-3 check measured viewport y across the Load-more scroll; it now measures layout position",
         "user-approved stop of the pre-existing next start (PID 18404); our server stopped, 0 orphan processes, D:\\rea-tmp emptied, 0 mojibake; no commit"
       ]
+    },
+    "B16-MASTER-REDTEAM-PENTEST": {
+      "title": "Batch 16: 16-domain red-team pentest + L7 / hang audit: 11 confirmed findings fixed (1 High drag-drop rich-text XSS, 4 Medium formula stack-overflow / range-amplification DoS, proxy 4 MB Vercel cap + redirect/read hardening, spoofable rate-limit key; 6 Low CSV DDE bypass, Drive id path pivot, stock route L7 bounds, prod-only HSTS, XML-illegal PPTX/SVG chars, image decode / worker job bounds); zero UI change",
+      "completed": "2026-12-25",
+      "spec": "specs/parity/batch16-redteam-security-audit.md",
+      "verification": [
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run (780/780: + 41 in tests/batch16-redteam-security.test.ts); one transient full-suite failure in batch10 3D catalogue test (untouched code) passed in isolation and on rerun",
+        "mutation: 6/6 defences (Drive id allowlist, sheet stack segmentation, 4 MB proxy cap, render-time sanitize, client-key env gating, CSV guard) turn their tests red when disabled",
+        "next build: startup 8 chunks 565.2 KB raw (unchanged) / 174.7 KB gz; 0 .map, 0 secrets, 0 Supabase, 0 eval in .next/static",
+        "next start 127.0.0.1:3101: 60 live grey-box probes (SSRF 13x403, verb 405, header poisoning, open redirect, traversal 404, full headers, no X-Powered-By, no HSTS on http); TRACE /api/* and /view/<bad escape> = framework generic 500 (no leak, Info)",
+        "L7: 4x50 concurrent burst 0 5xx / 0 leaks, 414 <= 231 ms, probe <= 202 ms; rotated spoofed IPs share one bucket (120 then 429 + Retry-After), recovers after window",
+        "Chromium profile: longtask max 126 ms (0 > 200), 0 orphan workers, blob: URLs flat, heap cycle2 vs cycle1 +4.2 %, 0 errors",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs: 569/569, 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "npm audit: 4 high (zod via unused @imgly nested copy; image-size via pptxgenjs Node-only path) both unreachable at runtime, no force-fix",
+        "our server stopped, 0 orphan processes; pre-existing next start PID 16724 on 0.0.0.0:3101 left running (not ours); D:\\rea-tmp emptied; 0 mojibake; no commit"
+      ]
     }
   }
 }

@@ -10,12 +10,13 @@
  * designs never hotlink an expiring Pixabay URL.
  */
 
-import { RateLimiter, isBlockedHost, sniffImageMime } from "../security";
+import { InFlightLimiter, RateLimiter, clientKey, isBlockedHost, queryTooLong, sniffImageMime } from "../security";
 
 export const PIXABAY_ENDPOINT = "https://pixabay.com/api/";
 export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const CACHE_MAX_KEYS = 500;
-export const PROXY_MAX_BYTES = 15 * 1024 * 1024;
+/** Batch 16: 4 MB (was 15 MB): under Vercel's 4.5 MB function response cap; Pixabay large / web images are far smaller. */
+export const PROXY_MAX_BYTES = 4 * 1024 * 1024;
 export const CACHE_HEADER = "public, max-age=86400, s-maxage=86400";
 
 export const IMAGE_TYPES = ["all", "photo", "illustration", "vector"] as const;
@@ -269,6 +270,8 @@ export async function handleImageProxy(raw: string | null, opts: { fetch?: Fetch
   if (!raw) return err(400, "missing_url");
   let target = raw;
   if (!isAllowedImageUrl(target)) return err(403, "host_not_allowed");
+  // Batch 16: fetch exactly the URL that was validated (WHATWG-normalized), never the raw string.
+  target = new URL(target).toString();
   const max = opts.maxBytes ?? PROXY_MAX_BYTES;
   let res: Response | null = null;
   for (let hop = 0; hop < 3; hop++) {
@@ -279,7 +282,13 @@ export async function handleImageProxy(raw: string | null, opts: { fetch?: Fetch
     }
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
-      const next = loc ? new URL(loc, target).toString() : "";
+      let next = "";
+      try {
+        // Batch 16: a malformed Location header is a refusal, never an uncaught URL TypeError (500).
+        next = loc ? new URL(loc, target).toString() : "";
+      } catch {
+        next = "";
+      }
       if (!next || !isAllowedImageUrl(next)) return err(403, "redirect_not_allowed");
       target = next;
       res = null;
@@ -299,7 +308,14 @@ export async function handleImageProxy(raw: string | null, opts: { fetch?: Fetch
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    let step: ReadableStreamReadResult<Uint8Array>;
+    try {
+      step = await reader.read();
+    } catch {
+      // Upstream reset / timeout mid-body (Batch 16): a clean 502, never an unhandled rejection.
+      return err(502, "upstream_error");
+    }
+    const { done, value } = step;
     if (done) break;
     size += value.byteLength;
     if (size > max) {
@@ -329,4 +345,38 @@ export async function handleImageProxy(raw: string | null, opts: { fetch?: Fetch
       "cross-origin-resource-policy": "same-origin",
     },
   };
+}
+
+// ---------------------------------------------------------------- Batch 16: route guard (L7 flood bounds)
+
+/** Concurrent upstream requests per server instance (slow-upstream / socket starvation bound). */
+export const searchInFlight = new InFlightLimiter(16);
+export const proxyInFlight = new InFlightLimiter(32);
+
+const noStoreJson = (status: number, body: Record<string, unknown>, extra: Record<string, string> = {}) =>
+  Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", ...extra } });
+
+/**
+ * Every /api/stock/* request: oversized query -> 414, over the client's budget
+ * -> 429 + Retry-After, too many upstream requests in flight -> 503 +
+ * Retry-After, and any unexpected throw -> a minimal 500 JSON (no stack, no path).
+ */
+export async function guardStockRequest(
+  request: Request,
+  limiter: RateLimiter,
+  inFlight: InFlightLimiter,
+  handler: (searchParams: URLSearchParams) => Promise<Response>,
+): Promise<Response> {
+  if (queryTooLong(request.url)) return noStoreJson(414, { error: "query_too_long" });
+  const limited = rateLimited(limiter, clientKey(request.headers));
+  if (limited) return noStoreJson(limited.status, limited.body, limited.headers);
+  const release = inFlight.acquire();
+  if (!release) return noStoreJson(503, { error: "busy", retryAfter: 2 }, { "retry-after": "2" });
+  try {
+    return await handler(new URL(request.url).searchParams);
+  } catch {
+    return noStoreJson(500, { error: "internal_error" });
+  } finally {
+    release();
+  }
 }

@@ -8,7 +8,7 @@ import { coverPlacement, croppedImageRect, imageCssFilter, isFullCrop } from "@/
 import { isActiveDuotone } from "@/lib/duotone";
 import { DuotoneDefs, DuotoneFilter } from "./DuotoneFilter";
 import { frameLayoutFor } from "@/lib/frames";
-import { htmlToPlainText, sanitizeHtml, sanitizeSvg } from "@/lib/sanitize";
+import { htmlToPlainText, renderSafeHtml, sanitizeHtml, sanitizeSvg } from "@/lib/sanitize";
 import { applySvgPalette, colorKey, flipSvgMarkup, scopeSvgIds } from "@/lib/svgPalette";
 import { useEditor } from "@/store/editor";
 import { isLineLike, linePath, textBoxOf } from "@/lib/shapes";
@@ -202,7 +202,7 @@ function TextView({ el: stored, interactive, editing }: { el: TextElement; inter
   useEffect(() => {
     if (!editing || !ref.current) return;
     const node = ref.current;
-    node.innerHTML = el.html;
+    node.innerHTML = renderSafeHtml(el.html);
     node.focus();
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -251,7 +251,7 @@ function TextView({ el: stored, interactive, editing }: { el: TextElement; inter
   }
   return (
     <div ref={ref} style={fx.wrapper} data-font-preview={preview ?? undefined}>
-      <div className="easel-text" style={{ ...textStyle(el), ...fx.text }} dangerouslySetInnerHTML={{ __html: el.html }} />
+      <div className="easel-text" style={{ ...textStyle(el), ...fx.text }} dangerouslySetInnerHTML={{ __html: renderSafeHtml(el.html) }} />
     </div>
   );
 }
@@ -334,7 +334,7 @@ function ShapeTextLayer({ el, interactive, editing }: { el: ShapeElement; intera
   useEffect(() => {
     if (!editing || !ref.current) return;
     const node = ref.current;
-    node.innerHTML = el.text?.html ?? "";
+    node.innerHTML = renderSafeHtml(el.text?.html ?? "");
     node.focus();
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -388,7 +388,7 @@ function ShapeTextLayer({ el, interactive, editing }: { el: ShapeElement; intera
       }}
     />
   ) : (
-    <div className="easel-text" style={style} dangerouslySetInnerHTML={{ __html: t.html }} />
+    <div className="easel-text" style={style} dangerouslySetInnerHTML={{ __html: renderSafeHtml(t.html) }} />
   );
 
   if (line) {

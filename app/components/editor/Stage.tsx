@@ -16,9 +16,9 @@ import { loadModulePresets } from "@/lib/moduleCatalog";
 import { gridLayout, slotBoxes } from "@/lib/grid";
 import { CHART_TYPES } from "@/lib/chart";
 import { enterSlotPan, fillSlot, gridSlotAt, startCellEdit, tableCellAt } from "./dataActions";
-import { isImageSrcAllowed } from "@/lib/io";
+import { isImageSrcAllowed, sanitizeElements } from "@/lib/io";
 import { getMediaStore } from "@/lib/media";
-import { ElementAnimationSchema, MediaCreditSchema, type AnimationKindName, type ChartTypeName, type FrameMaskKind, type MediaCredit, type ShapeElement } from "@/lib/schema";
+import { ElementAnimationSchema, MediaCreditSchema, ShapeElementSchema, type AnimationKindName, type ChartTypeName, type FrameMaskKind, type MediaCredit, type ShapeElement } from "@/lib/schema";
 import { frameLayoutFor } from "@/lib/frames";
 import { chartPresetsPack, framePacks, gridLayoutsPack } from "@/lib/lazyPacks";
 import { panFocus } from "@/lib/imageFilters";
@@ -95,9 +95,14 @@ function svgImagePayload(markup: string, aspect = 1, name?: string): Extract<Ins
 export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: number, opts: { drop?: boolean } = {}): Promise<void> {
   const { doc, addElement, addElements } = useEditor.getState();
   switch (payload.kind) {
-    case "shape":
-      addElement(createShape(payload.shape, cx, cy, payload.props));
+    case "shape": {
+      // Batch 16: drop payloads can come from another tab (cross-origin drag data): `props` may not
+      // retype the element, and any rich text it carries goes through DOMPurify like an import.
+      // Schema-parsed (unknown keys dropped, invalid shapes refused), then sanitized.
+      const parsed = ShapeElementSchema.safeParse({ ...createShape(payload.shape, cx, cy, payload.props), type: "shape" });
+      if (parsed.success) addElement(sanitizeElements([parsed.data as ShapeElement])[0]);
       return;
+    }
     case "text": {
       const el = createText(payload.preset, cx, cy, payload.text, payload.family);
       if (payload.family) await loadFont(el.fontFamily, el.fontWeight);

@@ -132,6 +132,7 @@ export class DriveClient {
   }
 
   async request<T = unknown>(method: string, path: string, o: RequestOpts = {}): Promise<T> {
+    if (path.includes(BAD_ID) || Object.values(o.query ?? {}).some((v) => v === BAD_ID)) throw new DriveError("invalid", "Invalid Google Drive id.", 400);
     const f = this.opts.fetch ?? fetch;
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const retries = this.opts.retries ?? 3;
@@ -230,7 +231,7 @@ export class DriveClient {
   /** Metadata-only update: rename, trash / restore, move (addParents / removeParents). */
   update(id: string, meta: Partial<Pick<DriveFile, "name" | "trashed" | "appProperties">>, move?: { addParents?: string; removeParents?: string }) {
     return this.request<DriveFile>("PATCH", `/files/${enc(id)}`, {
-      query: { fields: FILE_FIELDS, addParents: move?.addParents, removeParents: move?.removeParents },
+      query: { fields: FILE_FIELDS, addParents: idList(move?.addParents), removeParents: idList(move?.removeParents) },
       headers: { "Content-Type": "application/json; charset=UTF-8" },
       body: JSON.stringify(meta),
     });
@@ -267,7 +268,18 @@ export class DriveClient {
   }
 }
 
-const enc = encodeURIComponent;
+/**
+ * Batch 16: every file / folder / permission id that reaches a Drive REST path
+ * or a parents parameter must be a plain Drive id. Anything else ("..",
+ * "id?alt=media#", "../../about" from a crafted link or stored preference) is
+ * replaced by a marker that makes request() reject before any network call,
+ * so a crafted id can never re-target an authenticated request.
+ */
+export const DRIVE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+export const isSafeDriveId = (id: unknown): id is string => typeof id === "string" && DRIVE_ID_RE.test(id);
+const BAD_ID = "\u0000";
+const enc = (id: string) => (isSafeDriveId(id) ? id : BAD_ID);
+const idList = (v: string | undefined) => (v === undefined ? undefined : v.split(",").every(isSafeDriveId) ? v : BAD_ID);
 
 async function readError(res: Response): Promise<{ message: string; reason: string }> {
   try {
@@ -290,7 +302,9 @@ function classify(status: number, info: { message: string; reason: string }): Dr
 
 /** multipart/related body: JSON metadata, then the content. */
 export function multipart(meta: object, content: Blob | string, mime: string): { body: Blob; type: string } {
-  const boundary = `easel${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  // Batch 16: an unguessable boundary (CSPRNG), so design content can never forge a part.
+  const rnd = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID().replace(/-/g, "") : `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  const boundary = `easel${rnd}`;
   const body = new Blob([
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`,
     `--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`,

@@ -101,7 +101,8 @@ export function textDefaults(): Omit<TextElement, "id" | "x" | "y" | "width" | "
 }
 
 export function createText(preset: TextPreset, cx: number, cy: number, text?: string, fontFamily?: string): TextElement {
-  const conf = TEXT_PRESETS[preset];
+  // Batch 16: an unknown preset (e.g. "__proto__" from foreign drag data) falls back to body text.
+  const conf = Object.hasOwn(TEXT_PRESETS, preset) ? TEXT_PRESETS[preset] : TEXT_PRESETS.body;
   const height = Math.round(conf.fontSize * 1.3);
   const family = fontFamily ? fontStack(fontFamily) : DEFAULT_FONT;
   return {

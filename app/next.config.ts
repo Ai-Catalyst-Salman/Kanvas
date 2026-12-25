@@ -1,11 +1,12 @@
 import type { NextConfig } from "next";
-import { securityHeaders } from "./lib/securityHeaders";
+import { hstsEnabled, securityHeaders } from "./lib/securityHeaders";
 
 const nextConfig: NextConfig = {
   // Batch 8: CSP, nosniff, DENY framing, referrer / permissions policy and COOP (same-origin-allow-popups for GIS) on every route.
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders(process.env.NODE_ENV !== "production") }];
+    // Batch 16: Strict-Transport-Security only on production HTTPS hosts (Vercel / KANVAS_HSTS=1), never on http://localhost.
+    return [{ source: "/:path*", headers: securityHeaders(process.env.NODE_ENV !== "production", { hsts: hstsEnabled() }) }];
   },
   /* config options here */
   // Batch 5B: the floating dev-tools "N" badge sat over the top-right Share / Google account controls.

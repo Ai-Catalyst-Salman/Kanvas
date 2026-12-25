@@ -6,6 +6,7 @@ import { primaryFamily } from "./fonts";
 import { isCustomFontStack } from "./customFonts";
 import { directionVector } from "./textEffects";
 import { htmlToPlainText, sanitizeHtml } from "./sanitize";
+import { xmlSafeDeep } from "./security";
 import { textBoxOf } from "./shapes";
 
 /**
@@ -515,6 +516,8 @@ export async function buildPptx(
   raster: PptxRasterizer,
   onElement?: (pageIdx: number) => void,
 ): Promise<Uint8Array> {
+  // Batch 16: no XML-illegal control characters in any text, note or title (PowerPoint rejects such files).
+  doc = xmlSafeDeep(doc);
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pptx = new PptxGenJS();
   pptx.defineLayout({ name: "EASEL", width: IN(doc.size.width), height: IN(doc.size.height) });

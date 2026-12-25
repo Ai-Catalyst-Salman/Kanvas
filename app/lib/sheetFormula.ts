@@ -28,6 +28,22 @@ const E = (err: SheetErrorCode): SheetError => ({ err });
 /** DoS bounds: long or deep formulas and huge ranges fail with #ERR! instead of freezing the tab. */
 export const LIMITS = { formulaChars: 1000, tokens: 400, nodes: 500, depth: 48, rangeCells: 5000, args: 64 } as const;
 
+/**
+ * Batch 16: per-evaluation bounds. `refDepth` caps how many formula cells sit
+ * on the JS stack at once (a 2,600-cell reference chain used to overflow it);
+ * deeper chains are resolved in segments, so their values stay exact.
+ * `steps` caps cell reads per evaluation (range amplification) before #ERR!.
+ */
+export const EVAL_LIMITS = { refDepth: 200, steps: 500_000, resumes: 4096 } as const;
+
+/** Thrown (internally) when a reference chain is deeper than EVAL_LIMITS.refDepth. */
+class DeepChain {
+  readonly key: number;
+  constructor(key: number) {
+    this.key = key;
+  }
+}
+
 // ---------------------------------------------------------------- references
 
 /** "A" -> 0, "Z" -> 25, "AA" -> 26. */
@@ -361,19 +377,31 @@ export function evaluateSheet(cells: readonly (readonly string[])[]): SheetEval 
   const memo = new Map<number, CellValue>();
   const visiting = new Set<number>();
   const asts = new Map<number, Node | null>();
+  // Batch 16: one shared result per identical range (=SUM(A1:M100) in 1,000 cells read it once).
+  const ranges = new Map<string, CellValue[]>();
+  const rangeNumbers = new Map<string, number[] | SheetError>();
+  let depth = 0;
+  let steps = 0;
+  let cycleHits = 0;
 
   const cellValue = (r: number, c: number): CellValue => {
     if (r < 0 || c < 0 || r >= rows || c >= cols) return E("#REF!");
     const key = r * 4096 + c;
     const hit = memo.get(key);
     if (hit !== undefined) return hit;
-    if (visiting.has(key)) return E("#CYCLE!");
+    if (++steps > EVAL_LIMITS.steps) return E("#ERR!");
+    if (visiting.has(key)) {
+      cycleHits++;
+      return E("#CYCLE!");
+    }
     const raw = cells[r][c] ?? "";
     if (!raw.startsWith("=")) {
       const v = literalValue(raw);
       memo.set(key, v);
       return v;
     }
+    if (depth >= EVAL_LIMITS.refDepth) throw new DeepChain(key);
+    depth++;
     visiting.add(key);
     let v: CellValue;
     try {
@@ -390,6 +418,7 @@ export function evaluateSheet(cells: readonly (readonly string[])[]): SheetEval 
       // A bare range ("=A1:A3") shows its first cell.
     } finally {
       visiting.delete(key);
+      depth--;
     }
     // Anything that touched a cycle on the way is itself part of it (or depends on it).
     memo.set(key, v);
@@ -403,8 +432,18 @@ export function evaluateSheet(cells: readonly (readonly string[])[]): SheetEval 
     const c1 = Math.max(a.c, b.c);
     if ((r1 - r0 + 1) * (c1 - c0 + 1) > LIMITS.rangeCells) return E("#ERR!");
     if (r1 >= rows || c1 >= cols) return E("#REF!");
+    const rk = `${r0},${c0},${r1},${c1}`;
+    const cached = ranges.get(rk);
+    if (cached) return cached;
+    // Every uncached range read is charged in full, memo hits included.
+    steps += (r1 - r0 + 1) * (c1 - c0 + 1);
+    if (steps > EVAL_LIMITS.steps) return E("#ERR!");
+    const cyclesBefore = cycleHits;
     const out: CellValue[] = [];
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.push(cellValue(r, c));
+    if (steps > EVAL_LIMITS.steps) return E("#ERR!");
+    // Only cycle-free reads are shared: a #CYCLE! seen mid-evaluation is specific to that stack.
+    if (cycleHits === cyclesBefore) ranges.set(rk, out);
     return out;
   };
 
@@ -423,6 +462,19 @@ export function evaluateSheet(cells: readonly (readonly string[])[]): SheetEval 
   };
 
   const numbersOf = (args: Node[]): number[] | SheetError => {
+    // Batch 16: SUM / AVERAGE / MIN / MAX over one shared range reuse its numbers (no per-cell re-flattening).
+    const one = args.length === 1 && args[0].k === "range" ? args[0] : null;
+    const rk = one ? `${Math.min(one.a.r, one.b.r)},${Math.min(one.a.c, one.b.c)},${Math.max(one.a.r, one.b.r)},${Math.max(one.a.c, one.b.c)}` : "";
+    if (one) {
+      const hit = rangeNumbers.get(rk);
+      if (hit) return hit;
+    }
+    const ns = numbersOfUncached(args);
+    if (one && ranges.has(rk)) rangeNumbers.set(rk, ns);
+    return ns;
+  };
+
+  const numbersOfUncached = (args: Node[]): number[] | SheetError => {
     const flat = flatArgs(args);
     if (isError(flat)) return flat;
     const ns: number[] = [];
@@ -589,7 +641,37 @@ export function evaluateSheet(cells: readonly (readonly string[])[]): SheetEval 
     }
   }
 
-  return { value: cellValue, rows, cols };
+  /**
+   * Batch 16: never recurse past refDepth formula cells. When a chain is deeper,
+   * the cell where it stopped is evaluated first (on a fresh stack) and the
+   * outer cell is retried: same values, bounded stack, no RangeError.
+   */
+  const value = (r: number, c: number): CellValue => {
+    const pending: [number, number][] = [[r, c]];
+    let resumes = 0;
+    while (pending.length) {
+      const [pr, pc] = pending[pending.length - 1];
+      try {
+        cellValue(pr, pc);
+        pending.pop();
+      } catch (e) {
+        depth = 0;
+        visiting.clear();
+        // Every pending cell depends on the failing chain: settle them all at once (memoized, so no re-walks).
+        const settle = (err: SheetError) => {
+          for (const [a, b] of pending) memo.set(a * 4096 + b, err);
+          return err;
+        };
+        if (!(e instanceof DeepChain) || ++resumes > EVAL_LIMITS.resumes) return settle(E("#ERR!"));
+        // A chain longer than refDepth that comes back to a cell still pending is a cycle.
+        if (pending.some(([a, b]) => a * 4096 + b === e.key)) return settle(E("#CYCLE!"));
+        pending.push([Math.floor(e.key / 4096), e.key % 4096]);
+      }
+    }
+    return cellValue(r, c);
+  };
+
+  return { value, rows, cols };
 }
 
 /** One-off evaluation of a formula against a grid (tests, the formula bar preview). */
@@ -779,7 +861,9 @@ export function shiftGrid<T extends { text: string }>(cells: T[][], axis: "row" 
 // ---------------------------------------------------------------- CSV
 
 /** Characters that make spreadsheet apps treat a CSV cell as a formula (DDE / CSV injection). */
-const INJECTION = /^[=+\-@\t\r]/;
+// Batch 16: also after leading whitespace / control characters ("  =cmd|…", "\n=HYPERLINK(…)"), which some
+// importers trim, and the full-width ＝ ＋ － ＠ forms.
+const INJECTION = /^[\s\u0000-\u001f]*[=+\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r\n]/;
 
 /** Neutralize a cell for CSV export: a leading ' stops Excel / Sheets / LibreOffice evaluating it. */
 export function neutralizeCsvCell(s: string): string {
