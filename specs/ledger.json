@@ -3326,6 +3326,22 @@
         "boundary note: 3 SQL-style search strings were proxied to the real Pixabay API during live probes (upstream 403); no further external traffic",
         "our server stopped, 0 orphans; manual next start PID 2036 on 0.0.0.0:3101 (since 2026-12-25) left running (not ours; restart to serve this build); D:\\rea-tmp emptied"
       ]
+    },
+    "B18-LAPTOP-OAUTH-FALLBACK-3D-LOGIN-RESPONSIVE": {
+      "title": "Batch 18: same-tab OAuth 2.0 redirect fallback for desktop popup_failed_to_open, CSS-only 3D /login studio, responsive editor (mobile dock + sheet, tablet overlay, small-laptop header; desktop >= 1280 px unchanged)",
+      "completed": "2026-12-26",
+      "spec": "specs/parity/batch18-oauth-fallback-3d-login-responsive.md",
+      "verification": [
+        "root cause: GIS initTokenClient is popup-only; desktop extensions / policy / blockers refuse window.open (popup_failed_to_open) even on the click tick -> lib/drive/redirect.ts same-tab implicit grant (32-byte state, {state,next,ts} only, 10 min TTL, single use), inline <head> scrub before Next seeds canonicalUrl, same connect() identity checks + revoke",
+        "Google Cloud Console: Authorised redirect URIs must include https://kanvas-kahani.vercel.app/login",
+        "npx tsc --noEmit (0); npx eslint . (0/0)",
+        "npx vitest run 848/849 (+32 tests/batch18-oauth-fallback-3d-login-responsive.test.ts); the 1 failure is the pre-existing batch10 lazy-3D-pack race (42/42 in isolation, untouched code)",
+        "mutation: M1 scrub removed (3 red), M2 CSRF state check bypassed (3), M3 pre-hydration scrub removed (1), M4 tablet rules leak to desktop (1), M5 token in state record (2)",
+        "next build: / 568.4 KB raw / 176.4 KB gz (flat), /login 571.1 / 177.7 KB (+6.2 / +2.7); 0 .map in .next/static, 0 secrets, 0 Supabase; 0 new packages (no three/gsap/framer-motion/spline/lottie)",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs: 586/586 incl. B18-1..8 (redirect URL params, scrub before DOMContentLoaded and never restored, popup_failed_to_open auto fallback, forged state refused with 0 Google calls, unverified redirect token revoked, 0 px overflow at 375/768/1024, sheet/overlay/pinned drawer, Share fits 375), 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "temp 4-viewport audit (375x812, 768x1024, 1024x768, 1440x900): scrollWidth == innerWidth on /login, editor, Home, /view; 1440 page box and panel identical to baseline",
+        "our server stopped, 0 orphans; manual next start PID 2036 (since 2026-12-25) left untouched; D:\\rea-tmp emptied; 0 mojibake"
+      ]
     }
   }
 }

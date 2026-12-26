@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { ArrowLeft, ChevronLeft, FolderOpen, LayoutGrid, LayoutTemplate, Palette, Shapes, Sparkles, Type, Upload, Wrench } from "lucide-react";
 import { useEditor, getActivePage, type RailTab } from "@/store/editor";
@@ -112,6 +112,27 @@ export function LeftRail() {
   const title = sidePanel === "animate" && !hasSelection ? "Page Animations" : isSheet ? "Sheet" : sidePanel ? SIDE_TITLES[sidePanel] : active.label;
   const wide = !sidePanel && railTab === "brand";
   const mid = !sidePanel && railTab === "templates";
+  const asideRef = useRef<HTMLElement>(null);
+
+  // Batch 18: phones open the editor with the canvas visible (the sheet opens from the dock).
+  useEffect(() => {
+    if (window.innerWidth < 768) useEditor.getState().setDrawerOpen(false);
+  }, []);
+
+  // Batch 18: below 1024 px the panel floats over the canvas (tablet overlay, mobile bottom sheet; globals.css),
+  // so a tap outside it closes it. At 1024 px and up the panel is pinned and this does nothing.
+  useEffect(() => {
+    if (!drawerOpen || sidePanel) return;
+    const onDown = (e: PointerEvent) => {
+      if (window.innerWidth >= 1024) return;
+      const t = e.target;
+      if (!(t instanceof Element) || asideRef.current?.contains(t)) return;
+      if (t.closest('[role="dialog"],[role="menu"],[role="listbox"],[data-kv-topbar]')) return;
+      useEditor.getState().setDrawerOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [drawerOpen, sidePanel]);
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -124,8 +145,8 @@ export function LeftRail() {
   }
 
   return (
-    <aside aria-label="Side Panel" className="flex h-full shrink-0 border-r border-neutral-200 bg-white">
-      <div role="tablist" aria-label="Side Panel" aria-orientation="vertical" onKeyDown={onKeyDown} className="flex w-[72px] flex-col items-center gap-1 overflow-y-auto border-r border-neutral-100 py-2">
+    <aside ref={asideRef} data-kv-rail="" aria-label="Side Panel" className="flex h-full shrink-0 border-r border-neutral-200 bg-white">
+      <div role="tablist" data-kv-tabs="" aria-label="Side Panel" aria-orientation="vertical" onKeyDown={onKeyDown} className="flex w-[72px] flex-col items-center gap-1 overflow-y-auto border-r border-neutral-100 py-2">
         {TABS.map(({ id, label, Icon }) => {
           const selected = railTab === id && drawerOpen && !sidePanel;
           return (
@@ -152,6 +173,7 @@ export function LeftRail() {
       {drawerOpen && (
         <div
           id="rail-panel"
+          data-kv-panel={wide ? "wide" : ""}
           role={sidePanel ? "region" : "tabpanel"}
           aria-label={title}
           // Width switches in one step (never animated: animating width reflows the
@@ -204,6 +226,7 @@ export function LeftRail() {
           <button
             type="button"
             aria-label="Collapse"
+            data-kv-collapse=""
             title="Collapse panel"
             onClick={() => useEditor.getState().setDrawerOpen(false)}
             className="absolute -right-4 top-1/2 z-10 flex h-16 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-neutral-200 bg-white text-neutral-500 hover:text-neutral-900"

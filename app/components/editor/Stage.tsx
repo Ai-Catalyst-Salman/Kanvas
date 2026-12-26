@@ -266,6 +266,22 @@ export function Stage() {
     useEditor.getState().setZoom(Math.max(0.05, Math.floor(z * 100) / 100));
   }, []);
 
+  // Batch 18: below 1280 px (phones, tablets, small laptops) a window resize or rotation re-fits the page.
+  // Desktop keeps its zoom on resize exactly as before.
+  useEffect(() => {
+    let raf = 0;
+    const onResize = () => {
+      if (window.innerWidth >= 1280) return;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => fit());
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [fit]);
+
   // The viewport size only feeds the rulers: the page backdrop is sized in CSS
   // (min 100%), so a drawer open/close re-centres the page in the same layout
   // pass with no observer round-trip. Unchanged sizes are ignored, and a real

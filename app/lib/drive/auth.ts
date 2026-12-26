@@ -45,7 +45,7 @@ export function describeAuthError(e: unknown): string {
     case "popup_closed":
       return "Sign-in was cancelled.";
     case "popup_blocked":
-      return "The sign-in window was blocked. Allow pop-ups for this site and try again.";
+      return "The sign-in pop-up was blocked by this browser. Continue with \"Sign in in this tab\" (no pop-up needed), or allow pop-ups for this site.";
     case "denied":
       return "Google sign-in was denied.";
     case "scope":

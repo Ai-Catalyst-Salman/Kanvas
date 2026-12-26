@@ -55,15 +55,16 @@ function PresentSplit() {
     { label: "Client view", desc: "Open the view-only preview in a new tab", Icon: Eye, run: () => window.open(writePreviewSnapshot(useEditor.getState().doc), "_blank", "noopener") },
   ];
   return (
-    <div ref={ref} className="relative flex">
+    <div ref={ref} data-kv-present="" className="relative flex">
       <button
         role="menuitem"
         type="button"
+        aria-label="Present"
         title="Present full screen"
         onClick={() => useEditor.getState().setPresenting(true)}
         className="inline-flex h-9 items-center gap-1.5 rounded-l-md bg-white/15 pl-3 pr-2.5 text-sm font-medium hover:bg-white/25"
       >
-        <Play size={16} /> Present
+        <Play size={16} /> <span className="kv-label">Present</span>
       </button>
       <button
         role="menuitem"
@@ -111,6 +112,7 @@ function CommentsButton() {
       role="menuitem"
       type="button"
       aria-label="View all comments"
+      data-kv-comments=""
       aria-haspopup="dialog"
       aria-expanded={open}
       title="View all comments"
@@ -139,10 +141,10 @@ export function TopBar() {
   const toggle = (k: "rulers" | "margins" | "bleed") => () => useEditor.getState().setView({ [k]: !useEditor.getState().view[k] });
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 bg-gradient-to-r from-violet-700 to-indigo-600 px-3 text-white">
+    <header data-kv-topbar="" className="flex h-14 shrink-0 items-center gap-1 bg-gradient-to-r from-violet-700 to-indigo-600 px-3 text-white">
       <div role="menubar" aria-label="Main" aria-orientation="horizontal" className="flex flex-1 items-center gap-1">
         <div className="flex items-center gap-1" role="group" aria-label="Document controls">
-          <span className="mr-2 select-none font-semibold tracking-tight">Kanvas</span>
+          <span data-kv-wordmark="" className="mr-2 select-none font-semibold tracking-tight">Kanvas</span>
           <button
             role="menuitem"
             type="button"
@@ -181,7 +183,7 @@ export function TopBar() {
             ]}
           />
           <ResizePopover />
-          <div className="mx-1 h-6 w-px bg-white/25" />
+          <div data-kv-divider="" className="mx-1 h-6 w-px bg-white/25" />
           <button role="menuitem" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo} className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-white/15 disabled:opacity-40">
             <Undo2 size={18} />
           </button>
@@ -191,7 +193,7 @@ export function TopBar() {
           <SaveStatus local={saveState} />
         </div>
 
-        <div className="flex flex-1 justify-center">
+        <div data-kv-title="" className="flex flex-1 justify-center">
           <input
             aria-label="Design title"
             value={title}

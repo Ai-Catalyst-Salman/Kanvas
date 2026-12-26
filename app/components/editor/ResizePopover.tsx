@@ -27,7 +27,7 @@ export function ResizePopover() {
     };
   }, [open]);
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} data-kv-resize="" className="relative">
       <button
         type="button"
         role="menuitem"

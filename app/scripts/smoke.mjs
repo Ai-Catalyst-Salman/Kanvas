@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { join } from "node:path";
 import { createFakeDrive, FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_TOKEN } from "./fake-drive.mjs";
-import { configureFakeGoogle, gotoSignedIn, reloadSignedIn, routeFakeGoogle, signInThroughLogin } from "./harness-auth.mjs";
+import { configureFakeGoogle, gotoSignedIn, reloadSignedIn, routeFakeGoogle, routeFakeOAuthRedirect, signInThroughLogin } from "./harness-auth.mjs";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const OUT = join(process.cwd(), ".smoke");
@@ -6273,6 +6273,155 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const csp17 = await p17.evaluate(() => window.__csp17 ?? []).catch(() => []);
   check("B17-9 0 console / page errors and 0 CSP violations on the gate, /login, offline and sign-in flows", err17.length === 0 && csp17.length === 0, [...err17, ...csp17].slice(0, 3).join(" | "));
   await c17.close();
+}
+
+// ================= Batch 18 (B18-LAPTOP-OAUTH-FALLBACK-3D-LOGIN-RESPONSIVE): same-tab OAuth fallback, 3D /login, small viewports =================
+// Google's authorization endpoint is faked locally (harness-auth routeFakeOAuthRedirect): a 302 back to /login#access_token=…&state=….
+{
+  const err18 = [];
+  const csp18 = [];
+  const ctx18 = async (o = {}) => {
+    const c = await browser.newContext({ viewport: o.viewport ?? { width: 1280, height: 800 } });
+    activeDrive.addToken(FAKE_TOKEN);
+    await routeDrive(c);
+    await configureFakeGoogle(c);
+    const log = await routeFakeOAuthRedirect(c, { respond: o.respond });
+    await c.addInitScript(() => {
+      window.__hist18 = [];
+      for (const k of ["pushState", "replaceState"]) {
+        const f = history[k].bind(history);
+        history[k] = (st, t, u) => (window.__hist18.push(`${k}:${u ?? ""}`), f(st, t, u));
+      }
+      addEventListener("DOMContentLoaded", () => window.__hist18.push(`dcl:${location.href}`));
+      document.addEventListener("securitypolicyviolation", (e) => (window.__csp18 = [...(window.__csp18 ?? []), `${e.violatedDirective} ${e.blockedURI}`]));
+    });
+    const p = await c.newPage();
+    p.on("pageerror", (e) => err18.push(String(e)));
+    p.on("console", (m) => m.type() === "error" && !(/Failed to load resource/.test(m.text()) && /googleapis\.com/.test(m.location()?.url ?? "")) && err18.push(m.text()));
+    return { c, p, log };
+  };
+  const done18 = async ({ c, p }) => {
+    csp18.push(...(await p.evaluate(() => window.__csp18 ?? []).catch(() => [])));
+    await c.close();
+  };
+  const signInReady = (p) => p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 20000 });
+
+  // B18-1. "Sign in in this tab": exact Google URL, only { state, next, ts } stored for the hop.
+  const a = await ctx18();
+  await a.p.goto(`${BASE}/login?next=${encodeURIComponent("/?view=editor")}`);
+  await signInReady(a.p);
+  let stored18 = null;
+  a.p.on("request", async (r) => r.url().startsWith("https://accounts.google.com/o/oauth2/v2/auth") && (stored18 = await a.p.evaluate(() => sessionStorage.getItem("kanvas:oauth:redirect:v1")).catch(() => "unreadable")));
+  await a.p.getByRole("button", { name: /Sign in in this tab/ }).click();
+  await a.p.waitForURL((u) => u.pathname === "/", { timeout: 20000 });
+  await a.p.locator("#canvas").waitFor({ timeout: 20000 });
+  const q18 = a.log[0] ?? {};
+  check(
+    "B18-1 same-tab sign-in: response_type=token, hd, redirect_uri=/login, Drive scopes, 43-char state; only {state,next,ts} stored (no token)",
+    q18.response_type === "token" && q18.hd === "example.com" && q18.redirect_uri === `${BASE}/login` && /drive\.file/.test(q18.scope ?? "") && /^[\w-]{43}$/.test(q18.state ?? "") && q18.prompt === "select_account" &&
+      (stored18 === null || stored18 === "unreadable" || (Object.keys(JSON.parse(stored18)).sort().join() === "next,state,ts" && !/token/i.test(stored18))),
+    JSON.stringify({ q18, stored18 }),
+  );
+  // B18-2. Return: the fragment is gone before DOMContentLoaded and never written back; state is single use; SPA to next.
+  const h18 = await a.p.evaluate(() => ({ hist: window.__hist18, ss: sessionStorage.getItem("kanvas:oauth:redirect:v1"), href: location.href }));
+  await a.p.goBack();
+  await a.p.waitForTimeout(600);
+  const back18 = a.p.url();
+  check(
+    "B18-2 return to /login#access_token: scrubbed by replaceState before DOMContentLoaded, never restored, state consumed, router.replace(next)",
+    h18.hist[0] === "replaceState:/login" && /^dcl:.*\/login$/.test(h18.hist[1] ?? "") && !h18.hist.some((x) => /access_token|state=/.test(x)) && h18.ss === null && /\/\?view=editor$/.test(h18.href) && !/access_token/.test(back18),
+    JSON.stringify({ ...h18, back18 }),
+  );
+  await done18(a);
+
+  // B18-3. The GIS popup is refused (popup_failed_to_open): the same-tab sign-in takes over by itself.
+  const b = await ctx18();
+  await b.p.goto(`${BASE}/login?next=${encodeURIComponent("/?view=editor")}`);
+  await signInReady(b.p);
+  await b.p.evaluate(() => (window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [] }, { popupBlocked: true })));
+  await b.p.getByRole("button", { name: "Sign in with Google" }).click();
+  await b.p.waitForURL((u) => u.pathname === "/", { timeout: 20000 }).catch(() => undefined);
+  await b.p.locator("#canvas").waitFor({ timeout: 20000 }).catch(() => undefined);
+  check("B18-3 popup_failed_to_open → same-tab OAuth redirect → editor (no pop-up needed)", new URL(b.p.url()).pathname === "/" && b.log.length === 1 && (await b.p.locator("#canvas").count()) === 1, b.p.url());
+  await done18(b);
+
+  // B18-4. OAuth CSRF: a response with a forged state is refused before any Google API call with it.
+  const c = await ctx18({ respond: (q) => new URLSearchParams({ access_token: FAKE_TOKEN, token_type: "Bearer", expires_in: "3599", scope: q.scope, state: "A".repeat(43) }).toString() });
+  const apiCalls18 = [];
+  c.p.on("request", (r) => /googleapis\.com\/(drive|oauth2\/v3\/userinfo)/.test(r.url()) && apiCalls18.push(r.url()));
+  await c.p.goto(`${BASE}/login`);
+  await signInReady(c.p);
+  await c.p.getByRole("button", { name: /Sign in in this tab/ }).click();
+  await c.p.locator("main [role=alert]", { hasText: /couldn.t be verified/ }).waitFor({ timeout: 15000 });
+  check("B18-4 forged state (login CSRF) refused: stays on /login, no Drive / userinfo call, URL scrubbed", new URL(c.p.url()).pathname === "/login" && !c.p.url().includes("#") && apiCalls18.length === 0, apiCalls18.join(" | "));
+  await done18(c);
+
+  // B18-5. Unverified identity via the redirect: refused and revoked (same checks as the popup).
+  activeDrive.setUserInfo({ sub: "1", email: "test.user@example.com", email_verified: false, hd: "example.com" });
+  const d = await ctx18();
+  await d.p.goto(`${BASE}/login`);
+  await signInReady(d.p);
+  await d.p.getByRole("button", { name: /Sign in in this tab/ }).click();
+  await d.p.locator("main [role=alert]", { hasText: /verified @example\.com/ }).waitFor({ timeout: 15000 });
+  const rev18 = await d.p.evaluate(() => window.__FAKE_GIS__?.revoked ?? []);
+  check("B18-5 redirect token with email_verified:false is refused and revoked; /login stays locked", new URL(d.p.url()).pathname === "/login" && rev18.includes(FAKE_TOKEN), JSON.stringify(rev18));
+  activeDrive.setUserInfo(null);
+  await done18(d);
+
+  // B18-6 / 7. Small viewports: 0 px horizontal overflow on /login and the signed-in editor; drawer mode per breakpoint.
+  const vp18 = [];
+  for (const [w, h, mode] of [[375, 812, "sheet"], [768, 1024, "overlay"], [1024, 768, "pinned"]]) {
+    const e = await ctx18({ viewport: { width: w, height: h } });
+    await e.p.goto(`${BASE}/login`);
+    await signInReady(e.p);
+    const login = await e.p.evaluate(() => {
+      const inView = (n) => { const r = n?.getBoundingClientRect(); return !!r && r.left >= 0 && r.right <= innerWidth && r.width > 0; };
+      const btns = [...document.querySelectorAll("button")];
+      return { sw: document.documentElement.scrollWidth, iw: innerWidth, gis: inView(btns.find((b) => /Sign in with Google/.test(b.textContent ?? ""))), here: inView(document.querySelector("[data-login-redirect]")) };
+    });
+    await e.p.goto(`${BASE}/?view=editor`);
+    await signInThroughLogin(e.p);
+    await e.p.locator("#canvas").waitFor();
+    // Open the Elements panel (a fresh profile may already show it: clicking an open tab collapses it).
+    if ((await e.p.getByRole("tab", { name: "Elements" }).getAttribute("aria-selected")) !== "true") await e.p.getByRole("tab", { name: "Elements" }).click();
+    await e.p.locator("#rail-panel").waitFor();
+    const ed = await e.p.evaluate(() => {
+      const main = document.querySelector("main#canvas").getBoundingClientRect();
+      const panel = document.querySelector("#rail-panel");
+      const pos = getComputedStyle(panel).position;
+      const page = document.querySelector("[data-page-id]")?.getBoundingClientRect();
+      return { sw: document.documentElement.scrollWidth, iw: innerWidth, main: Math.round(main.width), pos, page: page ? Math.round(page.width) : 0, pageIn: !!page && page.left >= 0 && page.right <= innerWidth };
+    });
+    // Tap outside the floating panel closes it below 1024 px; at 1024 it stays pinned.
+    await e.p.mouse.click(Math.round(w * 0.6), Math.round(h * 0.25));
+    await e.p.waitForTimeout(300);
+    const open = await e.p.locator("#rail-panel").count();
+    let share = null;
+    if (w === 375) {
+      await e.p.getByRole("menuitem", { name: "Share" }).click();
+      const dlg = e.p.getByRole("dialog", { name: "Share design" });
+      await dlg.waitFor();
+      const r = await dlg.boundingBox();
+      share = r && r.x >= 0 && r.x + r.width <= w ? "in" : JSON.stringify(r);
+      await e.p.keyboard.press("Escape");
+    }
+    vp18.push({ w, mode, login, ed, open, share });
+    await done18(e);
+  }
+  check(
+    "B18-6 /login at 375 / 768 / 1024: 0 px horizontal overflow; Sign in with Google and the same-tab link inside the viewport",
+    vp18.every((v) => v.login.sw <= v.login.iw && v.login.gis && v.login.here),
+    JSON.stringify(vp18.map((v) => [v.w, v.login])),
+  );
+  check(
+    "B18-7 editor at 375 (bottom sheet) / 768 (overlay) / 1024 (pinned): 0 px overflow, readable page; tap-outside closes floating panels; Share fits 375",
+    vp18.every((v) => v.ed.sw <= v.ed.iw && v.ed.page > 200 && v.ed.pageIn) &&
+      vp18[0].ed.pos === "fixed" && vp18[0].ed.main === 375 && vp18[0].open === 0 && vp18[0].share === "in" &&
+      vp18[1].ed.pos === "absolute" && vp18[1].ed.main > 680 && vp18[1].open === 0 &&
+      vp18[2].ed.pos === "relative" && vp18[2].open === 1,
+    JSON.stringify(vp18.map((v) => [v.w, v.ed, v.open, v.share])),
+  );
+  check("B18-8 0 console / page errors and 0 CSP violations across the redirect, CSRF and small-viewport flows", err18.length === 0 && csp18.length === 0, [...err18, ...csp18].slice(0, 3).join(" | "));
 }
 
 {

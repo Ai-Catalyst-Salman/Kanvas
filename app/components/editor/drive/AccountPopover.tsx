@@ -76,7 +76,7 @@ export function AccountPopover({ onClose, className, onNavigate }: { onClose: ()
   const NavIcon = onNavigate?.icon === "home" ? Home : FolderOpen;
 
   return (
-    <div ref={ref} role="dialog" aria-label="Google account" data-account-popover className={cx("absolute z-[85] w-80 rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900 shadow-2xl", className)}>
+    <div ref={ref} role="dialog" aria-label="Google account" data-account-popover data-kv-popover="" className={cx("absolute z-[85] w-80 rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900 shadow-2xl", className)}>
       <div className="flex items-center gap-3">
         <span className={cx("flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold", email ? "bg-amber-300 text-neutral-900" : "bg-neutral-200 text-neutral-600")}>
           {email ? initials(name) : <User size={20} />}

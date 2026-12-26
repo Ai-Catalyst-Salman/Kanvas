@@ -1,31 +1,42 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CheckCircle2, Cloud, Loader2, RefreshCw, ShieldCheck, TriangleAlert, WifiOff } from "lucide-react";
+import { CheckCircle2, Cloud, Layers, Loader2, RefreshCw, ShieldCheck, TriangleAlert, WifiOff } from "lucide-react";
 import { useDrive } from "@/store/drive";
 import { googleConfig } from "@/lib/drive/config";
 import { gisReady, loadGis } from "@/lib/drive/auth";
+import { clearRedirectCallback, redirectUriFor, startRedirectSignIn, takeRedirectCallback } from "@/lib/drive/redirect";
 import { safeNextPath } from "@/lib/security";
-import { initDrive, signIn } from "@/components/editor/drive/driveRuntime";
+import { initDrive, signIn, signInWithSession } from "@/components/editor/drive/driveRuntime";
 
 /** How long the Google Sign-In script may take before "Retry" is offered. */
 export const GIS_LOAD_TIMEOUT_MS = 12_000;
 export const OFFLINE_MESSAGE = "You're offline. Connect to the internet and sign in with your @kahanievents.in account to open Kanvas.";
+export const FALLBACK_LABEL = "Pop-up blocked on laptop? Sign in in this tab";
+/** Max pointer tilt of the 3D studio scene, in degrees. */
+export const MAX_TILT_DEG = 8;
 
 /**
- * Batch 8 / 17: the sign-in page, the only way into Kanvas.
+ * Batch 8 / 17 / 18: the sign-in page, the only way into Kanvas.
  *
  * - Google Identity Services is loaded as soon as the page mounts; the button
  *   reads "Loading Google Sign-In…" (disabled) until it is ready, and offers
  *   "Retry" if it fails or times out.
  * - The click calls `signIn()` with nothing awaited first, so GIS opens its
- *   popup on the click's own tick (no "[GSI_LOGGER] Failed to open popup").
+ *   popup on the click's own tick.
+ * - Batch 18: when the browser still refuses the popup (`popup_failed_to_open`:
+ *   desktop extensions, profile policy, pop-up blockers), or the user picks
+ *   "Sign in in this tab", the same-tab OAuth redirect takes over
+ *   (lib/drive/redirect.ts: state nonce, fragment scrubbed before hydration,
+ *   same identity checks, memory-only token).
  * - The token stays in memory; on success the page moves on with a client-side
  *   `router.replace(next)` (`next` is a same-origin path, lib/security safeNextPath).
  *   An already signed-in tab is sent on at once.
- * - Offline: a banner, and Sign in stays disabled until the browser is back online.
+ * - Offline: a banner, and both sign-in actions stay disabled until the browser is back online.
  * - There is no offline / guest way in.
+ * - The studio scene on the left is pure CSS 3D (globals.css `.kv-*`): no 3D
+ *   library; pointer tilt is rAF-throttled and off for reduced motion / touch.
  */
 export default function LoginScreen() {
   const router = useRouter();
@@ -34,12 +45,16 @@ export default function LoginScreen() {
   // The router's view of the URL: after a client navigation (sign-out → /login?signedOut=1) the page can
   // render before window.location is updated.
   const params = useSearchParams();
-  const next = safeNextPath(params.get("next"));
+  // Batch 18: a same-tab sign-in that just came back (already scrubbed from the URL and state-checked).
+  const [ret] = useState(() => takeRedirectCallback());
+  const next = ret.kind === "token" ? ret.next : safeNextPath(params.get("next"));
   const signedOut = params.get("signedOut") === "1";
   const unsaved = params.get("unsaved") === "1";
   const [cfg] = useState(() => googleConfig());
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(ret.kind === "token");
   const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(ret.kind === "error" ? ret.message : null);
+  const [leaving, setLeaving] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine !== false);
   const [gis, setGis] = useState<"loading" | "ready" | "failed">(() => (gisReady() ? "ready" : "loading"));
   const origin = window.location.origin;
@@ -48,6 +63,20 @@ export default function LoginScreen() {
   useEffect(() => {
     void initDrive();
   }, []);
+
+  // Batch 18: finish a same-tab sign-in through the same connect() checks as the popup.
+  const handled = useRef(false);
+  useEffect(() => {
+    if (handled.current || ret.kind === "none") return;
+    handled.current = true;
+    clearRedirectCallback();
+    if (ret.kind !== "token") return;
+    void signInWithSession(ret.session).then(() => {
+      if (useDrive.getState().status === "signedIn") return; // the effect below moves on
+      setFailed(true);
+      setBusy(false);
+    });
+  }, [ret]);
 
   // Already signed in (this tab): go straight on.
   useEffect(() => {
@@ -84,109 +113,293 @@ export default function LoginScreen() {
     };
   }, [configured, online, gisTry]);
 
+  /** Same-tab OAuth (no popup). Only `{ state, next, ts }` is stored for the hop; never a token. */
+  function signInHere() {
+    if (!online || !configured || leaving) return;
+    setNotice(null);
+    setFailed(false);
+    if (
+      startRedirectSignIn(next, {
+        clientId: cfg.clientId,
+        domain: cfg.domain,
+        hint: useDrive.getState().hint?.email,
+      })
+    )
+      setLeaving(true);
+    else setNotice("This browser blocks session storage, so the in-tab sign-in can't be verified. Allow site data for this site and try again.");
+  }
+
   /** Synchronous on purpose: no await before signIn() reaches requestAccessToken. */
   function onSignIn() {
     if (!online || gis !== "ready") return;
     const pending = signIn();
     setBusy(true);
     setFailed(false);
-    void pending.then(() => {
+    setNotice(null);
+    void pending.then((kind) => {
       if (useDrive.getState().status === "signedIn") {
         router.replace(next);
         return;
       }
-      setFailed(true);
       setBusy(false);
+      // The popup was refused by this browser: continue in this tab instead (no pop-up needed).
+      if (kind === "popup_blocked") {
+        setNotice("This browser blocked the Google pop-up. Continuing sign-in in this tab…");
+        signInHere();
+        return;
+      }
+      setFailed(true);
     });
   }
 
   const showDiagnostics = !configured || failed || gis === "failed";
   const loadingGis = configured && online && gis === "loading";
-  const working = busy || status === "connecting" || status === "signedIn";
+  const working = busy || leaving || status === "connecting" || status === "signedIn";
+  const message =
+    notice ??
+    (failed ? (authError ?? "Google sign-in didn't complete.") : gis === "failed" && online ? "Google Sign-In couldn't load. Check your connection, then Retry, or sign in in this tab." : "");
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[radial-gradient(circle_at_20%_10%,#ede9fe,transparent_45%),radial-gradient(circle_at_85%_90%,#e0f2fe,transparent_40%)] bg-neutral-50 px-4 py-10 text-neutral-900">
-      <div className="w-full max-w-[420px]">
-        <div className="mb-6 flex items-center justify-center gap-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/kanvas-logo.png" alt="" width={40} height={36} data-login-logo="" className="h-9 w-10 object-contain" draggable={false} />
-          <span className="text-2xl font-semibold tracking-tight">Kanvas</span>
-        </div>
-
-        <section aria-labelledby="login-title" className="rounded-2xl bg-white p-6 shadow-[0_8px_30px_rgba(0,0,0,0.08)] ring-1 ring-neutral-200">
-          {/* Fixed slot: the banner never shifts the card. */}
-          <div className="min-h-[44px]">
-            {!online ? (
-              <p role="status" data-login-offline="" className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
-                <WifiOff size={16} className="shrink-0" /> {OFFLINE_MESSAGE}
-              </p>
-            ) : signedOut ? (
-              <p role="status" data-signed-out="" className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 ring-1 ring-emerald-200">
-                <CheckCircle2 size={16} className="shrink-0" /> Signed out securely.{unsaved ? " Your latest edits are kept in this browser." : ""}
-              </p>
-            ) : null}
+    <main data-login-screen="" className="kv-login relative min-h-dvh overflow-x-clip text-white">
+      <div aria-hidden="true" className="kv-aurora" />
+      <div className="relative z-10 mx-auto grid min-h-dvh w-full max-w-[1480px] grid-cols-1 lg:grid-cols-[54fr_46fr]">
+        <section aria-label="Kanvas studio" className="relative flex min-w-0 flex-col px-5 pt-5 sm:px-8 sm:pt-7 lg:px-12 lg:py-10">
+          <div className="flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/kanvas-logo.png" alt="" width={40} height={36} data-login-logo="" className="h-9 w-10 object-contain" draggable={false} />
+            <div className="leading-tight">
+              <span className="block text-xl font-semibold tracking-tight">Kanvas</span>
+              <span className="block text-xs text-violet-200/70">Kahani Events Creative Studio</span>
+            </div>
           </div>
-          <h1 id="login-title" className="mt-2 text-xl font-semibold">
-            Sign in to Kanvas
-          </h1>
-          <p className="mt-1 text-sm text-neutral-600">
-            Use your <strong data-login-domain={cfg.domain}>@{cfg.domain}</strong> Google account. Designs are saved to your Google Drive.
-          </p>
-
-          <div className="mt-5 space-y-3">
-            <button
-              type="button"
-              onClick={onSignIn}
-              disabled={!configured || !online || gis !== "ready" || working}
-              data-gis={gis}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
-            >
-              {loadingGis ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" /> Loading Google Sign-In…
-                </>
-              ) : (
-                <>
-                  {working ? <Loader2 size={16} className="animate-spin" /> : <Cloud size={16} />} Sign in with Google
-                </>
-              )}
-            </button>
-            {configured && online && gis === "failed" && (
-              <button type="button" onClick={retryGis} className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 text-sm font-medium hover:bg-neutral-50">
-                <RefreshCw size={16} /> Retry
-              </button>
-            )}
-            <p className="min-h-5 text-sm text-red-700" role="alert">
-              {failed ? (authError ?? "Google sign-in didn't complete.") : gis === "failed" && online ? "Google Sign-In couldn't load. Check your connection, then Retry." : ""}
-            </p>
-          </div>
-
-          <p className="mt-2 flex items-start gap-1.5 text-xs text-neutral-500">
-            <ShieldCheck size={14} className="mt-px shrink-0" />
-            Kanvas only sees the files it creates in your Drive. Your sign-in stays in this tab&apos;s memory and is revoked when you sign out.
-          </p>
+          <StudioScene />
+          <p className="hidden max-w-md pb-2 text-sm text-neutral-400 lg:block">Pitch decks, posters and event stories, designed together and saved straight to your Google Drive.</p>
         </section>
 
-        {showDiagnostics && (
-          <section aria-label="Sign-in troubleshooting" data-login-diagnostics="" className="mt-4 rounded-2xl bg-white p-5 text-sm shadow-sm ring-1 ring-amber-200">
-            <h2 className="flex items-center gap-2 font-semibold text-amber-900">
-              <TriangleAlert size={16} /> {configured ? "Sign-in didn't complete" : "Google sign-in isn't set up for this site"}
-            </h2>
-            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-neutral-700">
-              {!configured && <li>The OAuth client id (NEXT_PUBLIC_GOOGLE_CLIENT_ID) is missing or invalid. Kanvas can&apos;t be opened until it is set.</li>}
-              <li>
-                If Google showed <code className="rounded bg-neutral-100 px-1">Error 400: origin_mismatch</code>, add this exact origin to the OAuth client&apos;s
-                <em> Authorized JavaScript origins</em> in Google Cloud Console:
-                <code data-login-origin="" className="mt-1 block select-all break-all rounded bg-neutral-100 px-2 py-1 text-neutral-900">
-                  {origin}
-                </code>
-              </li>
-              <li>If nothing opened, allow pop-ups for this site and try again.</li>
-              <li>Only verified @{cfg.domain} accounts can sign in.</li>
-            </ul>
+        <section className="flex min-w-0 flex-col items-center justify-start px-4 pb-8 pt-2 sm:justify-center sm:px-8 sm:py-6 lg:px-10">
+          <section aria-labelledby="login-title" data-login-card="" className="kv-card w-full max-w-[440px] rounded-3xl p-6 sm:p-8">
+            <div className="flex items-center gap-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/kanvas-logo.png" alt="" width={32} height={29} className="h-7 w-8 object-contain" draggable={false} />
+              <span className="text-sm font-medium text-violet-100/80">Kanvas</span>
+            </div>
+            <h1 id="login-title" className="mt-5 text-2xl font-semibold tracking-tight">
+              Sign in to Kanvas
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-neutral-300">
+              Use your{" "}
+              <strong data-login-domain={cfg.domain} className="font-semibold text-[#e9cf7a]">
+                @{cfg.domain}
+              </strong>{" "}
+              Google account. Designs sync directly to your Google Drive.
+            </p>
+
+            {/* Fixed slot: the banner never shifts the card. */}
+            <div className="mt-4 min-h-[44px]">
+              {!online ? (
+                <p role="status" data-login-offline="" className="flex items-center gap-2 rounded-xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100 ring-1 ring-amber-300/30">
+                  <WifiOff size={16} className="shrink-0" /> {OFFLINE_MESSAGE}
+                </p>
+              ) : signedOut ? (
+                <p role="status" data-signed-out="" className="flex items-center gap-2 rounded-xl bg-emerald-400/10 px-3 py-2 text-sm text-emerald-100 ring-1 ring-emerald-300/30">
+                  <CheckCircle2 size={16} className="shrink-0" /> Signed out securely.
+                  {unsaved ? " Your latest edits are kept in this browser." : ""}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="mt-2 space-y-3">
+              <button
+                type="button"
+                onClick={onSignIn}
+                disabled={!configured || !online || gis !== "ready" || working}
+                data-gis={gis}
+                className="kv-google relative flex h-12 w-full items-center justify-center gap-2.5 overflow-hidden rounded-xl bg-white text-[15px] font-semibold text-neutral-900 shadow-[0_10px_30px_-10px_rgba(124,58,237,0.7)] transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loadingGis ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" /> Loading Google Sign-In…
+                  </>
+                ) : (
+                  <>{working ? <Loader2 size={18} className="animate-spin" /> : <GoogleMark />} Sign in with Google</>
+                )}
+              </button>
+              {configured && online && gis === "failed" && (
+                <button
+                  type="button"
+                  onClick={retryGis}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/20 text-sm font-medium text-white hover:bg-white/10"
+                >
+                  <RefreshCw size={16} /> Retry
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={signInHere}
+                disabled={!configured || !online || working}
+                data-login-redirect=""
+                className="mx-auto block rounded-md px-2 py-1 text-center text-[13px] font-medium text-violet-200 underline-offset-4 hover:text-white hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {leaving ? "Opening Google sign-in in this tab…" : FALLBACK_LABEL}
+              </button>
+              <p className="min-h-5 text-sm text-rose-300" role="alert">
+                {message}
+              </p>
+            </div>
+
+            <p className="mt-3 flex items-center gap-1.5 border-t border-white/10 pt-4 text-xs text-neutral-400">
+              <ShieldCheck size={14} className="shrink-0 text-[#d4af37]" />
+              Memory-only session · Drive files private to your Workspace
+            </p>
           </section>
-        )}
+
+          {showDiagnostics && <Diagnostics configured={configured} origin={origin} domain={cfg.domain} />}
+        </section>
       </div>
     </main>
+  );
+}
+
+function Diagnostics({ configured, origin, domain }: { configured: boolean; origin: string; domain: string }) {
+  return (
+    <section aria-label="Sign-in troubleshooting" data-login-diagnostics="" className="kv-card mt-4 w-full max-w-[440px] rounded-2xl p-5 text-sm">
+      <h2 className="flex items-center gap-2 font-semibold text-amber-200">
+        <TriangleAlert size={16} /> {configured ? "Sign-in didn't complete" : "Google sign-in isn't set up for this site"}
+      </h2>
+      <ul className="mt-2 list-disc space-y-1.5 pl-5 text-neutral-300">
+        {!configured && <li>The OAuth client id (NEXT_PUBLIC_GOOGLE_CLIENT_ID) is missing or invalid. Kanvas can&apos;t be opened until it is set.</li>}
+        <li>
+          If Google showed <code className="rounded bg-white/10 px-1">Error 400: origin_mismatch</code>, add this exact origin to the OAuth client&apos;s
+          <em> Authorized JavaScript origins</em> in Google Cloud Console:
+          <code data-login-origin="" className="mt-1 block select-all break-all rounded bg-white/10 px-2 py-1 text-white">
+            {origin}
+          </code>
+        </li>
+        <li>
+          For <code className="rounded bg-white/10 px-1">Error 400: redirect_uri_mismatch</code> (sign in in this tab), add this under <em>Authorised redirect URIs</em>:
+          <code data-login-redirect-uri="" className="mt-1 block select-all break-all rounded bg-white/10 px-2 py-1 text-white">
+            {redirectUriFor(origin)}
+          </code>
+        </li>
+        <li>If nothing opened, use &ldquo;Sign in in this tab&rdquo; (no pop-up needed), or allow pop-ups for this site.</li>
+        <li>Only verified @{domain} accounts can sign in.</li>
+      </ul>
+    </section>
+  );
+}
+
+function GoogleMark() {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48" className="shrink-0">
+      <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.7 17.7 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.8c4.3-4 6.9-9.9 6.9-17.2z" />
+      <path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.9-6.2z" />
+      <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.8c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z" />
+    </svg>
+  );
+}
+
+/**
+ * Decorative "Floating 3D Design Studio": CSS 3D only (perspective, preserve-3d,
+ * translateZ layers, transform-only keyframes). Pointer tilt writes two CSS
+ * variables once per animation frame; off for reduced motion, coarse pointers
+ * and narrow layouts. Fixed-size box: no layout shift.
+ */
+function StudioScene() {
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const mq = (q: string) => window.matchMedia?.(q).matches ?? false;
+    if (mq("(prefers-reduced-motion: reduce)") || mq("(pointer: coarse)")) return;
+    let raf = 0;
+    let px = 0;
+    let py = 0;
+    const apply = () => {
+      raf = 0;
+      el.style.setProperty("--kv-px", px.toFixed(3));
+      el.style.setProperty("--kv-py", py.toFixed(3));
+    };
+    const queue = () => {
+      if (!raf) raf = requestAnimationFrame(apply);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || window.innerWidth < 1024) return;
+      const r = el.getBoundingClientRect();
+      px = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+      py = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
+      queue();
+    };
+    const leave = () => {
+      px = 0;
+      py = 0;
+      queue();
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerleave", leave);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerleave", leave);
+    };
+  }, []);
+
+  return (
+    <div ref={stage} data-login-stage="" aria-hidden="true" className="kv-stage" style={{ ["--kv-tilt" as string]: `${MAX_TILT_DEG}deg` }}>
+      <div className="kv-fit">
+        <div className="kv-scene">
+          <div className="kv-floor" />
+          <div className="kv-layer kv-l-artboard">
+            <div className="kv-float kv-f1">
+              <div className="kv-artboard">
+                <div className="kv-art-sun" />
+                <div className="kv-art-arch" />
+                <p className="kv-art-kicker">KAHANI EVENTS</p>
+                <p className="kv-art-title">
+                  An Evening
+                  <br />
+                  of Quiet Luxury
+                </p>
+                <p className="kv-art-meta">Gala Night — Udaipur</p>
+                <div className="kv-art-bars">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="kv-layer kv-l-palette">
+            <div className="kv-float kv-f2 kv-glass kv-palette">
+              <span style={{ background: "#7c3aed" }} />
+              <span style={{ background: "#d4af37" }} />
+              <span style={{ background: "#111022" }} />
+              <span style={{ background: "#f8f5ee" }} />
+            </div>
+          </div>
+          <div className="kv-layer kv-l-type">
+            <div className="kv-float kv-f3 kv-glass kv-type">
+              <span className="kv-type-aa">Aa</span>
+              <span className="kv-type-cap">Display</span>
+            </div>
+          </div>
+          <div className="kv-layer kv-l-sync">
+            <div className="kv-float kv-f4 kv-glass kv-sync">
+              <Cloud size={14} className="text-[#e9cf7a]" />
+              Drive Sync · 87 Studio Templates
+              <Layers size={14} className="text-violet-200" />
+            </div>
+          </div>
+          <div className="kv-layer kv-l-cursor">
+            <div className="kv-cursor">
+              <svg width="22" height="22" viewBox="0 0 24 24">
+                <path d="M4 2l16 9.5-7 1.6-3.4 6.9z" fill="#d4af37" stroke="#09090f" strokeWidth="1.2" strokeLinejoin="round" />
+              </svg>
+              <span>Designing</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

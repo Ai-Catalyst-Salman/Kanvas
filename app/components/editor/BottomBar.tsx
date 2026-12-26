@@ -23,19 +23,19 @@ export function BottomBar() {
   const st = useEditor.getState;
 
   return (
-    <footer className="relative flex h-11 shrink-0 items-center gap-1 border-t border-neutral-200 bg-white px-3 text-sm">
+    <footer data-kv-bottombar="" className="relative flex h-11 shrink-0 items-center gap-1 border-t border-neutral-200 bg-white px-3 text-sm">
       <IconButton label="Notes" active={notesOpen} disabled={gridView} onClick={() => st().setSidePanel(notesOpen ? null : "notes")}>
         <StickyNote size={16} />
-        <span className="ml-1 text-xs">Notes</span>
+        <span className="kv-label ml-1 text-xs">Notes</span>
       </IconButton>
       <IconButton label={timerVisible ? "Hide timer" : "Show timer"} active={timerVisible} onClick={() => st().setTimer({ visible: !timerVisible })}>
         <Timer size={16} />
-        <span className="ml-1 text-xs tabular-nums">{timerRunning || left !== st().timer.durationMs ? formatClock(left) : "Timer"}</span>
+        <span className="kv-label ml-1 text-xs tabular-nums">{timerRunning || left !== st().timer.durationMs ? formatClock(left) : "Timer"}</span>
       </IconButton>
       {!gridView && (
         <IconButton label="Pages" active={showStrip} onClick={() => st().setShowStrip(!showStrip)}>
           <PanelBottom size={16} />
-          <span className="ml-1 text-xs">Pages</span>
+          <span className="kv-label ml-1 text-xs">Pages</span>
         </IconButton>
       )}
       <span className="ml-2 text-xs text-neutral-500" aria-live="polite">
@@ -56,6 +56,7 @@ export function BottomBar() {
           value={pct}
           onChange={(e) => stageApi.zoomTo(Number(e.target.value) / 100)}
           onKeyDown={(e) => e.stopPropagation()}
+          data-kv-zoom-slider=""
           className="w-40 accent-violet-600"
         />
         <select

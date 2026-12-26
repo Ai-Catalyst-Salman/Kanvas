@@ -291,6 +291,7 @@ function MenuList({ items, onDone, label, className }: { items: MenuItem[]; onDo
               </button>
               {openSub === i && (
                 <div
+                  data-kv-submenu=""
                   className="absolute left-full top-0 z-50 -mt-1 pl-1"
                   onKeyDown={(e) => {
                     if (e.key === "ArrowLeft") {
@@ -368,7 +369,7 @@ export function Menu({
         {trigger}
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1">
+        <div data-kv-menu-pop="" className="absolute left-0 top-full z-50 mt-1">
           <MenuList items={items} onDone={() => setOpen(false)} />
         </div>
       )}

@@ -13,6 +13,7 @@ import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
 import { templateDrive } from "@/store/savedTemplates";
 import {
   AuthError,
+  type AuthErrorKind,
   clearSession,
   describeAuthError,
   fetchUserInfo,
@@ -231,7 +232,7 @@ export async function initDrive(): Promise<"restored" | "none"> {
  * the GIS popup) runs synchronously inside this call, before its first await,
  * so the click's user activation is still live and the popup is not blocked.
  */
-export async function signIn() {
+export async function signIn(): Promise<AuthErrorKind | null> {
   const { clientId, domain } = googleConfig();
   const hint = useDrive.getState().hint;
   const pending = requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email, domain });
@@ -240,9 +241,24 @@ export async function signIn() {
     const s = await pending;
     inflight = new AbortController();
     await connect(s, hint);
+    return null;
   } catch (e) {
     useDrive.getState().set({ status: e instanceof AuthError && e.kind === "unconfigured" ? "unconfigured" : hint ? "expired" : "signedOut", authError: describeAuthError(e) });
+    return e instanceof AuthError ? e.kind : "unavailable";
   }
+}
+
+/**
+ * Batch 18: finish a same-tab (redirect) sign-in. The token came back in the
+ * /login fragment (already scrubbed and state-checked by lib/drive/redirect);
+ * it goes through exactly the same connect() as a popup token: Drive account,
+ * verified @domain userinfo, revoke on any mismatch. Memory only.
+ */
+export async function signInWithSession(s: DriveSession): Promise<void> {
+  const hint = useDrive.getState().hint;
+  useDrive.getState().set({ status: "connecting", authError: null });
+  inflight = new AbortController();
+  await connect(s, hint);
 }
 
 /**

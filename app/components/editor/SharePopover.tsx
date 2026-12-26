@@ -100,13 +100,15 @@ export function ShareButton() {
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-label="Share"
+        data-kv-share=""
         onClick={() => {
           setOpen((o) => !o);
           setView("main");
         }}
         className="inline-flex h-9 items-center gap-1.5 rounded-md bg-white px-3 text-sm font-medium text-violet-700 hover:bg-violet-50"
       >
-        <Share2 size={16} /> Share
+        <Share2 size={16} /> <span className="kv-label">Share</span>
       </button>
       {open && (
         <div
@@ -117,6 +119,7 @@ export function ShareButton() {
           onKeyDown={(e) => {
             if (e.key !== "Escape") e.stopPropagation();
           }}
+          data-kv-popover=""
           className="absolute right-0 top-full z-[60] mt-2 flex max-h-[calc(100dvh-72px)] w-[440px] flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-900 shadow-2xl"
         >
           {view === "main" ? (

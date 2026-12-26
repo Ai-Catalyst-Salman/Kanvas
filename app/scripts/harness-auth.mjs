@@ -2,7 +2,7 @@
 // probes (smoke, drawer-jitter) sign in exactly like a user does: through /login, with Google
 // Identity Services and Drive routed to the in-memory fake (scripts/fake-drive.mjs). Nothing here
 // touches the app's code paths: there is no test-only flag, query parameter or header in production.
-import { FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_GIS_SCRIPT } from "./fake-drive.mjs";
+import { FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_GIS_SCRIPT, FAKE_TOKEN } from "./fake-drive.mjs";
 
 /** The fake account is test.user@example.com, so the harness Workspace is example.com. */
 export const HARNESS_DOMAIN = "example.com";
@@ -50,4 +50,25 @@ export async function gotoSignedIn(page, url, o) {
 export async function reloadSignedIn(page, o) {
   await page.reload();
   return signInThroughLogin(page, o);
+}
+
+/**
+ * Batch 18: Google's OAuth 2.0 authorization endpoint for the same-tab (redirect) sign-in, faked:
+ * answers like Google does after the account chooser, with a 302 back to `redirect_uri` and the token
+ * in the fragment (`#access_token=…&state=…`). `log` receives every request's query parameters.
+ * `respond(params)` may override the fragment (e.g. a wrong state or an error).
+ */
+export async function routeFakeOAuthRedirect(ctx, { token = FAKE_TOKEN, log = [], respond } = {}) {
+  await ctx.route("https://accounts.google.com/o/oauth2/v2/auth**", (route) => {
+    const q = Object.fromEntries(new URL(route.request().url()).searchParams);
+    log.push(q);
+    const frag = respond?.(q) ?? new URLSearchParams({ access_token: token, token_type: "Bearer", expires_in: "3599", scope: `${q.scope}`, state: q.state ?? "" }).toString();
+    return route.fulfill({ status: 302, headers: { location: `${q.redirect_uri}#${frag}` } });
+  });
+  // Revocation without the GIS script goes to Google's revoke endpoint: keep it local too.
+  await ctx.route("https://oauth2.googleapis.com/revoke", (route) => {
+    log.revoked = [...(log.revoked ?? []), new URLSearchParams(route.request().postData() ?? "").get("token")];
+    return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: "" });
+  });
+  return log;
 }

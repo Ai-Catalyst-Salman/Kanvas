@@ -198,7 +198,7 @@ export default function Editor() {
 
   return (
     <>
-    <div inert={view === "home"} aria-hidden={view === "home" || undefined} className="flex h-dvh flex-col overflow-hidden bg-neutral-100 text-neutral-900">
+    <div data-kv-editor="" inert={view === "home"} aria-hidden={view === "home" || undefined} className="flex h-dvh flex-col overflow-hidden bg-neutral-100 text-neutral-900">
       <a href="#canvas" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
         Skip to canvas
       </a>
