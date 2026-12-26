@@ -155,14 +155,14 @@ export function AccountPopover({ onClose, className, onNavigate }: { onClose: ()
               // Batch 8: a failing Drive save is confirmed first (the design stays in this browser either way).
               if (useDrive.getState().sync === "error" && !confirm("Your latest changes aren't saved to Google Drive. They stay in this browser. Sign out anyway?")) return;
               onClose();
-              void signOut().then((r) => router.push(r.saved ? "/login?signedOut=1" : "/login?signedOut=1&unsaved=1"));
+              void signOut().then((r) => router.replace(r.saved ? "/login?signedOut=1" : "/login?signedOut=1&unsaved=1"));
             }}
           >
             <LogOut size={15} /> Sign out
           </button>
         )}
       </div>
-      <p className="mt-2 text-[11px] leading-4 text-neutral-500">{signedIn ? "Signing out keeps a copy of the open design in this browser." : "Designs are saved in this browser until you sign in."}</p>
+      <p className="mt-2 text-[11px] leading-4 text-neutral-500">{signedIn ? "Signing out keeps unsaved changes in this browser." : "Designs are saved in this browser until you sign in."}</p>
     </div>
   );
 }

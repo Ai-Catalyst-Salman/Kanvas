@@ -3,6 +3,8 @@
 // two frames of the click and never oscillates (A -> B -> A).
 // Usage: node scripts/drawer-jitter.mjs [baseUrl]   (exit 1 on jitter)
 import { chromium } from "@playwright/test";
+import { createFakeDrive } from "./fake-drive.mjs";
+import { configureFakeGoogle, gotoSignedIn, routeFakeGoogle } from "./harness-auth.mjs";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -24,10 +26,15 @@ await ctx.route("https://api.iconify.design/**", (route) => {
   const icons = Object.fromEntries((url.searchParams.get("icons") ?? "").split(",").filter(Boolean).map((n) => [n, { body: '<path fill="#ffb02e" d="M2 2h20v20H2z"/>' }]));
   return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ prefix, width: 24, height: 24, icons }) });
 });
+// Batch 17: Kanvas is sign-in only. The probe signs in through /login like a user, with Google routed to the
+// in-memory fake (scripts/harness-auth.mjs): no production bypass exists or is used.
+const drive = createFakeDrive();
+await routeFakeGoogle(ctx, () => drive);
+await configureFakeGoogle(ctx);
 const page = await ctx.newPage();
-await page.goto(BASE);
+await page.goto(`${BASE}/login`);
 await page.evaluate(() => localStorage.clear());
-await page.reload();
+await gotoSignedIn(page, `${BASE}/?view=editor`);
 await page.getByRole("banner").waitFor();
 // Batch 6R: the landing view is search + the 3 x 3 grid, so the Square comes from the Shapes drill-down.
 const elPanel = () => page.getByRole("tabpanel", { name: "Elements" });

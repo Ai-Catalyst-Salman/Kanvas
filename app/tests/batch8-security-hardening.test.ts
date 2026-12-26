@@ -400,7 +400,7 @@ describe("Drive storage: no root uploads, .easel isolation, folder picker", () =
 
 describe("sign-out teardown and 401 recovery (fake GIS + fake Drive runtime)", () => {
   beforeEach(async () => {
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
     (window as unknown as { __FAKE_GIS__: object }).__FAKE_GIS__ = { revoked: [] };
     new Function(FAKE_GIS_SCRIPT)();
     rt.thumbnails.render = async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);

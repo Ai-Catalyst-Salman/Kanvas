@@ -17,15 +17,28 @@ import { loadDriveMedia, refreshMedia } from "../drive/driveRuntime";
  * onto a frame.
  */
 /** Batch 5: one image from Drive › Easel Designs › Uploads. Downloaded and re-validated on use. */
-function DriveMediaTile({ f, onError }: { f: DriveFile; onError: (e: string) => void }) {
+/**
+ * Batch 17: draggable like a session upload (onto the page, or onto a frame / grid slot to fill it). An upload
+ * made in this session already has its image; others are fetched on hover / focus, so the drag payload (the
+ * validated, sanitized MediaAsset from loadDriveMedia) is ready when the drag starts.
+ */
+function DriveMediaTile({ f, local, onError }: { f: DriveFile; local?: MediaAsset; onError: (e: string) => void }) {
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState<MediaAsset | null>(null);
+  const asset = local ?? loaded;
   const fallback = useCallback(() => loadDriveMedia(f).then((a) => a.src), [f]);
+  const prefetch = () => {
+    if (!asset) void loadDriveMedia(f).then(setLoaded, () => undefined);
+  };
   return (
     <button
       type="button"
-      title={`${f.name}: click to add`}
+      title={`${f.name}: click to add or drag onto the page`}
       aria-label={`Add ${f.name} from Drive`}
       aria-busy={busy || undefined}
+      onPointerEnter={prefetch}
+      onFocus={prefetch}
+      {...(asset ? dragProps({ kind: "image", src: asset.src, width: asset.width, height: asset.height }) : { draggable: false })}
       onClick={() => {
         setBusy(true);
         loadDriveMedia(f)
@@ -137,7 +150,7 @@ export function UploadsPanel() {
           ) : (
             <div className="grid grid-cols-2 gap-2">
               {media.map((f) => (
-                <DriveMediaTile key={f.id} f={f} onError={setError} />
+                <DriveMediaTile key={f.id} f={f} local={allUploads.find((u) => u.driveId === f.id)} onError={setError} />
               ))}
             </div>
           )}

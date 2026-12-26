@@ -7,7 +7,7 @@ import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import type { EditorDocument, Page } from "@/lib/schema";
-import { ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, type DriveExportKind } from "@/lib/drive/config";
+import { ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, safeAvatarUrl, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
 import { templateDrive } from "@/store/savedTemplates";
@@ -15,6 +15,8 @@ import {
   AuthError,
   clearSession,
   describeAuthError,
+  fetchUserInfo,
+  loadGis,
   readAccountHint,
   readSession,
   requestToken,
@@ -26,6 +28,7 @@ import {
 import { pullBrand, pullFontRecents, pullRecents, pullStarred, pushBrand, pushFontRecents, pushRecents, pushStarred } from "@/lib/drive/sync";
 import { useElements } from "@/store/elements";
 import { showToast } from "@/store/app";
+import { DOC_STORAGE_KEY, PREVIEW_STORAGE_KEY } from "@/lib/viewSource";
 
 /**
  * Batch 5 runtime: the one place that holds the Drive session and runs Drive
@@ -47,6 +50,8 @@ const THUMB_EVERY_MS = 30_000;
 const SYNC_DELAY_MS = 2000;
 
 let session: DriveSession | null = null;
+/** Batch 17: the account Google's userinfo confirmed for this page (lower case), or null. */
+let verifiedEmail: string | null = null;
 let repo: DriveRepo | null = null;
 /** Document id the current Drive binding belongs to. */
 let boundDocId: string | null = null;
@@ -198,8 +203,19 @@ export async function initDrive(): Promise<"restored" | "none"> {
     useDrive.getState().set({ status: "unconfigured", hint });
     return "none";
   }
+  // Batch 17: load GIS ahead of any click, so "Sign in" / "Reconnect" can open the popup on the click's own tick.
+  void loadGis().catch(() => undefined);
   // Batch 8: already connected in this page (e.g. signed in on /login, then a client-side navigation).
-  if (useDrive.getState().status === "signedIn" && session && readSession()) return "restored";
+  if (useDrive.getState().status === "signedIn" && session && readSession()) {
+    // Batch 17: the editor mounts only after sign-in (/login), so the design it just loaded from this
+    // browser is bound to its Drive file (or pushed to Drive) now, as connect() does for an open editor.
+    const user = useDrive.getState().user;
+    const doc = useEditor.getState().doc;
+    if (user && boundDocId !== doc.id && (restoreBinding(user.emailAddress) || hasContent(doc))) void saveNow({ thumbnail: true });
+    // Brand kits / recents / stars were merged on /login before the editor loaded this browser's copies: merge again.
+    void pullAll();
+    return "restored";
+  }
   const s = readSession();
   if (s) {
     await connect(s, hint);
@@ -209,13 +225,19 @@ export async function initDrive(): Promise<"restored" | "none"> {
   return "none";
 }
 
-/** Interactive sign-in (from a click: GIS needs a user gesture for its popup). */
+/**
+ * Interactive sign-in. Batch 17: call it straight from a click handler, with
+ * nothing awaited before it. Everything up to `requestAccessToken` (which opens
+ * the GIS popup) runs synchronously inside this call, before its first await,
+ * so the click's user activation is still live and the popup is not blocked.
+ */
 export async function signIn() {
   const { clientId, domain } = googleConfig();
   const hint = useDrive.getState().hint;
+  const pending = requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email, domain });
   useDrive.getState().set({ status: "connecting", authError: null });
   try {
-    const s = await requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email, domain });
+    const s = await pending;
     inflight = new AbortController();
     await connect(s, hint);
   } catch (e) {
@@ -223,24 +245,37 @@ export async function signIn() {
   }
 }
 
-/** Use a different Google account. */
+/**
+ * Use a different Google account. Batch 17: the chooser opens first, on the
+ * click's tick (the old code signed out first, so the popup came after awaits
+ * and was blocked); the old session is torn down and revoked once a new token
+ * has been granted.
+ */
 export async function switchAccount() {
-  await signOut();
-  await signIn();
+  const { clientId, domain } = googleConfig();
+  const pending = requestToken(clientId, { prompt: "select_account", domain });
+  let s: DriveSession;
+  try {
+    s = await pending;
+  } catch (e) {
+    useDrive.getState().set({ authError: describeAuthError(e) });
+    return;
+  }
+  if (isSignedIn()) await Promise.race([saveNow(), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]).catch(() => false);
+  const old = teardown();
+  if (old && old !== s.accessToken) await revokeSession(old);
+  useDrive.getState().set({ user: null, hint: null, fileId: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, media: [] });
+  await connect(s, null);
 }
 
+/**
+ * Batch 17: a 401 is never answered with a new GIS popup. Without a click the
+ * browser blocks it ("[GSI_LOGGER] Failed to open popup window"), so the
+ * session simply expires and the user gets one "Reconnect" click.
+ */
 async function silentRefresh(): Promise<string | null> {
-  const hint = useDrive.getState().hint;
-  try {
-    const { clientId, domain } = googleConfig();
-    const s = await requestToken(clientId, { prompt: "", hint: hint?.email, domain });
-    session = s;
-    saveSession(s);
-    return s.accessToken;
-  } catch {
-    expire();
-    return null;
-  }
+  expire();
+  return null;
 }
 
 /**
@@ -265,13 +300,18 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
   const d = useDrive.getState();
   d.set({ status: "connecting" });
   try {
-    const user = await repo.client.about();
+    const about = await repo.client.about();
     const { domain } = googleConfig();
-    if (!inAllowedDomain(user.emailAddress, domain)) {
-      // UX check only; the OAuth consent screen's "Internal" audience is the real gate.
-      await refuseAccount(user.emailAddress, domain!);
+    // Batch 17: Google's verified identity must be an exact @domain address and the Drive account itself.
+    const info = inAllowedDomain(about.emailAddress, domain) ? await fetchUserInfo(s.accessToken) : null;
+    const id = verifyIdentity(info, domain, about.emailAddress);
+    if (session !== s) return; // signed out / switched while checking
+    if (!id.ok) {
+      await refuseAccount(typeof info?.email === "string" ? info.email : about.emailAddress, domain);
       return;
     }
+    verifiedEmail = id.email;
+    const user = { displayName: String(about.displayName ?? "").slice(0, 200), emailAddress: about.emailAddress, photoLink: safeAvatarUrl(about.photoLink) ?? undefined };
     if (hint && hint.email !== user.emailAddress) localStorage.removeItem(BINDING_KEY); // another account
     const newHint = { email: user.emailAddress, name: user.displayName || user.emailAddress };
     saveAccountHint(newHint);
@@ -293,11 +333,16 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
       expire();
       return;
     }
-    if (e instanceof DriveError && e.kind === "offline" && hint) {
+    // Batch 17: only an identity this page already verified may stay "signed in" without the network.
+    if (e instanceof DriveError && e.kind === "offline" && hint && verifiedEmail === hint.email.toLowerCase()) {
       // Token still valid but no network: stay "signed in" and retry when back online.
       d.set({ status: "signedIn", user: { displayName: hint.name, emailAddress: hint.email }, hint, sync: "offline", syncError: describeDriveError(e) });
       restoreBinding(hint.email);
       return;
+    }
+    if (session === s) {
+      session = null;
+      clearSession();
     }
     d.set({ status: hint ? "expired" : "signedOut", authError: describeDriveError(e) });
   }
@@ -305,13 +350,10 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
 
 /** An account outside the Workspace domain: nothing is read or written; the token is revoked. */
 async function refuseAccount(email: string, domain: string) {
-  const t = session?.accessToken ?? null;
-  session = null;
-  repo?.reset();
-  repo = null;
-  setMediaStore(localMediaStore);
+  const t = teardown();
   await revokeSession(t);
-  const e = new AuthError("domain", `Kanvas is for @${domain} accounts. You chose ${email}; sign in with your @${domain} Google account.`);
+  const shown = String(email).replace(/[^\w.@+-]/g, "").slice(0, 120) || "another account";
+  const e = new AuthError("domain", `Kanvas is for @${domain} accounts. You chose ${shown}; sign in with your verified @${domain} Google account.`);
   useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: describeAuthError(e), fileId: null, folderId: null, rootId: null, sync: "local", syncError: null });
 }
 
@@ -326,7 +368,26 @@ async function refuseAccount(email: string, domain: string) {
 export async function signOut(): Promise<{ saved: boolean }> {
   let saved = true;
   if (isSignedIn()) saved = (await Promise.race([saveNow(), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]).catch(() => false)) !== false;
+  const t = teardown();
+  await revokeSession(t);
+  // Batch 17: a design already safe in Drive is not left behind in this browser (shared computers).
+  if (saved) {
+    try {
+      localStorage.removeItem(DOC_STORAGE_KEY);
+      localStorage.removeItem(PREVIEW_STORAGE_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+  }
+  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, media: [], dialog: null, sessionLost: false });
+  return { saved };
+}
+
+/** Batch 17: drop the session and every Drive cache in memory; returns the token to revoke. */
+function teardown(): string | null {
   const t = session?.accessToken ?? null;
+  verifiedEmail = null;
+  clearSession();
   inflight.abort();
   inflight = new AbortController();
   session = null;
@@ -345,9 +406,7 @@ export async function signOut(): Promise<{ saved: boolean }> {
     /* ignore */
   }
   setMediaStore(localMediaStore);
-  await revokeSession(t);
-  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, media: [], dialog: null, sessionLost: false });
-  return { saved };
+  return t;
 }
 
 if (typeof window !== "undefined") {

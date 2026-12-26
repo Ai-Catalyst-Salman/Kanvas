@@ -19,6 +19,17 @@
 /** Only `drive.file`: Easel sees the files it created or that were opened with it, nothing else. */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
+/**
+ * Batch 17: `openid email` add no data access; they let Kanvas read the
+ * signed-in identity from Google's userinfo endpoint (`email_verified`, `hd`)
+ * instead of trusting the Drive profile email alone.
+ */
+export const OAUTH_SCOPES = `${DRIVE_SCOPE} openid email`;
+export const USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
+
+/** Batch 17: Kanvas is for this Workspace only; used whenever no (valid) domain is configured. */
+export const DEFAULT_WORKSPACE_DOMAIN = "kahanievents.in";
+
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 export const GIS_SCRIPT_URL = "https://accounts.google.com/gsi/client";
@@ -65,8 +76,8 @@ export type SettingsKey = keyof typeof SETTINGS_FILES;
 export interface GoogleConfig {
   clientId: string | null;
   apiKey: string | null;
-  /** Google Workspace domain the editor is meant for (lower case), or null for any account. */
-  domain: string | null;
+  /** Google Workspace domain the editor is for (lower case). Batch 17: always set (DEFAULT_WORKSPACE_DOMAIN). */
+  domain: string;
 }
 
 declare global {
@@ -87,20 +98,69 @@ export function googleConfig(): GoogleConfig {
     apiKey: process.env.NEXT_PUBLIC_GOOGLE_API_KEY,
     domain: process.env.NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN,
   };
-  const clientId = (src.clientId ?? "").trim();
-  const apiKey = (src.apiKey ?? "").trim();
-  const domain = (src.domain ?? "").trim().toLowerCase().replace(/^@/, "");
+  const clientId = cleanEnv(src.clientId);
+  const apiKey = cleanEnv(src.apiKey);
+  const domain = cleanEnv(src.domain).toLowerCase().replace(/^@/, "");
   return {
     clientId: CLIENT_ID.test(clientId) ? clientId : null,
     apiKey: API_KEY.test(apiKey) ? apiKey : null,
-    domain: DOMAIN.test(domain) ? domain : null,
+    // Batch 17: never "any Google account": an unset or malformed domain means the default Workspace.
+    domain: DOMAIN.test(domain) ? domain : DEFAULT_WORKSPACE_DOMAIN,
   };
 }
 
+/** Batch 17: env values pasted with whitespace, a trailing newline or surrounding quotes still work. */
+export function cleanEnv(v: unknown): string {
+  return typeof v === "string" ? v.trim().replace(/^(["'`])([\s\S]*)\1$/, "$2").trim() : "";
+}
+
+export interface UserInfo {
+  email?: unknown;
+  email_verified?: unknown;
+  hd?: unknown;
+  name?: unknown;
+  picture?: unknown;
+}
+
+export type IdentityCheck = { ok: true; email: string } | { ok: false; reason: "no_email" | "unverified" | "domain" | "hd" | "mismatch" };
+
+/**
+ * Batch 17: the account check after sign-in. The `hd` sign-in parameter is a
+ * chooser hint only (a crafted request drops it), so the identity Google
+ * returns is checked: a verified email whose domain is exactly `domain`
+ * (case-insensitive, one "@", no whitespace / controls), Google's `hd` claim
+ * (when present) equal to it, and the same address as the Drive profile.
+ */
+export function verifyIdentity(info: UserInfo | null | undefined, domain: string, driveEmail?: string | null): IdentityCheck {
+  const raw = typeof info?.email === "string" ? info.email : "";
+  if (!raw || raw.length > 254 || /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(raw)) return { ok: false, reason: "no_email" };
+  const email = raw.toLowerCase();
+  const at = email.indexOf("@");
+  if (at < 1 || at !== email.lastIndexOf("@")) return { ok: false, reason: "no_email" };
+  if (info?.email_verified !== true && info?.email_verified !== "true") return { ok: false, reason: "unverified" };
+  if (email.slice(at + 1) !== domain.toLowerCase()) return { ok: false, reason: "domain" };
+  if (info?.hd !== undefined && (typeof info.hd !== "string" || info.hd.toLowerCase() !== domain.toLowerCase())) return { ok: false, reason: "hd" };
+  if (driveEmail != null && driveEmail.toLowerCase() !== email) return { ok: false, reason: "mismatch" };
+  return { ok: true, email };
+}
+
 /** True when `email` belongs to the configured Workspace domain (or no domain is configured). */
-export function inAllowedDomain(email: string | undefined | null, domain = googleConfig().domain): boolean {
-  if (!domain) return true;
-  return typeof email === "string" && email.toLowerCase().endsWith(`@${domain}`);
+/** Batch 17: a profile picture is shown only from Google's own https image hosts. */
+export function safeAvatarUrl(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 2048) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !u.username && !u.password && !u.port && /(^|\.)googleusercontent\.com$/i.test(u.hostname) ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function inAllowedDomain(email: string | undefined | null, domain: string | null = googleConfig().domain): boolean {
+  if (!domain || typeof email !== "string") return false;
+  const e = email.toLowerCase();
+  const at = e.indexOf("@");
+  return at > 0 && at === e.lastIndexOf("@") && e.slice(at + 1) === domain.toLowerCase();
 }
 
 /** Shareable view-only URL for a Drive design. */

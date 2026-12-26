@@ -64,9 +64,10 @@ describe("config and auth", () => {
 
   it("reads runtime config and rejects malformed ids", () => {
     window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, apiKey: FAKE_API_KEY };
-    expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: FAKE_API_KEY, domain: null });
+    // Batch 17: an unset or malformed Workspace domain falls back to the Kanvas Workspace (never "any account").
+    expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: FAKE_API_KEY, domain: "kahanievents.in" });
     window.__EASEL_GOOGLE__ = { clientId: "javascript:alert(1)", apiKey: "<x>", domain: "evil.com/x" };
-    expect(googleConfig()).toEqual({ clientId: null, apiKey: null, domain: null });
+    expect(googleConfig()).toEqual({ clientId: null, apiKey: null, domain: "kahanievents.in" });
     window.__EASEL_GOOGLE__ = { clientId: ` ${FAKE_CLIENT_ID} `, domain: "@Example.ORG" };
     expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: null, domain: "example.org" });
     window.__EASEL_GOOGLE__ = {}; // runtime config replaces build-time values as a whole
@@ -74,7 +75,8 @@ describe("config and auth", () => {
     expect(inAllowedDomain("a.b@Example.org", "example.org")).toBe(true);
     expect(inAllowedDomain("a@notexample.org", "example.org")).toBe(false);
     expect(inAllowedDomain("a@example.org.evil.com", "example.org")).toBe(false);
-    expect(inAllowedDomain("anyone@gmail.com", null)).toBe(true);
+    // Batch 17: no domain no longer means "any account" (fail closed).
+    expect(inAllowedDomain("anyone@gmail.com", null)).toBe(false);
     expect(viewUrl("abc_DEF-123", "https://easel.test")).toBe("https://easel.test/view/abc_DEF-123");
     expect(isDriveId("abc_DEF-123")).toBe(true);
     expect(isDriveId("../etc")).toBe(false);
@@ -281,7 +283,7 @@ describe("view-only links (/view/<fileId>)", () => {
     expect((await src.load()).title).toBe("Public deck");
     expect(fake.calls.at(-1)!.query.key).toBe(FAKE_API_KEY);
     await expect(driveViewSource("../x").load()).rejects.toThrow(/isn't valid/);
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
     await expect(driveViewSource(f.id, { fetch: fake.fetch as typeof fetch }).load()).rejects.toThrow(/Sign in/);
   });
 
@@ -294,7 +296,7 @@ describe("view-only links (/view/<fileId>)", () => {
 
 describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Drive)", () => {
   beforeEach(async () => {
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
     (window as unknown as { __FAKE_GIS__: object }).__FAKE_GIS__ = { revoked: [] }; // fresh token / deny flags per test
     new Function(FAKE_GIS_SCRIPT)();
     rt.thumbnails.render = async () => new Uint8Array([137, 80, 78, 71]); // jsdom has no canvas
@@ -313,7 +315,7 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     delete window.__EASEL_GOOGLE__;
     await rt.initDrive();
     expect(useDrive.getState().status).toBe("unconfigured");
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
     await rt.initDrive();
     expect(useDrive.getState().status).toBe("signedOut");
   });
@@ -357,13 +359,20 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     await rt.signIn();
     expect(useDrive.getState().status).toBe("signedIn");
     expect(gis().lastHd).toBe("example.com");
-    // Reconnect / silent refresh preselect the remembered account through login_hint.
+    // Reconnect preselects the remembered account through login_hint. Batch 17: a 401 never opens a GIS popup
+    // by itself (no user gesture: the browser blocks it); the session expires and the Reconnect click asks GIS.
     fake.revokeToken(FAKE_TOKEN);
     fake.addToken("renewed-token");
-    (window as unknown as { __FAKE_GIS__: { token: string } }).__FAKE_GIS__.token = "renewed-token";
+    (window as unknown as { __FAKE_GIS__: { token: string; requests: number } }).__FAKE_GIS__.token = "renewed-token";
+    const reqs = (gis() as unknown as { requests: number }).requests;
     useEditor.getState().addElement(createShape("ellipse", 2, 2));
-    expect(await rt.saveNow()).toBe(true);
+    expect(await rt.saveNow()).toBe(false);
+    expect(useDrive.getState().status).toBe("expired");
+    expect((gis() as unknown as { requests: number }).requests).toBe(reqs);
+    await rt.signIn();
+    expect(useDrive.getState().status).toBe("signedIn");
     expect(gis().lastLoginHint).toBe("test.user@example.com");
+    expect(await rt.saveNow()).toBe(true);
   });
 
   it("autosave writes one file; later saves update it; changes during a save trigger exactly one more", async () => {
@@ -429,7 +438,7 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     expect((window as unknown as { __FAKE_GIS__: { revoked: string[] } }).__FAKE_GIS__.revoked).toContain(FAKE_TOKEN);
   });
 
-  it("offline keeps working locally and catches up; an expired token is refreshed through GIS", async () => {
+  it("offline keeps working locally and catches up; an expired token is renewed with one Reconnect click", async () => {
     await rt.signIn();
     useEditor.getState().addElement(createShape("rect", 1, 1));
     fake.setOffline(true);
@@ -443,6 +452,9 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     fake.addToken("renewed-token");
     (window as unknown as { __FAKE_GIS__: { token: string } }).__FAKE_GIS__.token = "renewed-token";
     useEditor.getState().addElement(createShape("ellipse", 2, 2));
+    expect(await rt.saveNow()).toBe(false);
+    expect(useDrive.getState().status).toBe("expired");
+    await rt.signIn();
     expect(await rt.saveNow()).toBe(true);
     expect(useDrive.getState().status).toBe("signedIn");
   });

@@ -105,6 +105,8 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
   let clock = Date.parse("2026-12-01T10:00:00Z");
   let failures = [];
   let offline = false;
+  /** Batch 17: what Google's userinfo endpoint answers (null = the verified Drive user); tests set a spoofed identity. */
+  let userinfo = null;
   const now = () => new Date((clock += 1000)).toISOString();
   const newId = () => `f${(++seq).toString(36).padStart(4, "0")}FakeId`;
 
@@ -167,6 +169,13 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
     const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
     calls.push({ method, path: u.pathname, query: Object.fromEntries(u.searchParams) });
     if (method === "OPTIONS") return { status: 204, headers: {}, body: "" };
+    // Batch 17: OAuth userinfo (identity check after sign-in). Not counted against injected Drive failures.
+    if (u.pathname === "/oauth2/v3/userinfo") {
+      const t = /^Bearer (.+)$/.exec(h.authorization ?? "")?.[1];
+      if (!t || !valid.has(t) || u.search) return err(401, "Invalid Credentials", "authError");
+      const email = user.emailAddress;
+      return json(200, userinfo ?? { sub: "1000001", email, email_verified: true, hd: email.split("@")[1], name: user.displayName });
+    }
     const fail = failures.shift();
     if (fail) return err(fail, `Injected ${fail}`, fail === 403 ? "insufficientFilePermissions" : "backendError");
     const auth = /^Bearer (.+)$/.exec(h.authorization ?? "")?.[1];
@@ -295,6 +304,8 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
     /** Make the next requests fail with these statuses (e.g. [503, 503] or [401]). */
     failNext: (...statuses) => (failures = [...failures, ...statuses]),
     setOffline: (v) => (offline = v),
+    /** Batch 17: override the userinfo answer (e.g. an unverified or other-domain identity); null restores it. */
+    setUserInfo: (v) => (userinfo = v),
     revokeToken: (t) => valid.delete(t),
     addToken: (t) => valid.add(t),
     /** Files of an Easel role (appProperties.easel). */
@@ -318,6 +329,13 @@ export const FAKE_GIS_SCRIPT = `(() => {
         requestAccessToken(r) {
           const c = cfg();
           c.requests = (c.requests || 0) + 1;
+          // Batch 17: the real popup needs the click's transient user activation, still live on this tick.
+          c.activation = navigator.userActivation ? navigator.userActivation.isActive : null;
+          if (c.probePopup) {
+            const w = window.open("about:blank", "_blank", "popup,width=80,height=80");
+            c.popupOpened = !!w;
+            if (w) w.close();
+          }
           c.lastPrompt = r && r.prompt;
           c.lastHd = o.hd;
           c.lastLoginHint = (r && r.login_hint) || o.login_hint;

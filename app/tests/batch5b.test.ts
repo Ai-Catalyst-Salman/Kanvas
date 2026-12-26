@@ -205,7 +205,7 @@ describe("Home ↔ editor and creating designs (0 undo steps)", () => {
 
 describe("Account popover", () => {
   beforeEach(async () => {
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
     (window as unknown as { __FAKE_GIS__: object }).__FAKE_GIS__ = { revoked: [] };
     new Function(FAKE_GIS_SCRIPT)();
     rt.thumbnails.render = async () => new Uint8Array([137, 80, 78, 71]);

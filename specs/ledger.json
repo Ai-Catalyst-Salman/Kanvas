@@ -3310,6 +3310,22 @@
         "npm audit: 4 high (zod via unused @imgly nested copy; image-size via pptxgenjs Node-only path) both unreachable at runtime, no force-fix",
         "our server stopped, 0 orphan processes; pre-existing next start PID 16724 on 0.0.0.0:3101 left running (not ours); D:\\rea-tmp emptied; 0 mojibake; no commit"
       ]
+    },
+    "B17-STRICT-AUTH-GIS-REDTEAM-HARDENING": {
+      "title": "Batch 17: strict @kahanievents.in sign-in gate, GIS popup fix (tick-0 requestAccessToken), verified identity, auth red team (6 domains)",
+      "completed": "2026-12-26",
+      "spec": "specs/parity/batch17-strict-auth-gis-security.md",
+      "verification": [
+        "root cause client:89: lib/drive/auth.ts requestToken awaited loadGis() before requestAccessToken (old L154); driveRuntime silentRefresh opened GIS on 401 without a gesture (old L236); switchAccount awaited signOut first (old L228)",
+        "npx tsc --noEmit (0); npx eslint . (0 errors, 0 warnings)",
+        "npx vitest run 817/817 (+37 tests/batch17-strict-auth-gis-security.test.ts); batch5/5b/8 now set the example.com test domain; batch5 401 test now expects expire + Reconnect click (no ungestured popup)",
+        "mutation: M1 await before requestToken (2 red), M2 email_verified/domain guard removed (2 red), M3 gate live=true (4 red)",
+        "next build: / 8 chunks 568.4 KB raw / 176.4 KB gz (+3.2 KB, gate only), /login 564.9 / 175.0 KB; 0 .map, 0 secrets, 0 Supabase in .next/static",
+        "next start 127.0.0.1:3101 grey-box: / SSR = neutral data-auth-gate shell for 8 query/header/cookie bypass attempts; stock API Sec-Fetch-Site cross-site/same-site 403; headers CSP no unsafe-eval, XFO DENY, COOP same-origin-allow-popups, no HSTS on http",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0 (signs in via scripts/harness-auth.mjs); scripts/smoke.mjs: 578/578 incl. B17-1..9 (userActivation live inside requestAccessToken, real popup opens, SPA same-document, offline banner, Back/Forward after sign-out locked, open redirect), 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "boundary note: 3 SQL-style search strings were proxied to the real Pixabay API during live probes (upstream 403); no further external traffic",
+        "our server stopped, 0 orphans; manual next start PID 2036 on 0.0.0.0:3101 (since 2026-12-25) left running (not ours; restart to serve this build); D:\\rea-tmp emptied"
+      ]
     }
   }
 }

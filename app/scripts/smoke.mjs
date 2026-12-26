@@ -4,7 +4,8 @@ import { chromium } from "@playwright/test";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { join } from "node:path";
-import { createFakeDrive, FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_GIS_SCRIPT, FAKE_TOKEN } from "./fake-drive.mjs";
+import { createFakeDrive, FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_TOKEN } from "./fake-drive.mjs";
+import { configureFakeGoogle, gotoSignedIn, reloadSignedIn, routeFakeGoogle, signInThroughLogin } from "./harness-auth.mjs";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const OUT = join(process.cwd(), ".smoke");
@@ -176,18 +177,36 @@ await context.route(/staticimgly\.com|background-removal-data/, (route) => {
 });
 
 // Batch 5: Google Identity Services and the Drive v3 API are routed to an in-memory fake (scripts/fake-drive.mjs).
-// Nothing reaches Google; the app only uses them once a client id is configured (Batch 5 section).
+// Nothing reaches Google.
+// Batch 17: Kanvas opens only for a signed-in @workspace account, so the main page signs in through /login like a
+// user (scripts/harness-auth.mjs; no production bypass exists). The sections before Batch 5 use their own fake
+// Drive; Batch 5 switches to a fresh one, so its Drive assertions start from an empty Drive.
 const drive = createFakeDrive();
-async function routeDrive(ctx) {
-  await ctx.route("https://accounts.google.com/gsi/client", (route) => route.fulfill({ status: 200, headers: { "content-type": "text/javascript" }, body: FAKE_GIS_SCRIPT }));
-  await ctx.route("https://www.googleapis.com/**", async (route) => {
-    const req = route.request();
-    const buf = req.postDataBuffer();
-    const r = drive.handle({ method: req.method(), url: req.url(), headers: await req.allHeaders(), body: buf ? new Uint8Array(buf) : null });
-    return route.fulfill({ status: r.status, headers: { ...r.headers, ...drive.CORS }, body: typeof r.body === "string" ? r.body : Buffer.from(r.body) });
-  });
-}
+const drive0 = createFakeDrive();
+let activeDrive = drive0;
+const routeDrive = (ctx) => routeFakeGoogle(ctx, () => activeDrive);
 await routeDrive(context);
+await configureFakeGoogle(context);
+// Batch 17: signed in, Drive requests add resource-timing entries; keep them all (P10 counts preview CSS loads).
+await context.addInitScript(() => performance.setResourceTimingBufferSize(20000));
+/**
+ * Batch 17: signed in, "Copy view-only link" gives the Drive viewer link (/view/<fileId>). A separate signed-out
+ * viewer context opens it with the API key once the fake Drive file is link-shared and holds the latest autosave.
+ */
+async function prepareDriveView(ctx, url) {
+  await routeDrive(ctx);
+  await configureFakeGoogle(ctx);
+  const id = decodeURIComponent(new URL(url).pathname.split("/view/")[1] ?? "");
+  const f = activeDrive.files.get(id);
+  if (f && !f.permissions.some((x) => x.type === "anyone")) f.permissions.push({ id: "anyoneWithLink", type: "anyone", role: "reader" });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 15000) {
+    const local = await page.evaluate(() => localStorage.getItem("easel:document:v1"));
+    const remote = activeDrive.files.has(id) ? activeDrive.text(id) : "";
+    if (local && remote && JSON.parse(local).updatedAt === JSON.parse(remote).updatedAt) return;
+    await page.waitForTimeout(150);
+  }
+}
 
 // Batch 7T: imported Figma templates are served from a fixture built by the real converter (lib/figma/convert.ts) from a
 // synthetic Figma frame, so the run is hermetic whatever the importer has fetched so far (the real index is unit-tested).
@@ -245,9 +264,9 @@ const style = async (loc) =>
   loc.evaluate((n) => ({ left: parseFloat(n.style.left), top: parseFloat(n.style.top), width: parseFloat(n.style.width), transform: n.style.transform }));
 const box = (loc) => loc.boundingBox();
 
-await page.goto(BASE);
+await page.goto(`${BASE}/login`);
 await page.evaluate(() => localStorage.clear());
-await page.reload();
+await gotoSignedIn(page, `${BASE}/?view=editor`);
 await page.getByRole("banner").waitFor();
 await page.waitForTimeout(600);
 check("7T startup fetches neither the Templates index nor the 3D index", T7.hits.templates === 0 && T7.hits.packs === 0 && T7.hits.d3 === 0, JSON.stringify(T7.hits));
@@ -421,7 +440,7 @@ check("import JSON restores the design", (await els().count()) === 4 && (await p
 
 // 14. Autosave survives reload
 await page.waitForTimeout(900);
-await page.reload();
+await reloadSignedIn(page);
 await page.getByRole("banner").waitFor();
 check("autosave restores after reload", (await els().count()) === 4);
 
@@ -577,7 +596,7 @@ const filled = await els().first().evaluate(
 check("B8 brand colour applied to selection", filled);
 await page.getByRole("combobox", { name: "Brand heading font" }).selectOption("Playfair Display");
 await page.waitForTimeout(900);
-await page.reload();
+await reloadSignedIn(page);
 await page.getByRole("banner").waitFor();
 await page.getByRole("tab", { name: "Brand" }).click();
 check(
@@ -888,9 +907,10 @@ await page.keyboard.press("Escape");
 await page.getByRole("menuitem", { name: "Share" }).click();
 await shareDialog().getByRole("button", { name: "Copy view-only link" }).click();
 const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
-check("D8 view-only link copied", /\/view\?preview=1$/.test(copiedUrl), copiedUrl);
+check("D8 view-only link copied (Drive viewer link while signed in)", /\/view\/[A-Za-z0-9_-]+$/.test(copiedUrl), copiedUrl);
 await page.keyboard.press("Escape");
 const vctx = await browser.newContext({ viewport: { width: docSize.width + 120, height: docSize.height + 200 }, acceptDownloads: true });
+await prepareDriveView(vctx, copiedUrl);
 const view = await vctx.newPage();
 const verrors = [];
 view.on("pageerror", (e) => verrors.push(String(e)));
@@ -1238,7 +1258,7 @@ check("E10 Esc closes grid view", (await gv.count()) === 0 && (await page.locato
 
 // E11. View prefs persist across reload
 await page.waitForTimeout(800);
-await page.reload();
+await reloadSignedIn(page);
 await page.getByRole("banner").waitFor();
 check("E11 rulers/margins persist after reload", (await page.locator('[data-ruler="x"]').count()) === 1 && (await page.locator('[data-overlay="margins"]').count()) === 1);
 await page.screenshot({ path: join(OUT, "batch4a-editor.png") });
@@ -1431,6 +1451,7 @@ const vurl = await page.evaluate(() => navigator.clipboard.readText());
 await page.keyboard.press("Escape");
 const snap8 = await page.evaluate(() => localStorage.getItem("easel:preview:v1"));
 const vctx8 = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+await prepareDriveView(vctx8, vurl);
 const v8 = await vctx8.newPage();
 await v8.goto(BASE + "/view");
 await v8.evaluate((s) => localStorage.setItem("easel:preview:v1", s), snap8);
@@ -1553,6 +1574,7 @@ const vurl9 = await page.evaluate(() => navigator.clipboard.readText());
 await page.keyboard.press("Escape");
 const snap9 = await page.evaluate(() => localStorage.getItem("easel:preview:v1"));
 const vctx9 = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+await prepareDriveView(vctx9, vurl9);
 const v9 = await vctx9.newPage();
 await v9.goto(BASE + "/view");
 await v9.evaluate((s) => localStorage.setItem("easel:preview:v1", s), snap9);
@@ -1730,6 +1752,7 @@ await page.keyboard.press("Escape");
 const h_snap10 = await page.evaluate(() => localStorage.getItem("easel:preview:v1"));
 for (const reduced of [false, true]) {
   const vc = await browser.newContext({ viewport: { width: 1400, height: 1000 }, reducedMotion: reduced ? "reduce" : "no-preference" });
+  await prepareDriveView(vc, h_vurl);
   const v = await vc.newPage();
   await v.goto(BASE + "/view");
   await v.evaluate((s) => localStorage.setItem("easel:preview:v1", s), h_snap10);
@@ -1820,7 +1843,7 @@ const doc4d = {
 };
 await page.keyboard.press("Escape");
 await page.evaluate((d) => localStorage.setItem("easel:document:v1", JSON.stringify(d)), doc4d);
-await page.reload();
+await reloadSignedIn(page);
 await page.getByRole("banner").waitFor();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
@@ -2292,7 +2315,7 @@ check("N8 parent drill-downs show only their own recents (Graphics: stickers + g
   r8graphics[0] === "sticker:pop-heart" && r8graphics.includes("graphic:star-badge") && r8graphics.every((k) => /^(graphic|sticker|icon|iconify):/.test(k)) && !r8shapes.some((k) => /^(graphic|sticker):/.test(k)),
   `graphics=${r8graphics.join(",")} shapes=${r8shapes.join(",")}`);
 await page.waitForTimeout(800);
-await page.reload();
+await reloadSignedIn(page);
 await page.getByRole("banner").waitFor();
 await page.getByRole("tab", { name: "Elements" }).waitFor();
 if ((await page.getByRole("tabpanel", { name: "Elements" }).count()) === 0) await page.getByRole("tab", { name: "Elements" }).click();
@@ -2760,36 +2783,40 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const more = async (name) => {
     await projects().getByRole("menuitem", { name: `More options for ${name}`, exact: true }).click();
   };
-  const signInBtn = () => page.getByRole("menuitem", { name: "Sign in with Google" });
   const undoBtn = () => page.getByRole("menuitem", { name: "Undo" });
   // The fake account is test.user@example.com, so the Workspace domain hint is example.com.
   const withConfig = (ctx) => ctx.addInitScript(([clientId, apiKey]) => (window.__EASEL_GOOGLE__ = { clientId, apiKey, domain: "example.com" }), [FAKE_CLIENT_ID, FAKE_API_KEY]);
   await page.keyboard.press("Escape");
-
-  // R0. No OAuth client id: browser-only, nothing sent to Google.
-  check("R0 no client id: Sign in disabled, no request to Google", (await signInBtn().isDisabled()) && drive.calls.length === 0, `${drive.calls.length} calls`);
-  await openTab("Projects");
-  check("R0 Projects explains browser-only storage", (await projects().getByText(/isn.t set up for this site/).count()) === 1);
-
-  // R1. Configured, signed out.
-  await withConfig(page);
-  await page.reload();
-  await titleBox().waitFor();
-  check("R1 configured + signed out: Sign in enabled, saved in this browser", (await signInBtn().isEnabled()) && /Saved in this browser/.test(await statusText()), await statusText());
-  await openTab("Projects");
-  check(
-    "R1 Workspace domain is stated (Sign in tooltip and Projects)",
-    /with your @example\.com Google account/.test((await signInBtn().getAttribute("title")) ?? "") && (await projects().locator('[data-workspace-domain="example.com"]').count()) === 1,
-  );
-  await page.getByRole("menuitem", { name: "File" }).click();
-  check("R1 File menu offers Sign in to save to Google Drive", (await page.getByRole("menuitem", { name: "Sign in to save to Google Drive…" }).count()) === 1);
-  await page.keyboard.press("Escape");
-
-  // R2. Sign in: account badge, Easel Designs root, open design saved, no undo step, no top-bar shift, token in sessionStorage only.
+  // Batch 17: the sections above ran signed in to their own fake Drive; from here on, a fresh one.
   const titleRect0 = await titleBox().boundingBox();
-  const undo0 = await undoBtn().isDisabled();
+  await page.waitForTimeout(800); // browser autosave
+  activeDrive = drive;
+  await page.evaluate(() => localStorage.removeItem("easel:drive:binding:v1"));
+
+  // R0. No OAuth client id: Kanvas can't be opened at all (strict sign-in); nothing is sent to Google.
+  {
+    const c0 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await routeDrive(c0);
+    const p0 = await c0.newPage();
+    await p0.goto(`${BASE}/?view=editor`);
+    await p0.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+    await p0.locator("[data-login-diagnostics]").waitFor();
+    check("R0 no client id: / redirects to /login, Sign in disabled, no request to Google", (await p0.getByRole("button", { name: "Sign in with Google" }).isDisabled()) && (await p0.locator("#canvas, [data-element-id]").count()) === 0 && drive.calls.length === 0, `${drive.calls.length} calls`);
+    check("R0 /login explains the missing client id; no offline way in", /isn.t set up for this site/.test(await p0.locator("[data-login-diagnostics]").innerText()) && (await p0.getByRole("button", { name: /offline|guest/i }).count()) === 0);
+    await c0.close();
+  }
+
+  // R1. Configured, signed out: a reload drops the in-memory token, so the gate sends / to /login.
   const doc0 = await savedDoc();
-  await signInBtn().click();
+  await page.reload();
+  await page.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+  await page.getByRole("button", { name: "Sign in with Google" }).waitFor();
+  check("R1 signed out: / redirects to /login?next=/?view=editor; the editor is never rendered", new URL(page.url()).searchParams.get("next") === "/?view=editor" && (await page.locator("#canvas, [data-element-id]").count()) === 0, page.url());
+  check("R1 Workspace domain is stated on /login", (await page.locator('[data-login-domain="example.com"]').count()) === 1 && /@example\.com Google account/.test(await page.locator("section[aria-labelledby=login-title]").innerText()));
+  check("R1 /login offers no offline or guest way in", (await page.getByRole("button", { name: /offline|guest|browser only/i }).count()) === 0 && !/Continue offline/.test(await page.locator("main").innerText()));
+
+  // R2. Sign in (/login → editor): account badge, Easel Designs root, open design saved, no undo step, no top-bar shift, token in memory only.
+  await signInThroughLogin(page);
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   await waitFor(async () => (await syncState()) === "saved" && designs().length === 1);
   const rootId = drive.byRole("root")[0]?.id;
@@ -2798,7 +2825,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && d0.parents[0] === rootId && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
   // Batch 7E: the Drive thumbnail is a full-size JPEG (it was a 320 px PNG that Drive showed as a tiny image on white).
   check("R2 Drive file: validated design JSON, schemaVersion 1, JPEG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/jpeg;base64,\/9j\//.test(d0.thumbnailLink ?? ""));
-  check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) === undo0 && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
+  check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
   const st = await page.evaluate(() => ({ local: JSON.stringify(localStorage), session: JSON.stringify(sessionStorage) }));
   // Batch 8: the token is held in memory only (never sessionStorage / localStorage).
   check("R2 access token in memory only (never sessionStorage or localStorage)", !st.session.includes(FAKE_TOKEN) && !st.local.includes(FAKE_TOKEN));
@@ -2931,9 +2958,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await routeDrive(ctx2);
     await withConfig(ctx2);
     const p2 = await ctx2.newPage();
-    await p2.goto(BASE);
     const before2 = designs().length;
-    await p2.getByRole("menuitem", { name: "Sign in with Google" }).click();
+    await gotoSignedIn(p2, `${BASE}/?view=editor`);
     await p2.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
     const pulled = await (async () => {
       for (let i = 0; i < 60; i++) {
@@ -3022,22 +3048,25 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const r17bad = r17.filter(([, r]) => r.stage.moves > 1 || r.page.moves > 1 || r.top.moves || r.bottom.moves || r.stage.revisits || r.page.revisits);
   check("R17 Projects drawer open / switch: stage moves at most once, bars never move", r17bad.length === 0, r17bad.map(([n, r]) => `${n}:${JSON.stringify(r)}`).join(" "));
 
-  // R18. Sign out: revoked, session / binding / account hint gone, design kept in this browser.
+  // R18. Sign out: revoked; session / binding / account hint and the (Drive-saved) browser copy gone; / stays locked.
   await page.getByRole("menuitem", { name: /^Google account:/ }).click();
   await page.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
-  // Batch 8: sign-out lands on /login?signedOut=1 ("Signed out securely"); Continue offline returns to the design.
+  // Batch 8 / 17: sign-out lands on /login?signedOut=1 ("Signed out securely"); there is no offline way back in.
   await page.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
   await page.locator("[data-signed-out]").waitFor();
-  const out = await page.evaluate(() => ({ s: sessionStorage.getItem("easel:drive:session:v1"), store: JSON.stringify({ ...sessionStorage, ...localStorage }), b: localStorage.getItem("easel:drive:binding:v1"), a: localStorage.getItem("easel:drive:account:v1"), revoked: window.__FAKE_GIS__.revoked }));
+  const out = await page.evaluate(() => ({ s: sessionStorage.getItem("easel:drive:session:v1"), store: JSON.stringify({ ...sessionStorage, ...localStorage }), b: localStorage.getItem("easel:drive:binding:v1"), a: localStorage.getItem("easel:drive:account:v1"), d: localStorage.getItem("easel:document:v1"), revoked: window.__FAKE_GIS__.revoked, url: location.href }));
   const banner = await page.locator("[data-signed-out]").innerText();
-  await page.getByRole("button", { name: "Continue offline (browser only)" }).click();
-  await page.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
-  await signInBtn().waitFor();
+  await page.goto(`${BASE}/?view=editor`);
+  await page.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+  const locked = (await page.locator("#canvas, [data-element-id]").count()) === 0;
   check(
-    "R18 sign out: token revoked; session, binding and account hint cleared; /login?signedOut=1 says so; design kept locally",
-    !out.s && !out.store.includes("renewed-token") && !out.b && !out.a && out.revoked.includes("renewed-token") && /Signed out securely/.test(banner) && (await savedDoc()).title === "Expired edit" && /Saved in this browser/.test(await statusText()),
-    JSON.stringify({ s: out.s, b: out.b, a: out.a, revoked: out.revoked, banner, status: await statusText() }),
+    "R18 sign out: token revoked; session, binding, account hint and the Drive-saved browser copy cleared; /login?signedOut=1 says so; / stays locked",
+    !out.s && !out.store.includes("renewed-token") && !out.b && !out.a && !out.d && !/unsaved=1/.test(out.url) && out.revoked.includes("renewed-token") && /Signed out securely/.test(banner) && locked,
+    JSON.stringify({ s: out.s, b: out.b, a: out.a, d: !!out.d, revoked: out.revoked, banner, url: out.url }),
   );
+  // Sign in again (the account chooser: the remembered account was forgotten at sign-out).
+  await signInThroughLogin(page);
+  await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
 
   // ================= Batch 5B: no dev badge, Home dashboard, account popover, element context menu =================
   const home = () => page.locator("[data-home]");
@@ -3100,20 +3129,22 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const rail = page.getByRole("navigation", { name: "Main menu" });
   check(
     "S1 Home: left rail, pastel hero, search, quick-create strip; editor inert underneath",
-    (await page.getByRole("heading", { name: "What will you design today?" }).count()) === 1 &&
+    (await page.getByRole("heading", { name: /^What will you design today(, Test)?\?$/ }).count()) === 1 && // signed in: greets by first name
       (await page.getByRole("searchbox", { name: "Search your designs and templates" }).count()) === 1 &&
-      (await rail.getByRole("button").allInnerTexts()).map((t) => t.trim()).filter(Boolean).join(",") === "Create,Home,Projects,Templates,Brand" &&
-      (await rail.getByRole("button", { name: "Account" }).count()) === 1 &&
+      // Batch 17: always signed in here, so the Account button shows the user's initials (not part of the labels).
+      (await rail.getByRole("button").evaluateAll((ns) => ns.filter((n) => !/^Account/.test(n.getAttribute("aria-label") ?? "")).map((n) => n.innerText.trim()).filter(Boolean).join(","))) === "Create,Home,Projects,Templates,Brand" &&
+      (await rail.getByRole("button", { name: /^Account: Test User$/ }).count()) === 1 &&
       (await page.getByRole("region", { name: "Quick create" }).locator("[data-quick-create]").count()) === 7 &&
       (await page.locator("[inert]").count()) === 1 &&
       /gradient/.test(await page.locator("section[aria-labelledby=home-hero]").evaluate((n) => getComputedStyle(n).backgroundImage)),
   );
 
-  // S2. Signed out: Continue designing falls back to the design in this browser, with the reason.
+  // S2. Batch 17: Home is signed in only: Continue designing comes from Drive (the design edited before sign-out included).
   const contSec = () => page.locator("section[aria-labelledby=home-continue]");
+  await waitFor(async () => (await contSec().getAttribute("data-designs-source")) === "drive" && (await card("Expired edit").count()) === 1, 10000);
   check(
-    "S2 signed out: Continue designing shows this browser's design and says why",
-    (await contSec().getAttribute("data-designs-source")) === "browser" && /Sign in with Google/.test(await page.locator("[data-home-notice]").innerText()) && (await card("Expired edit").count()) === 1,
+    "S2 signed in: Continue designing lists the Drive designs (no browser-only fallback, no sign-in notice)",
+    (await contSec().getAttribute("data-designs-source")) === "drive" && !/Sign in with Google/.test((await page.locator("[data-home-notice]").allInnerTexts()).join(" ")) && (await card("Expired edit").count()) === 1,
   );
 
   // S3. Live search over designs and templates.
@@ -3137,24 +3168,26 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   check("S4 Templates mode lists every template; categories filter", allT === 10 && resumes >= 1 && resumes < allT && (await page.getByRole("region", { name: "Quick create" }).count()) === 0, `${resumes}/${allT}`);
   await page.getByRole("group", { name: "Search in" }).getByRole("button", { name: "Home" }).click();
 
-  // S5. Account popover signed out → sign in from Home; Continue designing goes live from Drive.
-  await rail.getByRole("button", { name: "Account" }).click();
+  // S5. Account popover (Batch 17: always signed in here); Continue designing lists Drive designs, newest first.
+  await rail.getByRole("button", { name: "Account: Test User" }).click();
   check(
-    "S5 account popover signed out: status, Copy email disabled, Sign in offered",
-    /Signed out/.test(await acct().locator("[data-drive-sync]").innerText()) && (await acct().getByRole("button", { name: "Copy email" }).isDisabled()) && (await acct().getByRole("button", { name: "Copy view-only link" }).isDisabled()),
+    "S5 account popover signed in: Drive status, Copy email enabled, no Sign in offered",
+    /Easel Designs\/ ready/.test(await acct().locator("[data-drive-sync]").innerText()) && (await acct().getByRole("button", { name: "Copy email" }).isEnabled()) && (await acct().getByRole("button", { name: "Sign in with Google" }).count()) === 0,
   );
-  await acct().getByRole("button", { name: "Sign in with Google" }).click();
-  await waitFor(async () => (await contSec().getAttribute("data-designs-source")) === "drive", 10000);
-  // Signing in again saves the open design as a new Drive file (R18 forgot the old binding): find it through the binding.
+  await page.keyboard.press("Escape");
   const boundId = () => page.evaluate(() => JSON.parse(localStorage.getItem("easel:drive:binding:v1") ?? "null")?.fileId ?? null);
-  await waitFor(async () => !!(await boundId()));
-  const expiredFile = drive.files.get(await boundId());
+  const expiredFile = designs().find((f) => f.name === "Expired edit");
   const firstCard = () => home().locator("[data-design-card]").first().getAttribute("data-design-card");
   check(
     "S5 signed in: Continue designing lists Drive designs (Easel Designs/), newest first",
     !!expiredFile && (await waitFor(async () => (await firstCard()) === expiredFile.id && (await home().locator('[data-design-card="local"]').count()) === 0)) && (await home().locator("[data-design-card]").count()) === designs().length,
     `${await firstCard()} / ${expiredFile?.id}`,
   );
+  // Open it (the account popover's view-only link is for the open design).
+  await card("Expired edit").click();
+  await home().waitFor({ state: "detached" });
+  await waitFor(async () => (await titleBox().inputValue()) === "Expired edit" && (await boundId()) === expiredFile.id);
+  await goHomeNow();
 
   // S6. Account popover signed in: who, sync state, Copy email / Copy view-only link with toasts.
   await rail.getByRole("button", { name: "Account: Test User" }).click();
@@ -3228,17 +3261,15 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // S12. Batch 8: the token lives in memory only, so a reload asks for one Reconnect click (no account chooser:
   // the remembered account is pre-selected); ?view=editor keeps the direct editor route.
   await page.reload();
-  const reconnectBtn = page.getByRole("menuitem", { name: /^Reconnect Google Drive/ });
-  await reconnectBtn.waitFor({ timeout: 10000 });
+  await page.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+  await page.getByRole("button", { name: "Sign in with Google" }).waitFor();
   const reqs0 = await page.evaluate(() => window.__FAKE_GIS__?.requests ?? 0);
-  await reconnectBtn.click();
+  await signInThroughLogin(page);
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   const gisAfter = await page.evaluate(() => ({ prompt: window.__FAKE_GIS__?.lastPrompt, hint: window.__FAKE_GIS__?.lastLoginHint, requests: window.__FAKE_GIS__?.requests }));
   const stS12 = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
-  check("S12 reload: no token survives it; one Reconnect click (remembered account, no chooser) restores Drive", gisAfter.prompt === "" && gisAfter.hint === "test.user@example.com" && gisAfter.requests === (reqs0 || 0) + 1 && !stS12.includes(FAKE_TOKEN), JSON.stringify(gisAfter));
-  await page.goto(`${BASE}/?view=editor`);
-  await reconnectBtn.waitFor({ timeout: 10000 });
-  await reconnectBtn.click();
+  check("S12 reload: no token survives it; one Sign in click on /login (remembered account, no chooser) restores Drive", gisAfter.prompt === "" && gisAfter.hint === "test.user@example.com" && gisAfter.requests === (reqs0 || 0) + 1 && !stS12.includes(FAKE_TOKEN), JSON.stringify(gisAfter));
+  await gotoSignedIn(page, `${BASE}/?view=editor`);
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   await page.waitForTimeout(600);
   check("S12 ?view=editor stays in the editor", (await home().count()) === 0 && (await titleBox().inputValue()) === "Home Post", `${await home().count()} / ${await titleBox().inputValue()}`);
@@ -4123,7 +4154,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // Fresh page with Pixabay "configured" (mocked) and the BG Remover stand-in.
   pxMock.configured = true;
-  await page.reload();
+  await reloadSignedIn(page);
   await page.getByRole("banner").waitFor();
   await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
   await page.getByRole("button", { name: "Add page" }).click();
@@ -4737,17 +4768,17 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const signInGoogle = page.getByRole("button", { name: "Sign in with Google" });
   await signInGoogle.waitFor();
   const origin = await page.locator("[data-login-origin]").count() ? await page.locator("[data-login-origin]").innerText() : await page.evaluate(() => location.origin);
-  const offlineBtn = (await page.getByRole("button", { name: "Continue offline (browser only)" }).count()) === 1;
+  // Batch 17: no offline / guest way in.
+  const offlineBtn = (await page.getByRole("button", { name: /offline|guest|browser only/i }).count()) === 0;
   await page.evaluate(() => Object.assign((window.__FAKE_GIS__ = window.__FAKE_GIS__ || { revoked: [], requests: 0 }), { deny: false, token: "renewed-token" }));
   await signInGoogle.click();
   await page.waitForURL((u) => u.pathname === "/" && u.host === new URL(BASE).host, { timeout: 15000 });
   // A signed-in landing opens Home (Batch 5B); either view proves the session is live.
   await page.getByRole("menuitem", { name: "Google account: Test User" }).or(home()).first().waitFor({ timeout: 15000 });
   const gis8 = await page.evaluate(() => ({ hd: window.__FAKE_GIS__.lastHd, store: JSON.stringify({ ...localStorage, ...sessionStorage }), url: location.href }));
-  check("8-1 /login: diagnostics show the origin; Sign in with Google (hd) → open redirect blocked (lands on /); Continue offline offered; token never stored", origin.includes(new URL(BASE).host) && offlineBtn && gis8.hd === "example.com" && !gis8.store.includes("renewed-token") && !gis8.url.includes("evil"), JSON.stringify({ origin, hd: gis8.hd, url: gis8.url }));
+  check("8-1 /login: diagnostics show the origin; Sign in with Google (hd) → open redirect blocked (lands on /); no offline way in; token never stored", origin.includes(new URL(BASE).host) && offlineBtn && gis8.hd === "example.com" && !gis8.store.includes("renewed-token") && !gis8.url.includes("evil"), JSON.stringify({ origin, hd: gis8.hd, url: gis8.url }));
   if (await home().count()) {
-    await page.goto(`${BASE}/?view=editor`);
-    await page.getByRole("menuitem", { name: /^Reconnect Google Drive/ }).click();
+    await gotoSignedIn(page, `${BASE}/?view=editor`);
     await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   }
 
@@ -4898,8 +4929,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await takeCsp();
   check("8-13 Sign out → /login?signedOut=1 'Signed out securely', token revoked, nothing stored", /Signed out securely/.test(so) && rev.includes("renewed-token") && !left.includes("renewed-token"), JSON.stringify({ so, rev }));
   check("8-14 0 Content-Security-Policy violations (GIS, Google Fonts, Iconify, API routes, workers)", csp.length === 0, csp.slice(0, 4).join(" | "));
-  await page.getByRole("button", { name: "Continue offline (browser only)" }).click();
-  await page.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
+  // Batch 17: no offline way back in: sign in again for the next sections.
+  await gotoSignedIn(page, `${BASE}/?view=editor`);
 }
 
 // ================= Batch 9 (B9-TOOLS-T1): Tools panel groups, Tier-2 honesty, on-device Auto Focus / Face Retouch / Upscale / Magic Eraser / Magic Grab / Grab Text =================
@@ -4919,7 +4950,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const takeCsp9 = async () => csp9.push(...(await page.evaluate(() => window.__csp?.splice(0) ?? []).catch(() => [])));
   await takeCsp9();
   csp9.length = 0;
-  if (!/view=editor/.test(page.url())) await page.goto(`${BASE}/?view=editor`);
+  if (!/view=editor/.test(page.url())) await gotoSignedIn(page, `${BASE}/?view=editor`);
   await page.getByRole("button", { name: "Add page" }).waitFor({ timeout: 15000 });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add page" }).click();
@@ -5043,7 +5074,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // B9-3. Tier-2 info sheet: honest badge, zero network calls (lazy JS chunk aside).
   const net = [];
-  const onReq = (r) => !/\/_next\/static\//.test(r.url()) && !r.url().startsWith("data:") && !r.url().startsWith("blob:") && net.push(r.url());
+  // Batch 17: the editor is always signed in, so the open design's Drive autosave (fake Drive) is not a tool call.
+  const onReq = (r) => !/\/_next\/static\//.test(r.url()) && !r.url().startsWith("data:") && !r.url().startsWith("blob:") && !/^https:\/\/www\.googleapis\.com\/(upload\/)?drive\/v3\//.test(r.url()) && net.push(r.url());
   page.on("request", onReq);
   for (const t of ["Magic Edit", "Image to Video", "BG Generator", "Magic Expand", "Magic Layers"]) {
     await tile(t).click();
@@ -5329,7 +5361,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const takeCsp10 = async () => csp10.push(...(await page.evaluate(() => window.__csp?.splice(0) ?? []).catch(() => [])));
   await takeCsp10();
   csp10.length = 0;
-  if (!/view=editor/.test(page.url())) await page.goto(`${BASE}/?view=editor`);
+  if (!/view=editor/.test(page.url())) await gotoSignedIn(page, `${BASE}/?view=editor`);
   await page.getByRole("button", { name: "Add page" }).waitFor({ timeout: 15000 });
   await page.keyboard.press("Escape");
   page.once("dialog", (d) => d.accept().catch(() => {}));
@@ -5709,6 +5741,9 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 // (88 MB model download on a cold cache). Proves the same-origin /ort/ runtime needs no blob: script / eval.
 {
   const ctx14 = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  activeDrive.addToken(FAKE_TOKEN); // R16 revoked it on purpose; a new browser signs in with a fresh grant
+  await routeDrive(ctx14);
+  await configureFakeGoogle(ctx14);
   await ctx14.addInitScript(() => {
     window.__csp14 = [];
     document.addEventListener("securitypolicyviolation", (e) => window.__csp14.push(`${e.violatedDirective} ${e.blockedURI} @ ${e.sourceFile}:${e.lineNumber}:${e.columnNumber}`));
@@ -5729,7 +5764,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     }
     return false;
   };
-  await p14.goto(BASE + "/", { waitUntil: "networkidle" });
+  await gotoSignedIn(p14, `${BASE}/?view=editor`);
+  await p14.waitForLoadState("networkidle");
   await p14.keyboard.press("Escape");
   // An opaque photo-like fixture: shaded background, red disc + stem as the subject.
   const photo14 = join(OUT, "b14-photo.png");
@@ -5865,7 +5901,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await gate14; // hold the "loading" state until the busy box is measured
     await route.fulfill({ status: 503, body: "" });
   });
-  await p14b.goto(BASE + "/", { waitUntil: "networkidle" });
+  await gotoSignedIn(p14b, `${BASE}/?view=editor`);
+  await p14b.waitForLoadState("networkidle");
   await p14b.keyboard.press("Escape");
   {
     const t = p14b.getByRole("tab", { name: "Uploads" });
@@ -6136,6 +6173,106 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   await takeCsp15();
   check("B15-7 0 CSP violations across the studio library (lazy chunks, data: SVG art, 3D, charts, sheets, forms, exports)", csp15.length === 0, csp15.slice(0, 4).join(" | "));
+}
+
+// ================= Batch 17 (B17-STRICT-AUTH-GIS-REDTEAM-HARDENING): strict sign-in gate, GIS popup on the click's tick, offline =================
+// Own context, signed out, Google routed to the fake (the fake GIS records the click's user activation in real Chrome).
+{
+  const c17 = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  activeDrive.addToken(FAKE_TOKEN); // R16 revoked it on purpose; a new browser signs in with a fresh grant
+  await routeDrive(c17);
+  await configureFakeGoogle(c17);
+  const p17 = await c17.newPage();
+  const err17 = [];
+  p17.on("pageerror", (e) => err17.push(String(e)));
+  p17.on("console", (m) => m.type() === "error" && !(/Failed to load resource/.test(m.text()) && /googleapis\.com/.test(m.location()?.url ?? "")) && err17.push(m.text()));
+  await p17.addInitScript(() => {
+    window.__csp17 = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__csp17.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+
+  // B17-1. Unauthenticated / : the server HTML is a neutral shell; the browser lands on /login?next=… and never renders the editor.
+  const html17 = await (await p17.request.get(`${BASE}/?view=editor`)).text();
+  const ssrShell = html17.includes("data-auth-gate") && !/Design title|data-element-id|id="canvas"/.test(html17);
+  const seenEditor = [];
+  p17.on("framenavigated", async (f) => f === p17.mainFrame() && seenEditor.push(await p17.locator("#canvas").count().catch(() => 0)));
+  await p17.goto(`${BASE}/?view=editor`);
+  await p17.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+  await p17.getByRole("button", { name: "Sign in with Google" }).waitFor();
+  check("B17-1 unauthenticated /?view=editor: neutral SSR shell, router.replace to /login?next=%2F%3Fview%3Deditor, editor never rendered",
+    ssrShell && new URL(p17.url()).search === "?next=%2F%3Fview%3Deditor" && (await p17.locator("#canvas, [data-element-id]").count()) === 0 && seenEditor.every((n) => n === 0), p17.url());
+  for (const q of ["/?offline=1", "/?guest=1&view=editor"]) {
+    await p17.goto(BASE + q);
+    await p17.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+  }
+  check("B17-2 no bypass: ?offline=1 / ?guest=1 still land on /login", (await p17.locator("#canvas").count()) === 0 && new URL(p17.url()).pathname === "/login");
+  await p17.goto(`${BASE}/?view=editor`);
+  await p17.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+
+  // B17-3. /login: the Kanvas logo (no purple E badge), no offline button.
+  const logo = p17.locator("img[data-login-logo]");
+  await logo.waitFor();
+  const logoOk = await logo.evaluate((n) => n.complete && n.naturalWidth > 0 && n.getAttribute("src") === "/brand/kanvas-logo.png");
+  check("B17-3 /login shows /brand/kanvas-logo.png (no 'E' badge) and no offline / guest button",
+    logoOk && (await p17.locator("main span", { hasText: /^E$/ }).count()) === 0 && (await p17.getByRole("button", { name: /offline|guest|browser only/i }).count()) === 0);
+
+  // B17-4. Offline: exact banner, Sign in disabled until the browser is back online.
+  const btn17 = p17.getByRole("button", { name: "Sign in with Google" });
+  await p17.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 15000 });
+  await c17.setOffline(true);
+  await p17.locator("[data-login-offline]").waitFor();
+  const banner17 = await p17.locator("[data-login-offline]").innerText();
+  const disabledOffline = await btn17.isDisabled();
+  await c17.setOffline(false);
+  await p17.locator("[data-login-offline]").waitFor({ state: "detached" });
+  await p17.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 15000 });
+  check("B17-4 offline: exact banner, Sign in disabled; enabled again on the 'online' event",
+    banner17.trim() === "You're offline. Connect to the internet and sign in with your @kahanievents.in account to open Kanvas." && disabledOffline && (await btn17.isEnabled()), banner17);
+
+  // B17-5. The click reaches requestAccessToken while the click's user activation is live (a real popup opens),
+  // then router.replace(next): same document (SPA), no token anywhere but memory.
+  await p17.evaluate(() => {
+    window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [], requests: 0 }, { probePopup: true });
+    window.__spaMarker = "same-document";
+  });
+  await btn17.click();
+  await p17.waitForURL((u) => u.pathname === "/" && u.search === "?view=editor", { timeout: 15000 });
+  await p17.getByRole("menuitem", { name: "Google account: Test User" }).waitFor({ timeout: 15000 });
+  const g17 = await p17.evaluate(() => ({ act: window.__FAKE_GIS__.activation, popup: window.__FAKE_GIS__.popupOpened, spa: window.__spaMarker, scope: null, store: JSON.stringify({ ...localStorage, ...sessionStorage }) + document.cookie + window.name + location.href }));
+  check("B17-5 Sign in: requestAccessToken runs with the click's user activation (popup opens, not blocked); router.replace(next) in the same document",
+    g17.act === true && g17.popup === true && g17.spa === "same-document", JSON.stringify({ act: g17.act, popup: g17.popup, spa: g17.spa }));
+  check("B17-6 token never in localStorage / sessionStorage / cookies / window.name / URL", !g17.store.includes(FAKE_TOKEN) && !g17.store.includes("renewed-token"));
+
+  // B17-7. Sign out, then Back / Forward never show the editor again; / stays locked.
+  await p17.goto(`${BASE}/?view=editor`);
+  await signInThroughLogin(p17);
+  await p17.getByRole("menuitem", { name: "Google account: Test User" }).click();
+  await p17.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+  await p17.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
+  const revoked17 = await p17.evaluate(() => window.__FAKE_GIS__?.revoked ?? []);
+  const shown = [];
+  for (const step of ["back", "forward", "back"]) {
+    await (step === "back" ? p17.goBack() : p17.goForward()).catch(() => null);
+    await p17.waitForTimeout(700);
+    shown.push(await p17.locator("#canvas").count().catch(() => 0));
+  }
+  await p17.goto(`${BASE}/?view=editor`);
+  await p17.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+  check("B17-7 Sign out revokes the token; Back / Forward / reopening / never show the editor", revoked17.length > 0 && shown.every((n) => n === 0) && (await p17.locator("#canvas").count()) === 0, JSON.stringify({ revoked: revoked17.length, shown }));
+
+  // B17-8. Open redirect: hostile ?next= values land on / (after sign-in) or are dropped.
+  const bad17 = [];
+  for (const n of ["//evil.example", "/\\evil.example", "https://evil.example", "javascript:alert(1)"]) {
+    await p17.goto(`${BASE}/login?next=${encodeURIComponent(n)}`);
+    await signInThroughLogin(p17);
+    const u = new URL(p17.url());
+    if (u.host !== new URL(BASE).host || u.pathname !== "/") bad17.push(`${n} -> ${p17.url()}`);
+  }
+  check("B17-8 open redirect: //host, /\\host, https://host, javascript: next values all land on /", bad17.length === 0, bad17.join(" | "));
+
+  const csp17 = await p17.evaluate(() => window.__csp17 ?? []).catch(() => []);
+  check("B17-9 0 console / page errors and 0 CSP violations on the gate, /login, offline and sign-in flows", err17.length === 0 && csp17.length === 0, [...err17, ...csp17].slice(0, 3).join(" | "));
+  await c17.close();
 }
 
 {

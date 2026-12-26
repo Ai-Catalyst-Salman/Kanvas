@@ -1,4 +1,5 @@
-import { DRIVE_SCOPE, GIS_SCRIPT_URL } from "./config";
+import { DRIVE_SCOPE, GIS_SCRIPT_URL, OAUTH_SCOPES, USERINFO_URL, type UserInfo } from "./config";
+import { clearSession, type DriveSession } from "./session";
 
 /**
  * Batch 5: Google Identity Services (OAuth 2.0 token model) with the
@@ -14,17 +15,8 @@ import { DRIVE_SCOPE, GIS_SCRIPT_URL } from "./config";
  * - Sign out revokes the token with Google and clears both.
  */
 
-export const SESSION_KEY = "easel:drive:session:v1";
+export { SESSION_KEY, EXPIRY_MARGIN_MS, readSession, saveSession, clearSession, type DriveSession } from "./session";
 export const ACCOUNT_KEY = "easel:drive:account:v1";
-/** Treat tokens as expired this long before Google does. */
-export const EXPIRY_MARGIN_MS = 60_000;
-
-export interface DriveSession {
-  accessToken: string;
-  /** Epoch ms. */
-  expiresAt: number;
-  scope: string;
-}
 
 export interface AccountHint {
   email: string;
@@ -145,17 +137,37 @@ export function sessionFromResponse(r: TokenResponse, now = Date.now(), gis?: Go
   return { accessToken: r.access_token, expiresAt: now + seconds * 1000, scope };
 }
 
+/** Batch 17: the GIS OAuth API if its script has already loaded (synchronous: no await on the click path). */
+export function gisReady(): GoogleOAuth2 | null {
+  return typeof window === "undefined" ? null : (window.google?.accounts?.oauth2 ?? null);
+}
+
 /**
  * Ask GIS for an access token. `prompt: ""` reuses an existing grant (the
  * popup closes by itself); "consent" / "select_account" force the chooser.
+ *
+ * Batch 17 (root fix for "[GSI_LOGGER] Failed to open popup window"): this is
+ * NOT async. `initTokenClient` + `requestAccessToken` (which opens the popup
+ * with `window.open`) run synchronously, on the same tick as the click that
+ * called it, so the browser's transient user activation is still there. The
+ * GIS script is preloaded by /login; when it isn't ready the call fails
+ * cleanly ("unavailable") instead of loading it and firing a popup after an
+ * await that the browser blocks.
  */
-export async function requestToken(clientId: string | null, o: { prompt?: "" | "consent" | "select_account"; hint?: string; domain?: string | null } = {}): Promise<DriveSession> {
-  if (!clientId) throw new AuthError("unconfigured", "Missing client id");
-  const gis = await loadGis();
-  return new Promise<DriveSession>((resolve, reject) => {
+export function requestToken(clientId: string | null, o: { prompt?: "" | "consent" | "select_account"; hint?: string; domain?: string | null } = {}): Promise<DriveSession> {
+  if (!clientId) return Promise.reject(new AuthError("unconfigured", "Missing client id"));
+  const gis = gisReady();
+  if (!gis) return Promise.reject(new AuthError("unavailable", "Google sign-in is still loading."));
+  let resolve!: (s: DriveSession) => void;
+  let reject!: (e: unknown) => void;
+  const p = new Promise<DriveSession>((a, b) => {
+    resolve = a;
+    reject = b;
+  });
+  try {
     const client = gis.initTokenClient({
       client_id: clientId,
-      scope: DRIVE_SCOPE,
+      scope: OAUTH_SCOPES,
       login_hint: o.hint,
       hd: o.domain ?? undefined,
       callback: (r) => {
@@ -168,7 +180,22 @@ export async function requestToken(clientId: string | null, o: { prompt?: "" | "
       error_callback: (e) => reject(new AuthError(e?.type === "popup_failed_to_open" ? "popup_blocked" : e?.type === "popup_closed" ? "popup_closed" : "unavailable", e?.message || "Sign-in failed")),
     });
     client.requestAccessToken({ prompt: o.prompt ?? "", login_hint: o.hint });
-  });
+  } catch {
+    reject(new AuthError("unavailable", "Google sign-in could not start."));
+  }
+  return p;
+}
+
+/** Batch 17: Google's view of the signed-in identity (token in the Authorization header, never in a URL). */
+export async function fetchUserInfo(token: string, f: typeof fetch = fetch): Promise<UserInfo | null> {
+  try {
+    const res = await f(USERINFO_URL, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    if (!res.ok) return null;
+    const j = (await res.json()) as unknown;
+    return j && typeof j === "object" ? (j as UserInfo) : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------- storage
@@ -180,35 +207,6 @@ const store = (kind: "session" | "local"): Storage | null => {
     return null;
   }
 };
-
-/** Batch 8: the one place the token is held (memory only). */
-let memSession: DriveSession | null = null;
-
-/** Remove a token an older build left in sessionStorage. */
-function dropLegacyStoredToken() {
-  try {
-    store("session")?.removeItem(SESSION_KEY);
-  } catch {
-    /* storage unavailable */
-  }
-}
-dropLegacyStoredToken();
-
-/** The in-memory session if it is still valid (with the safety margin). */
-export function readSession(now = Date.now()): DriveSession | null {
-  const s = memSession;
-  if (!s || typeof s.accessToken !== "string" || typeof s.expiresAt !== "number") return null;
-  return s.expiresAt - EXPIRY_MARGIN_MS > now ? s : null;
-}
-
-export function saveSession(s: DriveSession) {
-  memSession = { accessToken: s.accessToken, expiresAt: s.expiresAt, scope: s.scope };
-}
-
-export function clearSession() {
-  memSession = null;
-  dropLegacyStoredToken();
-}
 
 export function readAccountHint(): AccountHint | null {
   try {

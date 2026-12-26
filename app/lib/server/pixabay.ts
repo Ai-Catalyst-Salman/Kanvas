@@ -361,6 +361,12 @@ const noStoreJson = (status: number, body: Record<string, unknown>, extra: Recor
  * -> 429 + Retry-After, too many upstream requests in flight -> 503 +
  * Retry-After, and any unexpected throw -> a minimal 500 JSON (no stack, no path).
  */
+/** Batch 17: a browser request started by another site (absent header = not a browser fetch; still rate limited). */
+export function crossSite(headers: Headers): boolean {
+  const site = headers.get("sec-fetch-site");
+  return site !== null && site !== "same-origin" && site !== "none";
+}
+
 export async function guardStockRequest(
   request: Request,
   limiter: RateLimiter,
@@ -368,6 +374,8 @@ export async function guardStockRequest(
   handler: (searchParams: URLSearchParams) => Promise<Response>,
 ): Promise<Response> {
   if (queryTooLong(request.url)) return noStoreJson(414, { error: "query_too_long" });
+  // Batch 17: only Kanvas's own pages call these (browsers send Sec-Fetch-Site); other sites can't spend the quota.
+  if (crossSite(request.headers)) return noStoreJson(403, { error: "cross_site" });
   const limited = rateLimited(limiter, clientKey(request.headers));
   if (limited) return noStoreJson(limited.status, limited.body, limited.headers);
   const release = inFlight.acquire();
