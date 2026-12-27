@@ -12,6 +12,8 @@ const OUT = join(process.cwd(), ".smoke");
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
+/** Batch 19: the account card's "Sign out" asks "Sign out of Kanvas?" first; confirm it. */
+const confirmSignOut = (pg) => pg.getByRole("dialog", { name: "Sign out of Kanvas?" }).getByRole("button", { name: "Sign out" }).click();
 const check = (name, ok, detail = "") => {
   results.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
@@ -3010,8 +3012,9 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await sh.getByRole("combobox", { name: "General access" }).selectOption("restricted");
     await waitFor(() => !drive.files.get(fileId).permissions.some((p) => p.type === "anyone"));
     await vp.reload();
-    await vp.getByText(/isn.t shared with you/).waitFor();
-    check("R14 restricted design: clear message, no crash", vErr.length === 0, vErr.join(" | "));
+    // Batch 19: not public any more → the sign-in card (Sign in with Google + same-tab fallback), not a dead end.
+    await vp.getByRole("heading", { name: "Sign in to view this shared design" }).waitFor();
+    check("R14 restricted design: sign-in card with Sign in with Google + in-tab fallback, no crash", vErr.length === 0 && (await vp.getByRole("button", { name: "Sign in with Google" }).count()) === 1 && (await vp.getByRole("button", { name: /Sign in in this tab/ }).count()) === 1, vErr.join(" | "));
     await vctx.close();
   }
   await page.keyboard.press("Escape");
@@ -3051,6 +3054,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // R18. Sign out: revoked; session / binding / account hint and the (Drive-saved) browser copy gone; / stays locked.
   await page.getByRole("menuitem", { name: /^Google account:/ }).click();
   await page.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+  await confirmSignOut(page);
   // Batch 8 / 17: sign-out lands on /login?signedOut=1 ("Signed out securely"); there is no offline way back in.
   await page.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
   await page.locator("[data-signed-out]").waitFor();
@@ -4922,6 +4926,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // 8-13. Sign out → /login?signedOut=1 "Signed out securely"; token revoked and wiped; CSP violations: none.
   await page.getByRole("menuitem", { name: /^Google account:/ }).click();
   await page.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+  await confirmSignOut(page);
   await page.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
   const so = await page.locator("[data-signed-out]").innerText();
   const left = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
@@ -6248,6 +6253,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await signInThroughLogin(p17);
   await p17.getByRole("menuitem", { name: "Google account: Test User" }).click();
   await p17.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+  await confirmSignOut(p17);
   await p17.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
   const revoked17 = await p17.evaluate(() => window.__FAKE_GIS__?.revoked ?? []);
   const shown = [];
@@ -6422,6 +6428,235 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     JSON.stringify(vp18.map((v) => [v.w, v.ed, v.open, v.share])),
   );
   check("B18-8 0 console / page errors and 0 CSP violations across the redirect, CSRF and small-viewport flows", err18.length === 0 && csp18.length === 0, [...err18, ...csp18].slice(0, 3).join(" | "));
+}
+
+// ================= Batch 19 (B19-SHARING-END-TO-END-HISTORY-GUARD-SIGNOUT-CONFIRM): /view sharing, Back/Forward lock, sign-out confirmation =================
+// The public share proxy's upstream (Google Drive's download endpoint) is the harness preload scripts/fake-share-upstream.mjs
+// in the server process: fixtures in KANVAS_FAKE_SHARE_FIXTURES, every upstream request logged to KANVAS_FAKE_SHARE_LOG.
+{
+  const FX = process.env.KANVAS_FAKE_SHARE_FIXTURES;
+  const FXLOG = process.env.KANVAS_FAKE_SHARE_LOG;
+  const err19 = [];
+  const csp19 = [];
+  const MIS = { displayName: "MIS", emailAddress: "mis@kahanievents.in" };
+  const drive19 = createFakeDrive({ user: MIS });
+  const docJson = (title, pages = 3) => {
+    const pg = (i) => ({ id: `b19p${i}`, title: `Page ${i}`, background: i % 2 ? "#1e1b4b" : "#fef3c7", notes: "", elements: [], guides: [] });
+    return JSON.stringify({ schemaVersion: 1, id: "doc_b19", title, size: { width: 1920, height: 1080 }, pages: Array.from({ length: pages }, (_, i) => pg(i + 1)), createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z" });
+  };
+  const writeFx = (o) => FX && writeFileSync(FX, JSON.stringify(o));
+  const upstreamLog = () => (FXLOG ? readFileSync(FXLOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  check("B19-0 harness: the share proxy's Google upstream is faked locally (fake-share-upstream preload)", !!FX && !!FXLOG, "start the server with NODE_OPTIONS=--import=…/scripts/fake-share-upstream.mjs");
+  const pubId = "PUBb19_deck_link_0001";
+  const ownerOnly = drive19.addForeignFile({ name: "Owner only", content: docJson("Owner only"), shares: [] });
+  const asView = drive19.addForeignFile({ name: "Client deck (view)", content: docJson("Client deck (view)"), shares: [{ email: MIS.emailAddress, role: "reader" }] });
+  const asEdit = drive19.addForeignFile({ name: "Client deck (edit)", content: docJson("Client deck (edit)"), shares: [{ email: MIS.emailAddress, role: "writer" }] });
+  writeFx({ [pubId]: { body: docJson("Public B19 deck") }, [ownerOnly.id]: { private: true }, [asView.id]: { private: true }, [asEdit.id]: { private: true } });
+
+  const ctx19 = async (o = {}) => {
+    const c = await browser.newContext({ viewport: o.viewport ?? { width: 1440, height: 900 } });
+    await routeFakeGoogle(c, () => drive19);
+    await configureFakeGoogle(c, "kahanievents.in");
+    const log = await routeFakeOAuthRedirect(c, {
+      respond: (q) => new URLSearchParams({ access_token: FAKE_TOKEN + (q.scope.includes("auth/drive.readonly") ? "~ro" : ""), token_type: "Bearer", expires_in: "3599", scope: q.scope, state: q.state ?? "" }).toString(),
+    });
+    await c.addInitScript(() => {
+      window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [], requests: 0 }, { scopedTokens: true });
+      document.addEventListener("securitypolicyviolation", (e) => (window.__csp19 = [...(window.__csp19 ?? []), `${e.violatedDirective} ${e.blockedURI}`]));
+    });
+    const p = await c.newPage();
+    p.on("pageerror", (e) => err19.push(String(e)));
+    p.on("console", (m) => m.type() === "error" && !(/Failed to load resource/.test(m.text()) && /googleapis\.com|\/api\/share\/view/.test(m.location()?.url ?? "")) && err19.push(m.text()));
+    return { c, p, log };
+  };
+  const done19 = async ({ c, p }) => {
+    csp19.push(...(await p.evaluate(() => window.__csp19 ?? []).catch(() => [])));
+    await c.close();
+  };
+  const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+
+  // B19-1. "Anyone with the link": a fresh signed-out tab renders the multi-page design read-only at 375 and 1440 (no sign-in).
+  const pub = [];
+  for (const width of [375, 1440]) {
+    const v = await ctx19({ viewport: { width, height: width === 375 ? 740 : 900 } });
+    const res = v.p.waitForResponse((r) => r.url().includes(`/api/share/view?id=${pubId}`), { timeout: 20000 }).catch(() => null);
+    await v.p.goto(`${BASE}/view/${pubId}`);
+    const r = await res;
+    await v.p.getByText(/^Page 1 \/ 3$/).waitFor({ timeout: 20000 });
+    await v.p.getByRole("button", { name: "Next page" }).click();
+    const page2 = await v.p.getByText(/^Page 2 \/ 3$/).count();
+    await v.p.getByRole("button", { name: "Present" }).click();
+    const presenting = await v.p.getByRole("dialog", { name: "Presentation" }).count();
+    await v.p.keyboard.press("Escape");
+    pub.push({ width, status: r?.status(), cc: r?.headers()["cache-control"], nosniff: r?.headers()["x-content-type-options"], page2, presenting, of: await overflow(v.p), gis: await v.p.evaluate(() => window.__FAKE_GIS__?.requests ?? 0), title: await v.p.title() });
+    await done19(v);
+  }
+  check(
+    "B19-1 public link: fresh tab, no sign-in → /api/share/view 200 (private, no-store, nosniff) → 3 pages, Next, Present; 0 px overflow at 375 and 1440",
+    pub.every((x) => x.status === 200 && x.cc === "private, no-store" && x.nosniff === "nosniff" && x.page2 === 1 && x.presenting === 1 && x.of <= 0 && x.gis === 0 && /Public B19 deck/.test(x.title)),
+    JSON.stringify(pub),
+  );
+
+  // B19-2. Restricted (Can edit) shared by email to mis@: sign-in card → popup (drive.readonly) → design → Edit in Kanvas (drive) → editor → saves to the owner's file.
+  const e = await ctx19();
+  await e.p.goto(`${BASE}/view/${asEdit.id}`);
+  await e.p.getByRole("heading", { name: "Sign in to view this shared design" }).waitFor({ timeout: 20000 });
+  const card = await e.p.locator("[data-view-gate]").innerText();
+  const signinBtn = e.p.getByRole("button", { name: "Sign in with Google" });
+  await e.p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 20000 });
+  await signinBtn.click();
+  await e.p.getByText(/^Page 1 \/ 3$/).waitFor({ timeout: 20000 });
+  const scope1 = await e.p.evaluate(() => window.__FAKE_GIS__.lastScope);
+  await e.p.getByRole("button", { name: "Edit in Kanvas" }).click();
+  await e.p.waitForURL((u) => u.pathname === "/" && !u.search.includes("file="), { timeout: 20000 });
+  await e.p.locator("#canvas").waitFor({ timeout: 20000 });
+  const scope2 = await e.p.evaluate(() => window.__FAKE_GIS__.lastScope);
+  const titleBox19 = e.p.getByRole("textbox", { name: "Design title" });
+  await e.p.waitForFunction(() => /Client deck \(edit\)/.test(document.querySelector('input[aria-label="Design title"]')?.value ?? ""), null, { timeout: 20000 });
+  await titleBox19.fill("Client deck (edited by MIS)");
+  await titleBox19.press("Enter");
+  const t0 = Date.now();
+  while (Date.now() - t0 < 15000 && !drive19.text(asEdit.id).includes("edited by MIS")) await e.p.waitForTimeout(200);
+  const stored19 = await e.p.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }) + document.cookie + location.href);
+  check(
+    "B19-2 restricted Can edit (owner → mis@kahanievents.in): card → popup sign-in (drive.readonly) → design → Edit in Kanvas (drive, same click) → editor saves back to the shared file; token memory-only",
+    /This design is private\. Sign in with your @kahanievents\.in Google account that has access\./.test(card) && /drive\.readonly/.test(scope1 ?? "") && /auth\/drive( |$)/.test(scope2 ?? "") && drive19.text(asEdit.id).includes("edited by MIS") && !stored19.includes(FAKE_TOKEN),
+    JSON.stringify({ scope1, scope2, saved: drive19.text(asEdit.id).includes("edited by MIS") }),
+  );
+  await done19(e);
+
+  // B19-3. Restricted (Can view) through the same-tab fallback: Google → /login#… → back on /view/<id> with the design; read-only + Make a copy.
+  const r = await ctx19();
+  await r.p.goto(`${BASE}/view/${asView.id}`);
+  await r.p.getByRole("button", { name: /Pop-up blocked on laptop\? Sign in in this tab/ }).click();
+  await r.p.waitForURL((u) => u.pathname === `/view/${asView.id}`, { timeout: 25000 });
+  await r.p.getByText(/^Page 1 \/ 3$/).waitFor({ timeout: 20000 });
+  const v3 = { url: r.p.url(), edit: await r.p.getByRole("button", { name: "Edit in Kanvas" }).count(), copy: await r.p.getByRole("button", { name: /Make a copy to my Drive/ }).count(), q: r.log[0] ?? {} };
+  check(
+    "B19-3 restricted Can view via 'Pop-up blocked on laptop? Sign in in this tab': redirect (next=/view/<id>, drive.readonly) lands back on /view/<id> with the design; no Edit, Make a copy offered",
+    v3.url === `${BASE}/view/${asView.id}` && v3.edit === 0 && v3.copy === 1 && /drive\.readonly/.test(v3.q.scope ?? "") && v3.q.redirect_uri === `${BASE}/login`,
+    JSON.stringify(v3),
+  );
+  await done19(r);
+
+  // B19-4. Signed in, no access: who is signed in, Switch account, Open Kanvas.
+  const d = await ctx19();
+  await d.p.goto(`${BASE}/view/${ownerOnly.id}`);
+  await d.p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 20000 });
+  await d.p.getByRole("button", { name: "Sign in with Google" }).click();
+  await d.p.locator('[data-view-gate="no-access"]').waitFor({ timeout: 20000 });
+  const noAccess = await d.p.locator("[data-view-gate]").innerText();
+  check(
+    "B19-4 signed in without access: 'Signed in as mis@kahanievents.in — ask the owner…, or switch accounts' + Switch account + Open Kanvas",
+    noAccess.includes("Signed in as mis@kahanievents.in — ask the owner to share this design with you, or switch accounts") && (await d.p.getByRole("button", { name: "Switch account" }).count()) === 1 && (await d.p.getByRole("button", { name: "Open Kanvas" }).count()) === 1,
+    noAccess,
+  );
+  await done19(d);
+
+  // B19-5. Proxy probes (local server only): 400 ids, SSRF hops 403 and never fetched, Google's HTML wall → AUTH_REQUIRED, 4 MB cap 413.
+  writeFx({
+    [pubId]: { body: docJson("Public B19 deck") },
+    SSRFb19loop: { location: "http://127.0.0.1:3101/api/share/view?id=x" },
+    SSRFb19meta: { location: "https://169.254.169.254/latest/meta-data/" },
+    SSRFb19evil: { location: "https://evil.com/steal" },
+    WALLb19html: { body: "<!DOCTYPE html><html><body>Sign in - Google Accounts</body></html>", type: "text/html; charset=utf-8" },
+    BIGb19bytes: { bytes: 5 * 1024 * 1024 },
+  });
+  const before19 = upstreamLog().length;
+  const probe = async (q) => {
+    const res = await fetch(`${BASE}/api/share/view${q}`);
+    return { q, status: res.status, body: await res.text(), cc: res.headers.get("cache-control") };
+  };
+  const probes = [];
+  for (const q of ["?id=../etc", `?id=${encodeURIComponent("id?alt=media")}`, "?id=a%2fb", `?id=${"x".repeat(129)}`, "?id=SSRFb19loop", "?id=SSRFb19meta", "?id=SSRFb19evil", "?id=WALLb19html", "?id=BIGb19bytes"]) probes.push(await probe(q));
+  const hosts19 = upstreamLog().slice(before19).map((x) => x.host);
+  const want = [400, 400, 400, 400, 403, 403, 403, 403, 413];
+  check(
+    "B19-5 proxy probes: bad ids 400; 127.0.0.1 / 169.254.169.254 / evil.com hops 403 and never requested; HTML wall 403 AUTH_REQUIRED (no HTML relayed); 4 MB cap 413; all private, no-store",
+    probes.every((x, i) => x.status === want[i] && x.cc === "private, no-store" && !/<html|stack|at \//i.test(x.body)) && JSON.parse(probes[7].body).code === "AUTH_REQUIRED" && hosts19.every((h) => /^drive(\.usercontent)?\.google\.com$/.test(h)),
+    JSON.stringify({ probes: probes.map((x) => [x.q.slice(0, 24), x.status, x.body.slice(0, 40)]), hosts19 }),
+  );
+
+  // B19-6. Signed-in editor: Back / Forward stay on / (never /login or accounts.google.com); Home still works.
+  const h = await ctx19();
+  await h.p.goto(`${BASE}/login?next=${encodeURIComponent("/?view=editor")}`);
+  await h.p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 20000 });
+  await h.p.getByRole("button", { name: "Sign in with Google" }).click();
+  await h.p.locator("#canvas").waitFor({ timeout: 20000 });
+  const urls = [];
+  for (const step of ["back", "back", "forward", "back"]) {
+    await (step === "back" ? h.p.goBack() : h.p.goForward()).catch(() => null);
+    await h.p.waitForTimeout(500);
+    urls.push(new URL(h.p.url()).pathname + ((await h.p.locator("#canvas").count()) ? "#canvas" : ""));
+  }
+  await h.p.getByRole("menuitem", { name: "Home", exact: true }).or(h.p.getByRole("button", { name: "Home", exact: true })).first().click();
+  await h.p.locator("[data-home]").waitFor({ timeout: 10000 }).catch(() => undefined);
+  const homeOk = (await h.p.locator("[data-home]").count()) === 1 && (await h.p.locator("[data-kv-editor][inert]").count()) === 1;
+  check("B19-6 signed in: Back / Back / Forward / Back all stay on / with the editor (never /login or Google); in-app navigation still works", urls.every((u) => u === "/#canvas") && homeOk, JSON.stringify(urls));
+
+  // B19-7. Sign out: Cancel and Esc keep the session; confirm revokes → /login?signedOut=1; Back stays on /login.
+  const openSignOut = async () => {
+    await h.p.keyboard.press("Escape").catch(() => undefined);
+    await h.p.getByRole("button", { name: /^Account: |^Google account:/ }).or(h.p.getByRole("menuitem", { name: /^Google account:/ })).first().click();
+    await h.p.locator("[data-account-popover]").getByRole("button", { name: "Sign out" }).click();
+    return h.p.getByRole("dialog", { name: "Sign out of Kanvas?" });
+  };
+  let dlg = await openSignOut();
+  const dlgText = await dlg.innerText();
+  const box = await dlg.boundingBox();
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  const afterCancel = { dialogs: await h.p.getByRole("dialog", { name: "Sign out of Kanvas?" }).count(), revoked: (await h.p.evaluate(() => window.__FAKE_GIS__.revoked.length)), url: new URL(h.p.url()).pathname };
+  dlg = await openSignOut();
+  await h.p.keyboard.press("Escape");
+  const afterEsc = { dialogs: await h.p.getByRole("dialog", { name: "Sign out of Kanvas?" }).count(), revoked: (await h.p.evaluate(() => window.__FAKE_GIS__.revoked.length)) };
+  dlg = await openSignOut();
+  await dlg.getByRole("button", { name: "Sign out" }).click();
+  await h.p.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
+  const revoked = await h.p.evaluate(() => window.__FAKE_GIS__.revoked.length);
+  const backs = [];
+  for (let i = 0; i < 2; i++) {
+    await h.p.goBack().catch(() => null);
+    await h.p.waitForTimeout(600);
+    backs.push(new URL(h.p.url()).pathname + ((await h.p.locator("#canvas").count()) ? "#canvas" : ""));
+  }
+  check(
+    "B19-7 'Sign out of Kanvas?': email + Drive state, centered; Cancel / Esc keep the session (nothing revoked); confirm revokes → /login?signedOut=1; Back stays on /login",
+    /Sign out of Kanvas\?/.test(dlgText) && /mis@kahanievents\.in/.test(dlgText) && /(All changes are saved to Google Drive\.|You have unsaved changes)/.test(dlgText) &&
+      box && Math.abs(box.x + box.width / 2 - 720) < 4 && afterCancel.dialogs === 0 && afterCancel.revoked === 0 && afterCancel.url === "/" && afterEsc.dialogs === 0 && afterEsc.revoked === 0 && revoked > 0 && backs.every((b) => b === "/login"),
+    JSON.stringify({ afterCancel, afterEsc, revoked, backs, box }),
+  );
+  await done19(h);
+
+  // B19-8. Share popover: Copy view-only link → "Copied!" + ${origin}/view/<id> (saved first); add mis@ as Can view (notified); General access.
+  const s = await ctx19();
+  await s.c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+  await s.p.goto(`${BASE}/login?next=${encodeURIComponent("/?view=editor")}`);
+  await s.p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 20000 });
+  await s.p.getByRole("button", { name: "Sign in with Google" }).click();
+  await s.p.locator("#canvas").waitFor({ timeout: 20000 });
+  await s.p.getByRole("menuitem", { name: "Share", exact: true }).click();
+  const sh19 = s.p.getByRole("dialog", { name: /Share/ }).first();
+  await sh19.getByRole("button", { name: /Copy view-only link/ }).click();
+  await sh19.getByRole("button", { name: "Copied!" }).waitFor({ timeout: 15000 });
+  const clip19 = await s.p.evaluate(() => navigator.clipboard.readText());
+  const fid = new URL(clip19).pathname.split("/view/")[1];
+  await sh19.locator("[data-drive-share]:not([data-drive-share=''])").waitFor({ timeout: 15000 });
+  await sh19.getByRole("textbox", { name: "Add people by email" }).fill("salman.shaikh@kahanievents.in");
+  await sh19.getByRole("button", { name: "Share", exact: true }).click();
+  await sh19.locator("[data-share-done]").waitFor({ timeout: 15000 });
+  const done1 = await sh19.locator("[data-share-done]").innerText();
+  const perm = drive19.files.get(fid)?.permissions.find((x) => x.emailAddress === "salman.shaikh@kahanievents.in");
+  await sh19.getByRole("combobox", { name: "General access" }).selectOption("anyone");
+  await s.p.waitForFunction(() => /Anyone with the link can now view/.test(document.querySelector("[data-share-done]")?.textContent ?? ""), null, { timeout: 15000 });
+  check(
+    "B19-8 Share: Copy view-only link → 'Copied!' + ${origin}/view/<id> (auto-saved to Drive first); Add people → Permissions API (Can view, Google notifies), list refreshed; General access → Anyone with the link",
+    clip19 === `${BASE}/view/${fid}` && !!drive19.files.get(fid) && perm?.role === "reader" && perm?.notified === true && /^Added as Can view\. Google emailed them the link\.$/.test(done1) &&
+      (await sh19.getByRole("list", { name: "People with access" }).innerText()).includes("salman.shaikh@kahanievents.in") && drive19.files.get(fid).permissions.some((x) => x.type === "anyone"),
+    JSON.stringify({ clip19, perm, done1 }),
+  );
+  await done19(s);
+
+  check("B19-9 0 console / page errors and 0 CSP violations across the share, history and sign-out flows", err19.length === 0 && csp19.length === 0, [...err19, ...csp19].slice(0, 3).join(" | "));
 }
 
 {

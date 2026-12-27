@@ -182,6 +182,13 @@ export class DriveClient {
     return this.request<DriveFile>("GET", `/files/${enc(id)}`, { query: { fields: FILE_FIELDS, supportsAllDrives: true } });
   }
 
+  /** Batch 19: a file shared with this user: name plus what they may do with it (Can view / Can edit). */
+  getShared(id: string) {
+    return this.request<DriveFile & { capabilities?: { canEdit?: boolean; canCopy?: boolean } }>("GET", `/files/${enc(id)}`, {
+      query: { fields: "id,name,mimeType,trashed,capabilities(canEdit,canCopy)", supportsAllDrives: true },
+    });
+  }
+
   /** One page of a `q` search. */
   list(q: string, o: { orderBy?: string; pageSize?: number; pageToken?: string } = {}) {
     return this.request<{ files: DriveFile[]; nextPageToken?: string }>("GET", "/files", {

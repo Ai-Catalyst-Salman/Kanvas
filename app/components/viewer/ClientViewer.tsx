@@ -2,13 +2,13 @@
 
 import dynamic from "next/dynamic";
 
-/** The viewer reads browser storage, so it renders on the client only (like the editor). */
-const Viewer = dynamic(() => import("./Viewer"), {
-  ssr: false,
-  loading: () => <div className="flex h-dvh items-center justify-center bg-neutral-100 text-sm text-neutral-500">Loading design…</div>,
-});
+const loading = () => <div className="flex h-dvh items-center justify-center bg-neutral-100 text-sm text-neutral-500">Loading design…</div>;
 
-/** `driveFileId` is reserved for Batch 5's /view/[driveFileId] route. */
+/** The viewer reads browser storage, so it renders on the client only (like the editor). */
+const Viewer = dynamic(() => import("./Viewer"), { ssr: false, loading });
+/** Batch 19: /view/<driveFileId>: public link, sign-in card, roles (components/viewer/SharedDesignView). */
+const SharedDesignView = dynamic(() => import("./SharedDesignView"), { ssr: false, loading });
+
 export function ClientViewer({ driveFileId }: { driveFileId?: string }) {
-  return <Viewer driveFileId={driveFileId} />;
+  return driveFileId ? <SharedDesignView fileId={driveFileId} /> : <Viewer />;
 }

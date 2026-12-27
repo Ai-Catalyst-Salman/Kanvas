@@ -1,4 +1,4 @@
-import { DRIVE_SCOPE, OAUTH_SCOPES } from "./config";
+import { DRIVE_SCOPE, oauthScopes } from "./config";
 import type { DriveSession } from "./session";
 import { safeNextPath } from "../nextPath";
 
@@ -77,12 +77,12 @@ export function safeEqual(a: string, b: string): boolean {
 
 export const redirectUriFor = (origin: string) => `${origin}${REDIRECT_PATH}`;
 
-export function buildAuthUrl(o: { clientId: string; redirectUri: string; domain: string; state: string; hint?: string }): string {
+export function buildAuthUrl(o: { clientId: string; redirectUri: string; domain: string; state: string; hint?: string; scopes?: readonly string[] }): string {
   const q = new URLSearchParams({
     client_id: o.clientId,
     redirect_uri: o.redirectUri,
     response_type: "token",
-    scope: OAUTH_SCOPES,
+    scope: oauthScopes(o.scopes),
     include_granted_scopes: "true",
     hd: o.domain,
     prompt: "select_account",
@@ -109,7 +109,7 @@ const sessionStore = (): Storage | null => {
  */
 export function startRedirectSignIn(
   next: string | null | undefined,
-  o: { clientId: string | null; domain: string; hint?: string; origin?: string; storage?: Storage | null; assign?: (url: string) => void; now?: number },
+  o: { clientId: string | null; domain: string; hint?: string; scopes?: readonly string[]; origin?: string; storage?: Storage | null; assign?: (url: string) => void; now?: number },
 ): boolean {
   const storage = o.storage === undefined ? sessionStore() : o.storage;
   if (!o.clientId || !storage) return false;
@@ -120,7 +120,7 @@ export function startRedirectSignIn(
   } catch {
     return false;
   }
-  const url = buildAuthUrl({ clientId: o.clientId, redirectUri: redirectUriFor(o.origin ?? window.location.origin), domain: o.domain, state, hint: o.hint });
+  const url = buildAuthUrl({ clientId: o.clientId, redirectUri: redirectUriFor(o.origin ?? window.location.origin), domain: o.domain, state, hint: o.hint, scopes: o.scopes });
   (o.assign ?? redirectNav.assign)(url);
   return true;
 }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useDrive } from "@/store/drive";
 import { readSession } from "@/lib/drive/session";
 import { safeNextPath } from "@/lib/nextPath";
+import { lockHistory } from "@/lib/historyGuard";
 
 const noSubscribe = () => () => {};
 
@@ -24,6 +25,9 @@ const noSubscribe = () => () => {};
  *   browser) behind "Reconnect". A sign-out or a refused account closes the
  *   gate at once: the editor unmounts, the in-memory design is wiped, /login.
  * - A page restored from the back/forward cache re-checks the session.
+ * - Batch 19: while open, Back / Forward stay on / (lib/historyGuard): the tab
+ *   never walks back to /login or Google's sign-in pages. The lock is released
+ *   as soon as the gate closes (sign-out), before it navigates to /login.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -51,6 +55,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const here = safeNextPath(window.location.pathname + window.location.search);
     router.replace(here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`);
   }, [hydrated, open, router]);
+
+  useEffect(() => (open ? lockHistory() : undefined), [open]);
 
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {

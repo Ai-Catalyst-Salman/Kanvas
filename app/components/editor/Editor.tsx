@@ -21,10 +21,12 @@ import { DEFAULT_VIEW, RECENTS_MAX, type ViewPrefs } from "@/store/editor";
 import { RECENTS_STORAGE_KEY, mergeRecents, parseRecents, serializeRecents } from "@/lib/recents";
 import { FONT_RECENTS_KEY, mergeFontRecents, parseFontRecents, serializeFontRecents } from "@/lib/fontRecents";
 import { useDrive } from "@/store/drive";
-import { initDrive, watchDocument, watchUserData } from "./drive/driveRuntime";
+import { initDrive, openDesign, watchDocument, watchUserData } from "./drive/driveRuntime";
+import { isDriveId } from "@/lib/drive/config";
 import { DriveDialogHost, SessionExpiredBanner } from "./drive/DriveUI";
+import { SignOutDialogHost } from "./drive/SignOutDialog";
 import { SaveTemplateDialogHost } from "./SaveTemplateDialog";
-import { useApp } from "@/store/app";
+import { showToast, useApp } from "@/store/app";
 import { persistElementsPrefs } from "@/store/elements";
 import { Toaster } from "./Toaster";
 import { ElementContextMenu } from "./ContextMenu";
@@ -90,8 +92,21 @@ function useRecentsPersistence() {
 function useDriveSync() {
   useEffect(() => {
     const landing = landingFromUrl();
+    // Batch 19: /?file=<driveFileId> ("Edit in Kanvas" / "Make a copy" on /view) opens that Drive design in the editor.
+    const file = new URLSearchParams(location.search).get("file");
+    const openFile = file && isDriveId(file) ? file : null;
     if (landing === "home" || landing === "templates") useApp.getState().set({ view: "home", homeMode: landing });
     void initDrive().then((r) => {
+      if (openFile) {
+        window.history.replaceState(null, "", "/?view=editor");
+        if (r !== "restored") return;
+        useApp.getState().set({ view: "editor" });
+        void openDesign(openFile).then(
+          () => showToast("Opened from Google Drive: changes save to this design"),
+          () => showToast(useDrive.getState().syncError ?? "This design couldn't be opened from Google Drive."),
+        );
+        return;
+      }
       // Batch 5B: a reconnected session lands on Home, unless the user already started working or asked for the editor.
       const untouched = !useEditor.getState().selectedIds.length && useApp.getState().view === "editor" && !useEditor.temporal.getState().pastStates.length;
       if (r === "restored" && landing === null && untouched) useApp.getState().set({ view: "home", homeMode: "home" });
@@ -229,6 +244,7 @@ export default function Editor() {
     <DriveDialogHost />
     <SessionExpiredBanner />
     <SaveTemplateDialogHost />
+    <SignOutDialogHost />
     <Toaster />
     </>
   );

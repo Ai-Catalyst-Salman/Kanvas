@@ -33,7 +33,7 @@ import { ScaledPage } from "./PageView";
 import { cx } from "./ui";
 import { importDocumentFromFile } from "./docActions";
 import { useDrive } from "@/store/drive";
-import { viewUrl } from "@/lib/drive/config";
+import { googleConfig, viewUrl } from "@/lib/drive/config";
 import { describeDriveError, type DrivePermission } from "@/lib/drive/client";
 import { EMAIL, addPerson, ensureSavedForSharing, lastExportFolder, listPermissions, removePermission, saveExportToDrive, setLinkAccess, type FolderRef } from "./drive/driveRuntime";
 import { driveFileUrl, driveFolderUrl, type DriveExportKind } from "@/lib/drive/config";
@@ -154,6 +154,7 @@ function DriveShare() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"reader" | "writer">("reader");
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     ensureSavedForSharing()
@@ -168,19 +169,25 @@ function DriveShare() {
       alive = false;
     };
   }, []);
-  const act = async (fn: (id: string) => Promise<unknown>) => {
-    if (!fileId) return;
+  /** Batch 19: every change is a Drive Permissions call; the list is re-read from Drive afterwards. */
+  const act = async (fn: (id: string) => Promise<unknown>, ok?: string) => {
+    if (!fileId) return false;
     setBusy(true);
     setError(null);
+    setDone(null);
     try {
       await fn(fileId);
       setPerms(await listPermissions(fileId));
+      if (ok) setDone(ok);
+      return true;
     } catch (e) {
       setError(describeDriveError(e));
+      return false;
     } finally {
       setBusy(false);
     }
   };
+  const domain = googleConfig().domain;
   const anyone = !!perms?.some((p) => p.type === "anyone");
   const people = (perms ?? []).filter((p) => p.type === "user" || p.type === "group");
   return (
@@ -189,7 +196,12 @@ function DriveShare() {
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void act((id) => addPerson(id, email, role)).then(() => setEmail(""));
+          const who = email.trim().toLowerCase();
+          const outside = domain && !who.endsWith(`@${domain}`);
+          void act(
+            (id) => addPerson(id, who, role),
+            `Added as ${role === "writer" ? "Can edit" : "Can view"}. Google emailed them the link.${outside ? ` Only @${domain} accounts can sign in to Kanvas: they can open it only while “Anyone with the link” is on.` : ""}`,
+          ).then((ok) => ok && setEmail(""));
         }}
       >
         <input
@@ -232,7 +244,10 @@ function DriveShare() {
           aria-label="General access"
           value={anyone ? "anyone" : "restricted"}
           disabled={busy || !perms}
-          onChange={(e) => void act((id) => setLinkAccess(id, e.target.value === "anyone", perms ?? []))}
+          onChange={(e) => {
+            const on = e.target.value === "anyone";
+            void act((id) => setLinkAccess(id, on, perms ?? []), on ? "Anyone with the link can now view this design (no sign-in needed)." : "Restricted: only the people added can open it.");
+          }}
           className="h-9 rounded-lg border border-neutral-300 px-2 text-sm"
         >
           <option value="restricted">Restricted: only people added</option>
@@ -242,12 +257,21 @@ function DriveShare() {
       <p role="alert" className="min-h-4 text-xs text-red-600">
         {error}
       </p>
+      {done && (
+        <p role="status" data-share-done="" className="text-xs text-emerald-700">
+          {done}
+        </p>
+      )}
     </section>
   );
 }
 
 function ShareMain({ onDownload, onClose }: { onDownload: (f?: ExportFormat) => void; onClose: () => void }) {
   const [copied, setCopied] = useState<string | null>(null);
+  // Batch 19: the button itself says "Copied!" for 2 s.
+  const [flash, setFlash] = useState(false);
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
   const driveStatus = useDrive((s) => s.status);
   const onDrive = driveStatus === "signedIn";
   /** Signed in: the Drive /view/<fileId> link (saved first). Otherwise the same-browser preview snapshot. */
@@ -262,7 +286,10 @@ function ShareMain({ onDownload, onClose }: { onDownload: (f?: ExportFormat) => 
     }
     try {
       await navigator.clipboard.writeText(url);
-      setCopied("View-only link copied");
+      setCopied("Copied!");
+      setFlash(true);
+      clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => setFlash(false), 2000);
     } catch {
       setCopied(url);
     }
@@ -326,7 +353,7 @@ function ShareMain({ onDownload, onClose }: { onDownload: (f?: ExportFormat) => 
         onClick={() => void copy()}
         className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 text-sm font-semibold text-white hover:bg-violet-700"
       >
-        <Link2 size={16} /> Copy view-only link
+        {flash ? <Check size={16} /> : <Link2 size={16} />} {flash ? "Copied!" : "Copy view-only link"}
       </button>
       <p role="status" className="mt-1 min-h-4 break-all text-xs text-emerald-700">
         {copied}

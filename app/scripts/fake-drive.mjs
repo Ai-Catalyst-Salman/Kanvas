@@ -110,12 +110,22 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
   const now = () => new Date((clock += 1000)).toISOString();
   const newId = () => `f${(++seq).toString(36).padStart(4, "0")}FakeId`;
 
-  function view(f) {
+  function view(f, fields = "") {
     const o = {};
     for (const k of FIELDS) if (f[k] !== undefined) o[k] = f[k];
     o.size = String(f.content?.length ?? 0);
+    // Batch 19: what the signed-in user may do with the file (Can view / Can edit).
+    if (typeof fields === "string" && fields.includes("capabilities")) o.capabilities = { canEdit: roleOf(f) === "owner" || roleOf(f) === "writer", canCopy: true };
     return o;
   }
+
+  /**
+   * Batch 19: files owned by someone else (`foreign`). Like real Drive, a `drive.file` token can't see them at all;
+   * a token with `drive.readonly` (`~ro`) or `drive` (`~rw`) sees them when they are shared with the user (or with
+   * anyone), and only `~rw` + a writer role can change them.
+   */
+  const roleOf = (f) => (!f.foreign ? "owner" : f.permissions.find((p) => p.type === "user" && p.emailAddress?.toLowerCase() === user.emailAddress.toLowerCase())?.role ?? (f.permissions.some((p) => p.type === "anyone") ? "reader" : null));
+  const levelOf = (t) => (!t ? "key" : t.endsWith("~rw") ? "rw" : t.endsWith("~ro") ? "ro" : "file");
 
   function thumbFor(f, hints) {
     const img = hints?.thumbnail?.image;
@@ -172,7 +182,7 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
     // Batch 17: OAuth userinfo (identity check after sign-in). Not counted against injected Drive failures.
     if (u.pathname === "/oauth2/v3/userinfo") {
       const t = /^Bearer (.+)$/.exec(h.authorization ?? "")?.[1];
-      if (!t || !valid.has(t) || u.search) return err(401, "Invalid Credentials", "authError");
+      if (!t || !(valid.has(t) || valid.has(t.split("~")[0])) || u.search) return err(401, "Invalid Credentials", "authError");
       const email = user.emailAddress;
       return json(200, userinfo ?? { sub: "1000001", email, email_verified: true, hd: email.split("@")[1], name: user.displayName });
     }
@@ -180,7 +190,8 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
     if (fail) return err(fail, `Injected ${fail}`, fail === 403 ? "insufficientFilePermissions" : "backendError");
     const auth = /^Bearer (.+)$/.exec(h.authorization ?? "")?.[1];
     const keyOnly = !auth && u.searchParams.get("key") === apiKey;
-    if (auth && !valid.has(auth)) return err(401, "Invalid Credentials", "authError");
+    if (auth && !valid.has(auth) && !valid.has(auth.split("~")[0])) return err(401, "Invalid Credentials", "authError");
+    const level = levelOf(auth);
     if (!auth && !keyOnly) return err(401, "Login Required", "required");
 
     const path = u.pathname.replace(/^\/(upload\/)?drive\/v3/, "");
@@ -190,6 +201,7 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
       if (!f) return null;
       // With only an API key, Drive serves just "anyone with the link" files.
       if (keyOnly && !f.permissions.some((p) => p.type === "anyone")) return null;
+      if (f.foreign && (level === "file" || !roleOf(f))) return null;
       return f;
     };
     let m;
@@ -224,8 +236,9 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
         if (!f) return err(404, `File not found: ${m[1]}.`, "notFound");
         if (method === "GET") {
           if (u.searchParams.get("alt") === "media") return { status: 200, headers: { "content-type": f.mimeType }, body: f.content };
-          return json(200, view(f));
+          return json(200, view(f, u.searchParams.get("fields") ?? ""));
         }
+        if (f.foreign && (level !== "rw" || roleOf(f) !== "writer" || method === "DELETE")) return err(403, "The user does not have sufficient permissions for this file.", "insufficientFilePermissions");
         if (method === "DELETE") {
           for (const d of descendants(f.id)) files.delete(d.id);
           files.delete(f.id);
@@ -263,6 +276,7 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
       if ((m = /^\/files\/([^/]+)\/permissions(?:\/([^/]+))?$/.exec(path))) {
         const f = get(m[1]);
         if (!f) return err(404, "File not found.", "notFound");
+        if (f.foreign && method !== "GET") return err(403, "The user does not have sufficient permissions for this file.", "insufficientFilePermissions");
         if (method === "GET" && !m[2]) return json(200, { permissions: f.permissions });
         if (method === "POST" && !m[2]) {
           const p = JSON.parse(dec.decode(toBytes(body)));
@@ -307,6 +321,20 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
     /** Batch 17: override the userinfo answer (e.g. an unverified or other-domain identity); null restores it. */
     setUserInfo: (v) => (userinfo = v),
     revokeToken: (t) => valid.delete(t),
+    /**
+     * Batch 19: a design owned by `owner` and shared with `shares` ([{ email, role }]) and/or anyone with the link.
+     * @param {{ name?: string, owner?: string, content: string | Uint8Array, shares?: { email: string, role: string }[], anyone?: boolean, mimeType?: string }} o
+     */
+    addForeignFile({ name = "Shared design", owner = "salman.shaikh@kahanievents.in", content, shares = [], anyone = false, mimeType = "application/vnd.easel.design+json" }) {
+      const f = create({ name, mimeType, parents: ["foreign-root"], appProperties: { easel: "design" } }, typeof content === "string" ? enc.encode(content) : content, mimeType);
+      f.foreign = true;
+      f.permissions = [
+        { id: "owner", type: "user", role: "owner", emailAddress: owner, displayName: owner },
+        ...shares.map((x, i) => ({ id: `share-${i}`, type: "user", role: x.role, emailAddress: x.email })),
+        ...(anyone ? [{ id: "anyoneWithLink", type: "anyone", role: "reader" }] : []),
+      ];
+      return f;
+    },
     addToken: (t) => valid.add(t),
     /** Files of an Easel role (appProperties.easel). */
     byRole: (role) => [...files.values()].filter((f) => f.appProperties?.easel === role),
@@ -344,7 +372,13 @@ export const FAKE_GIS_SCRIPT = `(() => {
             if (c.deny) return o.error_callback && o.error_callback({ type: "popup_closed", message: "closed" });
             // Batch 18: what desktop Chrome reports when an extension / policy / blocker refuses the popup.
             if (c.popupBlocked) return o.error_callback && o.error_callback({ type: "popup_failed_to_open", message: "Failed to open popup window" });
-            o.callback({ access_token: c.token || ${JSON.stringify(FAKE_TOKEN)}, expires_in: c.expiresIn || 3599, scope: c.noScope ? "email" : ${JSON.stringify(DRIVE_FILE_SCOPE)}, token_type: "Bearer" });
+            // Batch 19: the granted scope is the requested one (incremental scopes); with scopedTokens the token says
+            // which Drive scope it carries (~ro drive.readonly, ~rw drive), so the fake Drive can enforce it.
+            const want = (o.scope || ${JSON.stringify(DRIVE_FILE_SCOPE)}).split(" ");
+            c.lastScope = o.scope;
+            const lvl = want.includes("https://www.googleapis.com/auth/drive") ? "~rw" : want.includes("https://www.googleapis.com/auth/drive.readonly") ? "~ro" : "";
+            const tok = (c.token || ${JSON.stringify(FAKE_TOKEN)}) + (c.scopedTokens ? lvl : "");
+            o.callback({ access_token: tok, expires_in: c.expiresIn || 3599, scope: c.noScope ? "email" : want.join(" "), token_type: "Bearer" });
           }, 20);
         },
       };

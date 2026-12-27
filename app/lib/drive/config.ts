@@ -25,6 +25,31 @@ export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
  * instead of trusting the Drive profile email alone.
  */
 export const OAUTH_SCOPES = `${DRIVE_SCOPE} openid email`;
+
+/**
+ * Batch 19: incremental scopes, requested only where they are needed (never by
+ * /login for the editor):
+ * - `drive.readonly`: asked by the /view/<id> sign-in, so a design someone
+ *   shared with you (Can view / Can edit) can be read with *your* token;
+ * - `drive`: asked on the click of "Edit in Kanvas" for a design shared with
+ *   you as Can edit, because `drive.file` can't write a file Kanvas didn't create.
+ * Both are restricted Google scopes: list them on the Google Cloud OAuth
+ * consent screen (Data Access). An Internal (Workspace) app needs no Google
+ * verification; users see a one-time consent prompt when first asked.
+ */
+export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+export const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
+export type ExtraScope = typeof DRIVE_READONLY_SCOPE | typeof DRIVE_FULL_SCOPE;
+
+/** The scope string for a token request: the base scopes plus any extra ones (deduplicated). */
+export const oauthScopes = (extra: readonly string[] = []) => [...new Set([...OAUTH_SCOPES.split(" "), ...extra])].join(" ");
+
+/** Does a granted scope string cover `want`? (`drive` covers `drive.readonly`.) */
+export function scopeCovers(granted: string | null | undefined, want: string): boolean {
+  const g = String(granted ?? "").split(/\s+/);
+  if (g.includes(want)) return true;
+  return want === DRIVE_READONLY_SCOPE && g.includes(DRIVE_FULL_SCOPE);
+}
 export const USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
 
 /** Batch 17: Kanvas is for this Workspace only; used whenever no (valid) domain is configured. */

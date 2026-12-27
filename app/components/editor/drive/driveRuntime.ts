@@ -7,7 +7,7 @@ import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import type { EditorDocument, Page } from "@/lib/schema";
-import { ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, safeAvatarUrl, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
+import { ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
 import { templateDrive } from "@/store/savedTemplates";
@@ -22,6 +22,7 @@ import {
   readSession,
   requestToken,
   revokeSession,
+  revokeToken,
   saveAccountHint,
   saveSession,
   type DriveSession,
@@ -232,10 +233,10 @@ export async function initDrive(): Promise<"restored" | "none"> {
  * the GIS popup) runs synchronously inside this call, before its first await,
  * so the click's user activation is still live and the popup is not blocked.
  */
-export async function signIn(): Promise<AuthErrorKind | null> {
+export async function signIn(o: { scopes?: readonly string[] } = {}): Promise<AuthErrorKind | null> {
   const { clientId, domain } = googleConfig();
   const hint = useDrive.getState().hint;
-  const pending = requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email, domain });
+  const pending = requestToken(clientId, { prompt: hint ? "" : "select_account", hint: hint?.email, domain, scopes: o.scopes });
   useDrive.getState().set({ status: "connecting", authError: null });
   try {
     const s = await pending;
@@ -246,6 +247,38 @@ export async function signIn(): Promise<AuthErrorKind | null> {
     useDrive.getState().set({ status: e instanceof AuthError && e.kind === "unconfigured" ? "unconfigured" : hint ? "expired" : "signedOut", authError: describeAuthError(e) });
     return e instanceof AuthError ? e.kind : "unavailable";
   }
+}
+
+/** Batch 19: does this tab's session hold `scope`? (`drive` covers `drive.readonly`.) */
+export const hasSessionScope = (scope: string) => !!session && scopeCovers(session.scope, scope);
+
+/** Batch 19: a Drive client on this tab's token (null when signed out); used by the /view page. */
+export const sessionClient = (): DriveClient | null => (session ? getRepo().client : null);
+
+/**
+ * Batch 19: incremental authorization for the account already signed in
+ * (e.g. `drive` on "Edit in Kanvas"). Call it straight from the click: the
+ * GIS popup opens on this tick. The new token must belong to the same verified
+ * account; anything else is revoked at once and the current session is kept.
+ */
+export async function grantScopes(scopes: readonly string[]): Promise<AuthErrorKind | "account" | null> {
+  const { clientId, domain } = googleConfig();
+  const email = useDrive.getState().user?.emailAddress ?? null;
+  const pending = requestToken(clientId, { prompt: "", hint: email ?? undefined, domain, scopes });
+  let s: DriveSession;
+  try {
+    s = await pending;
+  } catch (e) {
+    return e instanceof AuthError ? e.kind : "unavailable";
+  }
+  const id = verifyIdentity(await fetchUserInfo(s.accessToken), domain, email);
+  if (!id.ok || !verifiedEmail || id.email !== verifiedEmail || !scopes.every((x) => scopeCovers(s.scope, x))) {
+    await revokeToken(s.accessToken);
+    return id.ok && id.email === verifiedEmail ? "scope" : "account";
+  }
+  session = s;
+  saveSession(s);
+  return null;
 }
 
 /**
@@ -267,9 +300,9 @@ export async function signInWithSession(s: DriveSession): Promise<void> {
  * and was blocked); the old session is torn down and revoked once a new token
  * has been granted.
  */
-export async function switchAccount() {
+export async function switchAccount(o: { scopes?: readonly string[] } = {}) {
   const { clientId, domain } = googleConfig();
-  const pending = requestToken(clientId, { prompt: "select_account", domain });
+  const pending = requestToken(clientId, { prompt: "select_account", domain, scopes: o.scopes });
   let s: DriveSession;
   try {
     s = await pending;
@@ -779,6 +812,14 @@ export async function ensureSavedForSharing(): Promise<string> {
 }
 
 export const listPermissions = (fileId: string) => getRepo().client.listPermissions(fileId);
+
+/** Batch 19: "Make a copy to my Drive" from /view: a new design file of the signer's own (drive.file covers it). */
+export async function saveCopyToDrive(doc: EditorDocument): Promise<string> {
+  const copy: EditorDocument = { ...doc, id: newId("doc"), title: `Copy of ${doc.title || "design"}`.slice(0, 200) };
+  const f = await getRepo().saveDesign(copy, { parentId: defaultSaveFolder()?.id ?? undefined });
+  useDrive.getState().bumpLists();
+  return f.id;
+}
 
 export async function setLinkAccess(fileId: string, anyone: boolean, current: DrivePermission[]) {
   const c = getRepo().client;

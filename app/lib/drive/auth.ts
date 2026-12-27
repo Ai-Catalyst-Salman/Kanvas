@@ -1,4 +1,4 @@
-import { DRIVE_SCOPE, GIS_SCRIPT_URL, OAUTH_SCOPES, USERINFO_URL, type UserInfo } from "./config";
+import { DRIVE_SCOPE, GIS_SCRIPT_URL, USERINFO_URL, oauthScopes, type UserInfo } from "./config";
 import { clearSession, type DriveSession } from "./session";
 
 /**
@@ -84,6 +84,8 @@ export interface GoogleOAuth2 {
     login_hint?: string;
     /** Workspace domain hint: the chooser offers only that domain's accounts. */
     hd?: string;
+    /** Batch 19: keep scopes granted earlier when asking for more (incremental authorization). */
+    include_granted_scopes?: boolean;
   }): TokenClient;
   hasGrantedAllScopes?(r: TokenResponse, ...scopes: string[]): boolean;
   revoke?(token: string, done?: () => void): void;
@@ -154,7 +156,7 @@ export function gisReady(): GoogleOAuth2 | null {
  * cleanly ("unavailable") instead of loading it and firing a popup after an
  * await that the browser blocks.
  */
-export function requestToken(clientId: string | null, o: { prompt?: "" | "consent" | "select_account"; hint?: string; domain?: string | null } = {}): Promise<DriveSession> {
+export function requestToken(clientId: string | null, o: { prompt?: "" | "consent" | "select_account"; hint?: string; domain?: string | null; scopes?: readonly string[] } = {}): Promise<DriveSession> {
   if (!clientId) return Promise.reject(new AuthError("unconfigured", "Missing client id"));
   const gis = gisReady();
   if (!gis) return Promise.reject(new AuthError("unavailable", "Google sign-in is still loading."));
@@ -167,7 +169,9 @@ export function requestToken(clientId: string | null, o: { prompt?: "" | "consen
   try {
     const client = gis.initTokenClient({
       client_id: clientId,
-      scope: OAUTH_SCOPES,
+      // Batch 19: base scopes plus any incremental ones (include_granted_scopes keeps earlier grants).
+      scope: oauthScopes(o.scopes),
+      include_granted_scopes: true,
       login_hint: o.hint,
       hd: o.domain ?? undefined,
       callback: (r) => {
@@ -240,6 +244,11 @@ export async function revokeSession(token: string | null) {
   } catch {
     /* GIS id API not loaded */
   }
+  await revokeToken(token);
+}
+
+/** Batch 19: revoke one token with Google (best effort) without touching this tab's session. */
+export async function revokeToken(token: string | null) {
   if (!token) return;
   try {
     const gis = window.google?.accounts?.oauth2;

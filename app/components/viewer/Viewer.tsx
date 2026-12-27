@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Download, Loader2, Maximize, Minus, Plus } from "lucide-react";
 import type { EditorDocument } from "@/lib/schema";
 import { loadDocumentFonts } from "@/lib/fonts";
@@ -20,7 +20,8 @@ import { Presentation } from "@/components/editor/PresentMode";
 
 const ZOOMS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
-export default function Viewer({ driveFileId, source }: { driveFileId?: string; source?: ViewSource }) {
+/** Batch 19: `actions` adds buttons to the header (Edit in Kanvas / Make a copy on shared Drive designs). */
+export default function Viewer({ driveFileId, source, actions }: { driveFileId?: string; source?: ViewSource; actions?: ReactNode }) {
   const [doc, setDoc] = useState<EditorDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
@@ -114,8 +115,9 @@ export default function Viewer({ driveFileId, source }: { driveFileId?: string; 
   const iconBtn = "flex h-8 w-8 items-center justify-center rounded-md text-neutral-700 hover:bg-neutral-100 disabled:opacity-30";
   return (
     <div className="flex h-dvh flex-col bg-neutral-100 text-neutral-900">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-neutral-200 bg-white px-4">
-        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={doc.title}>
+      {/* Batch 19: wraps into two rows on phones (no horizontal overflow at 375 px). */}
+      <header data-viewer-header="" className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-neutral-200 bg-white px-3 py-2 sm:flex-nowrap sm:px-4">
+        <h1 className="min-w-0 flex-1 basis-full truncate text-sm font-semibold sm:basis-auto" title={doc.title}>
           {doc.title || "Untitled design"}
           <span className="ml-2 rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-500">View only</span>
         </h1>
@@ -130,7 +132,7 @@ export default function Viewer({ driveFileId, source }: { driveFileId?: string; 
             <ChevronRight size={18} />
           </button>
         </nav>
-        <div className="flex items-center gap-1" role="group" aria-label="Zoom">
+        <div className="hidden items-center gap-1 md:flex" role="group" aria-label="Zoom">
           <button type="button" aria-label="Zoom out" onClick={() => setZoom([...ZOOMS].reverse().find((v) => v < scale - 0.001) ?? ZOOMS[0])} className={iconBtn}>
             <Minus size={16} />
           </button>
@@ -151,17 +153,19 @@ export default function Viewer({ driveFileId, source }: { driveFileId?: string; 
             <Plus size={16} />
           </button>
         </div>
-        <button type="button" onClick={() => setPresenting(true)} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-50">
-          <Maximize size={15} /> Present
+        {actions}
+        <button type="button" aria-label="Present" onClick={() => setPresenting(true)} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-300 px-2.5 text-sm font-medium hover:bg-neutral-50 sm:px-3">
+          <Maximize size={15} /> <span className="hidden sm:inline">Present</span>
         </button>
         {allowDownload && (
           <button
             type="button"
             disabled={!!busy}
             onClick={() => void downloadPdf()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-violet-600 px-3 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
+            aria-label={busy ?? "Download PDF"}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-violet-600 px-2.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-60 sm:px-3"
           >
-            {busy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} {busy ?? "Download PDF"}
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} <span className="hidden sm:inline">{busy ?? "Download PDF"}</span>
           </button>
         )}
       </header>

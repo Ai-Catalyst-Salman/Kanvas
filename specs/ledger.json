@@ -3342,6 +3342,23 @@
         "temp 4-viewport audit (375x812, 768x1024, 1024x768, 1440x900): scrollWidth == innerWidth on /login, editor, Home, /view; 1440 page box and panel identical to baseline",
         "our server stopped, 0 orphans; manual next start PID 2036 (since 2026-12-25) left untouched; D:\\rea-tmp emptied; 0 mojibake"
       ]
+    },
+    "B19-SHARING-END-TO-END-HISTORY-GUARD-SIGNOUT-CONFIRM": {
+      "title": "Batch 19: end-to-end /view sharing (hardened public proxy, sign-in / no-access cards, Can view / Can edit with incremental Drive scopes), Back/Forward lock, 'Sign out of Kanvas?' confirmation",
+      "completed": "2026-12-27",
+      "spec": "specs/parity/batch19-sharing-history-signout.md",
+      "verification": [
+        "root cause: memory-only tokens -> a shared link always opens signed out; the optional browser API key was unset (dead-end text, no button) and the signed-in path used drive.file, which 404s on files another user created",
+        "fix: /api/share/view proxy (id regex, fixed drive.google.com/uc base, <=3 manual hops on an HTTPS Drive-host allow-list, 4 MB streamed cap, 10 s timeout, 60/min + 429 Retry-After, 16 in-flight, AUTH_REQUIRED for Google walls, schema + markup scrub, private no-store nosniff); /view sign-in asks drive.readonly; Edit in Kanvas asks drive on that click (same verified account)",
+        "Google Cloud Console: add drive.readonly and drive (restricted) under OAuth consent screen > Data Access; Internal app: no verification; existing users see a one-time consent prompt",
+        "npx tsc --noEmit (0); npx eslint (0/0)",
+        "npx vitest run 883/884 (+35 tests/batch19-sharing-history-signout.test.ts); the 1 failure is the pre-existing batch10 lazy-3D-pack race (42/42 in isolation)",
+        "mutation: M1 SSRF hop check, M2 id guard, M3 sign-out confirmation gate, M4 back guard, M5 HTML wall -> all caught",
+        "next build: / 568.8 / 176.6 KB (+0.4 / +0.2), /login 571.4 / 177.8 KB (+0.3 / +0.1); 0 .map in .next/static",
+        "live (127.0.0.1:3101 with harness preload scripts/fake-share-upstream.mjs, 0 requests to Google): 6/6 - public link 375/1440 0 errors 0 CSP 0 px overflow; restricted share to mis@ via popup and redirect lands on /view/<id>; probes 400/403/413/429, no leaks, forbidden hosts never fetched; Back/Forward stay on /; modal Cancel / confirm / Back stays on /login",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs: 596/596 incl. B19-0..9, 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "manual next start PID 2036 stopped with the user's approval for the rebuild (not restarted); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+      ]
     }
   }
 }
