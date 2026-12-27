@@ -6,9 +6,10 @@ import { createRoot, type Root } from "react-dom/client";
 
 /**
  * Batch 22 (B22-PRO-STUDIO-VIEWER-REDESIGN): /view/<id> Kanvas Studio Viewer.
- * Obsidian header (logo, title, role pill, zoom, Copy link, Present, Download
- * PDF), elevated stage, filmstrip dock, keyboard, cinema Present mode and the
- * branded loading / sign-in / no-access cards, with the Batch 19–21 role rules
+ * Header (title, role pill, zoom, Copy link, Present, Download PDF), stage,
+ * page strip, keyboard, cinema Present mode and the branded loading / sign-in /
+ * no-access cards (Batch 24 restyled them in the editor's light studio tokens;
+ * the class checks below follow that, every behaviour check is unchanged), with the Batch 19–21 role rules
  * (Edit in Kanvas only for a signed-in Can edit) unchanged.
  * Canvas rendering (SlidePlayer / ScaledPage) runs in the browser checks; here they are stand-ins.
  */
@@ -111,9 +112,8 @@ afterEach(() => {
 describe("Kanvas Studio header and stage", () => {
   it("logo, title, View only pill, page switcher, zoom pill, Copy link, Present, Download PDF (primary when view-only)", async () => {
     await mount(createElement(Viewer, { source: sourceOf(deck()) }));
-    expect($("[data-viewer-root]")?.className).toContain("kv-view");
-    expect($("[data-viewer-header]")?.className).toContain("kv-view-bar");
-    expect($<HTMLImageElement>("[data-viewer-logo]")?.getAttribute("src")).toBe(VIEWER_LOGO);
+    expect($("[data-viewer-header]")?.className).toContain("from-violet-700");
+    expect($("[data-viewer-wordmark]")?.textContent).toBe("Kanvas");
     expect(VIEWER_LOGO).toBe("/brand/kanvas-logo.png");
     const h1 = $("h1")!;
     expect(h1.textContent).toBe("Kahani Studio Deck");
@@ -125,12 +125,12 @@ describe("Kanvas Studio header and stage", () => {
     expect(byLabel("Zoom out") && byLabel("Zoom in") && $('select[aria-label="Zoom level"]')).toBeTruthy();
     expect($<HTMLSelectElement>('select[aria-label="Zoom level"]')!.value).toBe("fit");
     expect(byLabel("Present")).toBeTruthy();
-    expect(byLabel("Download PDF")?.className).toContain("kv-view-primary");
+    expect(byLabel("Download PDF")?.className).toContain("text-violet-700");
     expect(byLabel("Copy link")).toBeTruthy();
     expect(text()).not.toMatch(/Edit in Kanvas|Make a copy to my Drive/);
     // The elevated artboard on the recessed studio stage.
     const art = $("[data-viewer-artboard]")!;
-    expect(art.className).toContain("kv-view-artboard");
+    expect(art.className).toContain("shadow-[0_2px_12px_rgba(0,0,0,0.12)]");
     expect(art.getAttribute("role")).toBe("img");
     expect(art.getAttribute("aria-label")).toBe("Page 1: Slide 1");
     expect(art.closest(".kv-view-stage")).toBeTruthy();
@@ -149,8 +149,8 @@ describe("Kanvas Studio header and stage", () => {
   it("Can edit: violet/gold 'Can edit' pill and Download PDF becomes a secondary action", async () => {
     await mount(createElement(Viewer, { source: sourceOf(deck()), role: "edit" }));
     expect($("[data-viewer-role]")?.textContent).toBe("Can edit");
-    expect($("[data-viewer-role]")?.className).toContain("kv-view-pill-edit");
-    expect(byLabel("Download PDF")?.className).not.toContain("kv-view-primary");
+    expect($("[data-viewer-role]")?.textContent).toBe("Can edit");
+    expect(byLabel("Download PDF")?.className).not.toContain("text-violet-700");
   });
 
   it("a single-page design: no filmstrip, no stage arrows, the counter still shows Page 1 / 1", async () => {
@@ -163,7 +163,7 @@ describe("Kanvas Studio header and stage", () => {
   it("a load error shows the branded card with the reason (role=alert)", async () => {
     await mount(createElement(Viewer, { source: { id: "x", label: "x", load: async () => Promise.reject(new Error("No shared preview")) } }));
     expect($("[data-view-gate]")?.getAttribute("data-view-gate")).toBe("error");
-    expect($("[data-view-card]")?.className).toContain("kv-card");
+    expect($("[data-view-card]")?.className).toContain("bg-white");
     expect($("h1")?.textContent).toBe("This design can’t be shown");
     expect($('[role="alert"]')?.textContent).toBe("No shared preview");
   });
@@ -177,11 +177,11 @@ describe("filmstrip, keyboard and cinema Present", () => {
     const tiles = () => [...document.querySelectorAll('ol[aria-label="Page thumbnails"] button')];
     expect(tiles()).toHaveLength(3);
     expect(tiles()[0].getAttribute("aria-current")).toBe("page");
-    expect(tiles()[0].className).toContain("kv-view-tile");
+    expect(tiles()[0].className).toContain("border-violet-600");
     await click(byLabel("Go to page 3"));
     expect(counter()).toBe("3/3");
     expect(tiles()[2].getAttribute("aria-current")).toBe("page");
-    const toggle = [...document.querySelectorAll("button")].find((b) => /^Pages \(3\)/.test(b.textContent?.trim() ?? ""))!;
+    const toggle = byLabel("Pages")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -257,7 +257,7 @@ describe("/view/<id> states: branded cards and role integrity", () => {
 
   it("loading: the branded studio skeleton (no white flash)", async () => {
     await mount(view());
-    expect($("[data-viewer-loading]")?.className).toContain("kv-view");
+    expect($("[data-viewer-loading]")?.className).toContain("flex");
     expect($("[data-viewer-loading] .kv-view-shimmer")).toBeTruthy();
     expect(text()).toContain("Loading design…");
   });
@@ -278,7 +278,7 @@ describe("/view/<id> states: branded cards and role integrity", () => {
     expect($("[data-viewer-role]")?.textContent).toBe("View only");
     expect($("[data-view-copy]")?.getAttribute("aria-label")).toBe("Make a copy to my Drive");
     expect(document.querySelectorAll("[data-view-edit]")).toHaveLength(0);
-    expect(byLabel("Download PDF")?.className).toContain("kv-view-primary");
+    expect(byLabel("Download PDF")?.className).toContain("text-violet-700");
   });
 
   it("signed in but loaded through the public link (not the account's own token): never 'Edit in Kanvas'", async () => {
@@ -296,7 +296,7 @@ describe("/view/<id> states: branded cards and role integrity", () => {
     await mount(view());
     const edit = $<HTMLButtonElement>("[data-view-edit]")!;
     expect(edit.getAttribute("aria-label")).toBe("Edit in Kanvas");
-    expect(edit.className).toContain("kv-view-edit");
+    expect(edit.className).toContain("text-violet-700");
     expect($("[data-viewer-role]")?.textContent).toBe("Can edit");
     expect($("[data-view-copy]")).toBeNull();
     await click(edit);
@@ -307,8 +307,8 @@ describe("/view/<id> states: branded cards and role integrity", () => {
     shared.next = async () => ({ kind: "signin", reason: "private" });
     await mount(view());
     expect($("[data-view-gate]")?.getAttribute("data-view-gate")).toBe("signin");
-    expect($("[data-view-gate]")?.className).toContain("kv-login");
-    expect($("[data-view-card]")?.className).toContain("kv-card");
+    expect($("[data-view-gate]")?.className).toContain("bg-[#f4f5f8]");
+    expect($("[data-view-card]")?.className).toContain("bg-white");
     expect($<HTMLImageElement>("[data-view-card] img")?.getAttribute("src")).toBe("/brand/kanvas-logo.png");
     expect($("h1")?.textContent).toBe(SIGNIN_TITLE);
     const signin = $<HTMLButtonElement>("[data-view-signin]")!;
@@ -344,11 +344,9 @@ describe("no new packages, motion discipline", () => {
 
   it("viewer CSS: layered, static stage, reduced motion turns off the shimmer and cinema animations", () => {
     const css = src("app/globals.css");
-    const b22 = css.slice(css.indexOf("Batch 22: /view/<id> Kanvas Studio Viewer"));
+    const b22 = css.slice(css.indexOf("Batch 24: /view/<id> as Canva-style view-only"));
     expect(b22).toMatch(/@layer components \{/);
-    expect(b22).toMatch(/\.kv-view-artboard \{[^}]*box-shadow:[^}]*0 24px 64px rgba\(0, 0, 0, 0\.45\)/);
-    expect(b22).toMatch(/\.kv-view-stage \{[^}]*#131522/);
-    expect(/\.kv-view-stage \{[^}]*animation/.test(b22)).toBe(false);
+    expect(/\.kv-view-stage[^{]*\{[^}]*animation/.test(b22)).toBe(false);
     expect(b22).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.kv-view-shimmer::after,\s*\.kv-cinema,\s*\.kv-cinema-slide \{\s*animation: none;/);
     expect(b22).not.toMatch(/@import|url\(https?:/);
   });

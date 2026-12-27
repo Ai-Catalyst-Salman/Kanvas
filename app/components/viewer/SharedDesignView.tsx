@@ -13,7 +13,7 @@ import type { ViewSource } from "@/lib/viewSource";
 import { grantScopes, hasSessionScope, initDrive, saveCopyToDrive, sessionClient, signIn, switchAccount } from "@/components/editor/drive/driveRuntime";
 import { GoogleMark } from "@/components/login/GoogleMark";
 import Viewer from "./Viewer";
-import { ViewerCard as GateCard, ViewerSkeleton, cardGoogle, cardPrimary, cardSecondary } from "./ViewerChrome";
+import { ViewerCard as GateCard, ViewerSkeleton, barBtn, barPrimary, cardGoogle, cardPrimary, cardSecondary } from "./ViewerChrome";
 
 /**
  * Batch 19: /view/<fileId> end to end.
@@ -24,8 +24,9 @@ import { ViewerCard as GateCard, ViewerSkeleton, cardGoogle, cardPrimary, cardSe
  * D. signed in without access: who is signed in, Switch account, Open Kanvas;
  * E. Can edit: "Edit in Kanvas" (asks for `drive` on that click, then /?file=<id>);
  *    Can view: read-only, "Make a copy to my Drive".
- * Batch 22: Kanvas Studio visuals only (obsidian cards, studio header actions, role pill);
- * every state, handler and test hook above is unchanged.
+ * Batch 22: studio header actions and role pill. Batch 24: the Kanvas editor's light studio
+ * look (purple top bar buttons, light cards) and the Home link when signed in; every state,
+ * handler and test hook above is unchanged.
  */
 
 export const SIGNIN_TITLE = "Sign in to view this shared design";
@@ -139,9 +140,9 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
               if (hasSessionScope(DRIVE_FULL_SCOPE)) open();
               else onGrant([DRIVE_FULL_SCOPE], open);
             }}
-            className="kv-view-btn kv-view-edit"
+            className={barPrimary}
           >
-            {busy === "grant" ? <Loader2 size={15} className="animate-spin" /> : <PenLine size={15} />} <span className="hidden lg:inline">Edit in Kanvas</span>
+            {busy === "grant" ? <Loader2 size={16} className="animate-spin" /> : <PenLine size={16} />} <span className="hidden lg:inline">Edit in Kanvas</span>
           </button>
         ) : (
           <button
@@ -159,18 +160,18 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
                   setNotice(describeDriveError(e));
                 });
             }}
-            className="kv-view-btn"
+            className={barBtn}
           >
-            {busy === "copy" ? <Loader2 size={15} className="animate-spin" /> : <Copy size={15} />} <span className="hidden xl:inline">Make a copy to my Drive</span>
+            {busy === "copy" ? <Loader2 size={16} className="animate-spin" /> : <Copy size={16} />} <span className="hidden xl:inline">Make a copy to my Drive</span>
           </button>
         )}
       </>
     ) : null;
     return (
       <>
-        <Viewer source={source} actions={actions} role={signedIn && canEdit ? "edit" : "view"} />
+        <Viewer source={source} actions={actions} role={signedIn && canEdit ? "edit" : "view"} home={signedIn} />
         {notice && (
-          <p role="alert" data-view-notice="" className="kv-view-dock fixed inset-x-3 top-16 z-50 mx-auto max-w-md rounded-xl px-4 py-2.5 text-center text-sm text-white">
+          <p role="alert" data-view-notice="" className="fixed inset-x-3 top-16 z-50 mx-auto max-w-md rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-center text-sm text-neutral-800 shadow-lg">
             {notice}
           </p>
         )}
@@ -235,8 +236,8 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
       <button type="button" data-view-redirect="" disabled={!!busy} onClick={signInHere} className={cardSecondary}>
         {REDIRECT_LABEL}
       </button>
-      <p className="flex items-center justify-center gap-1.5 pt-1 text-xs text-white/55">
-        <ShieldCheck size={13} className="text-[#d4af37]" /> Your Google token stays in this tab’s memory only.
+      <p className="flex items-center justify-center gap-1.5 pt-1 text-xs text-neutral-500">
+        <ShieldCheck size={13} className="text-violet-600" /> Your Google token stays in this tab’s memory only.
       </p>
     </GateCard>
   );

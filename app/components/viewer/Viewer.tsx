@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, GalleryHorizontalEnd, Link2, Loader2, Minus, MonitorPlay, Plus, TriangleAlert } from "lucide-react";
+import Link from "next/link";
+import { Check, ChevronLeft, ChevronRight, Download, Grid2x2, House, Link2, Loader2, Maximize, Minus, PanelBottom, Play, Plus, TriangleAlert, X } from "lucide-react";
 import type { EditorDocument } from "@/lib/schema";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { syncCustomFonts } from "@/lib/customFonts";
@@ -9,28 +10,41 @@ import { viewSourceFor, type ViewSource } from "@/lib/viewSource";
 import { ScaledPage } from "@/components/editor/PageView";
 import { SlidePlayer } from "@/components/editor/SlidePlayer";
 import { CinemaPresent } from "./CinemaPresent";
-import { VIEWER_LOGO, ViewerCard, ViewerSkeleton } from "./ViewerChrome";
+import { BOTTOMBAR, STAGE_BG, TOPBAR, ViewerCard, ViewerSkeleton, barBtn, barPrimary, iconBtn } from "./ViewerChrome";
 
 /**
- * Client view-only mode (parity spec batch 4 §5.6): no editor chrome, a
+ * Client view-only mode (parity spec batch 4 §5.6): no editor tools, a
  * responsive slide, page switcher, zoom and an optional "Download PDF".
  * The document comes from a ViewSource (local autosave or the Share preview
  * snapshot; Drive via /view/[driveFileId]). Batch 4C: page changes play
  * animations and transitions (SlidePlayer).
  *
- * Batch 22 (Kanvas Studio Viewer): obsidian glass header (logo, title, role
- * pill, page switcher, zoom, Copy link, Present, Download PDF, role actions),
- * a recessed dark-slate stage with the elevated artboard, a collapsible
- * filmstrip dock (≥ 768 px; phones get a floating Prev / Page / Next dock),
- * cinema Present mode and keys: ← / → pages, + / − zoom, 0 fit, F present.
+ * Batch 24 (Canva-style view-only inside the Kanvas studio): the editor's own
+ * chrome without a single editing tool. Purple TopBar (Kanvas wordmark, Home
+ * when signed in, role badge, centred title, role actions, Present, Copy link,
+ * Download PDF), the light-gray Stage with the white page, the white PageStrip
+ * (no "+" page, collapsible via Pages; open from 768 px) and the white
+ * BottomBar (Pages, Page X / Y, ‹ ›, Grid view, zoom slider 25–200 %, Fit /
+ * zoom menu, Full screen). Grid view is a light overview of every page.
+ * Present stays the dark cinema mode. Keys: ← / → pages, + / − zoom, 0 fit,
+ * F present, Esc closes Grid view.
  */
 
-const ZOOMS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+const ZOOM_MIN = 25;
+const ZOOM_MAX = 200;
+const THUMB_H = 72;
 
 export type ViewerRole = "view" | "edit";
 
-/** Batch 19: `actions` adds buttons to the header (Edit in Kanvas / Make a copy on shared Drive designs). Batch 22: `role` picks the pill and the primary action. */
-export default function Viewer({ driveFileId, source, actions, role = "view" }: { driveFileId?: string; source?: ViewSource; actions?: ReactNode; role?: ViewerRole }) {
+/** Strip open by default from 768 px (collapsed on phones for canvas space). */
+const wideScreen = () => typeof window === "undefined" || (window.matchMedia?.("(min-width: 768px)").matches ?? true);
+
+/**
+ * Batch 19: `actions` adds buttons to the top bar (Edit in Kanvas / Make a copy on shared Drive designs).
+ * Batch 22: `role` picks the badge and the primary action. Batch 24: `home` shows the Home link (signed in).
+ */
+export default function Viewer({ driveFileId, source, actions, role = "view", home = false }: { driveFileId?: string; source?: ViewSource; actions?: ReactNode; role?: ViewerRole; home?: boolean }) {
   const [doc, setDoc] = useState<EditorDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
@@ -38,7 +52,8 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [presenting, setPresenting] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [stripOpen, setStripOpen] = useState(true);
+  const [stripOpen, setStripOpen] = useState(wideScreen);
+  const [grid, setGrid] = useState(false);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stageRef = useRef<HTMLElement>(null);
@@ -68,7 +83,7 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
     const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(node);
     return () => ro.disconnect();
-  }, [doc]);
+  }, [doc, grid]);
 
   useEffect(() => () => clearTimeout(copyTimer.current), []);
 
@@ -86,7 +101,10 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if ((e.target as HTMLElement)?.closest?.("input,select,textarea,[contenteditable='true']")) return;
       const k = e.key;
-      if (k === "ArrowRight" || k === "PageDown") go(index + 1);
+      if (grid) {
+        if (k !== "Escape") return;
+        setGrid(false);
+      } else if (k === "ArrowRight" || k === "PageDown") go(index + 1);
       else if (k === "ArrowLeft" || k === "PageUp") go(index - 1);
       else if (k === "Home") go(0);
       else if (k === "End") go(count - 1);
@@ -99,7 +117,7 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [presenting, doc, go, index, count, zoomIn, zoomOut]);
+  }, [presenting, doc, grid, go, index, count, zoomIn, zoomOut]);
 
   if (error)
     return (
@@ -110,6 +128,9 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
   const { width, height } = doc.size;
   const page = doc.pages[Math.min(index, count - 1)];
   const multi = count > 1;
+  const pct = Math.round(scale * 100);
+  const thumbW = Math.round((THUMB_H * width) / height);
+  const title = doc.title || "Untitled design";
 
   const downloadPdf = async () => {
     setBusy("Preparing PDF…");
@@ -135,75 +156,65 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
       .catch(() => setCopied(false));
   };
 
+  const pick = (i: number) => {
+    go(i);
+    setGrid(false);
+  };
+
   return (
-    <div data-viewer-root="" className="kv-view flex h-dvh flex-col overflow-hidden text-white">
-      <header data-viewer-header="" className="kv-view-bar relative z-20 flex h-14 shrink-0 items-center gap-1.5 px-2 sm:gap-2 sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img data-viewer-logo="" src={VIEWER_LOGO} alt="Kanvas" width={28} height={28} className="h-7 w-7 shrink-0 rounded-md object-contain" draggable={false} />
-          <span aria-hidden="true" className="hidden text-[15px] font-semibold tracking-tight lg:inline">
+    <div data-viewer-root="" className="flex h-dvh flex-col overflow-hidden bg-white text-neutral-900">
+      {/* Top bar: the editor's TopBar tokens, read-only content. */}
+      <header data-viewer-header="" className={`${TOPBAR} relative z-20`}>
+        <div className="flex min-w-0 shrink-0 items-center gap-1 sm:flex-1">
+          {home && (
+            <Link href="/" aria-label="Kanvas home" title="Kanvas home" data-viewer-home="" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-white/15">
+              <House size={17} />
+            </Link>
+          )}
+          <span data-viewer-wordmark="" className="mr-1 select-none font-semibold tracking-tight sm:mr-2">
             Kanvas
           </span>
-          <span aria-hidden="true" className="hidden h-5 w-px shrink-0 bg-white/15 lg:block" />
-          <h1 className="min-w-0 truncate text-sm font-medium text-white/90" title={doc.title || "Untitled design"}>
-            {doc.title || "Untitled design"}
-          </h1>
-          <span data-viewer-role={role} className={`kv-view-pill hidden shrink-0 sm:inline-flex ${role === "edit" ? "kv-view-pill-edit" : ""}`}>
+          <span data-viewer-role={role} className="hidden h-6 shrink-0 items-center rounded-md bg-white/15 px-2 text-xs font-medium sm:inline-flex">
             {role === "edit" ? "Can edit" : "View only"}
           </span>
         </div>
-        <nav aria-label="Pages" data-viewer-pages="" className="kv-view-pages kv-view-dock">
-          <button type="button" aria-label="Previous page" disabled={index === 0} onClick={() => go(index - 1)} className="kv-view-icon">
-            <ChevronLeft size={18} />
-          </button>
-          <span className="min-w-20 text-center text-sm tabular-nums" aria-live="polite">
-            Page {index + 1} / {count}
-          </span>
-          <button type="button" aria-label="Next page" disabled={index >= count - 1} onClick={() => go(index + 1)} className="kv-view-icon">
-            <ChevronRight size={18} />
-          </button>
-        </nav>
-        <div className="hidden shrink-0 items-center gap-1 md:flex" role="group" aria-label="Zoom">
-          <button type="button" aria-label="Zoom out" onClick={zoomOut} className="kv-view-icon">
-            <Minus size={16} />
-          </button>
-          <select aria-label="Zoom level" value={zoom === "fit" ? "fit" : String(zoom)} onChange={(e) => setZoom(e.target.value === "fit" ? "fit" : Number(e.target.value))} className="kv-view-zoom">
-            <option value="fit">Fit ({Math.round(fitScale * 100)}%)</option>
-            {ZOOMS.map((z) => (
-              <option key={z} value={String(z)}>
-                {Math.round(z * 100)}%
-              </option>
-            ))}
-          </select>
-          <button type="button" aria-label="Zoom in" onClick={zoomIn} className="kv-view-icon">
-            <Plus size={16} />
-          </button>
+        <div data-viewer-title="" className="flex min-w-0 flex-1 justify-center px-1">
+          <h1 className="min-w-0 max-w-72 truncate rounded-md px-2 py-1 text-center text-sm" title={title}>
+            {title}
+          </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button type="button" aria-label="Copy link" data-viewer-copy-link="" data-copied={copied} onClick={copyLink} className="kv-view-btn">
-            {copied ? <Check size={15} className="text-emerald-300" /> : <Link2 size={15} />}
+        <div className="flex min-w-0 shrink-0 items-center justify-end gap-1 sm:flex-1 sm:gap-2">
+          {actions}
+          <button type="button" aria-label="Present" onClick={() => setPresenting(true)} className={barBtn}>
+            <Play size={16} /> <span className="hidden lg:inline">Present</span>
+          </button>
+          <button type="button" aria-label="Copy link" data-viewer-copy-link="" data-copied={copied} onClick={copyLink} className={barBtn}>
+            {copied ? <Check size={16} /> : <Link2 size={16} />}
             <span className={copied ? "inline" : "hidden xl:inline"}>{copied ? "Copied!" : "Copy link"}</span>
           </button>
           <span role="status" className="sr-only">
             {copied ? "Link copied" : ""}
           </span>
-          {actions}
-          <button type="button" aria-label="Present" onClick={() => setPresenting(true)} className="kv-view-btn">
-            <MonitorPlay size={15} /> <span className="hidden xl:inline">Present</span>
-          </button>
           {allowDownload && (
-            <button type="button" disabled={!!busy} onClick={() => void downloadPdf()} aria-label={busy ?? "Download PDF"} className={`kv-view-btn ${role === "edit" ? "" : "kv-view-primary"}`}>
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} <span className="hidden xl:inline">{busy ?? "Download PDF"}</span>
+            <button type="button" disabled={!!busy} onClick={() => void downloadPdf()} aria-label={busy ?? "Download PDF"} className={role === "edit" ? barBtn : barPrimary}>
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />} <span className="hidden lg:inline">{busy ?? "Download PDF"}</span>
             </button>
           )}
         </div>
       </header>
-      <div className="kv-view-stage relative min-h-0 flex-1">
-        {/* The bottom padding keeps the fitted artboard clear of the docks (phone page dock; filmstrip from 768 px). */}
-        <main ref={stageRef} aria-label="Design preview" className={`absolute inset-0 overflow-auto pb-16 ${multi ? (stripOpen ? "md:pb-24" : "md:pb-16") : "md:pb-0"}`}>
-          {scale > 0 && (
+
+      {/* Stage: the editor's light-gray workspace with the white page. */}
+      <div data-viewer-stage="" className={`kv-view-stage relative min-h-0 flex-1 ${STAGE_BG}`}>
+        <main ref={stageRef} aria-label="Design preview" className="absolute inset-0 overflow-auto [overflow-anchor:none]">
+          {scale > 0 && !grid && (
             <div className="flex min-h-full min-w-full items-center justify-center p-6" style={{ width: zoom === "fit" ? undefined : width * scale + 48 }}>
-              <div data-viewer-artboard="" className="kv-view-artboard shrink-0" style={{ width: width * scale, height: height * scale }} role="img" aria-label={`Page ${index + 1}${page.title ? `: ${page.title}` : ""}`}>
+              <div
+                data-viewer-artboard=""
+                className="relative shrink-0 overflow-hidden bg-white shadow-[0_2px_12px_rgba(0,0,0,0.12)]"
+                style={{ width: width * scale, height: height * scale }}
+                role="img"
+                aria-label={`Page ${index + 1}${page.title ? `: ${page.title}` : ""}`}
+              >
                 <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width, height }}>
                   <SlidePlayer pages={doc.pages} index={Math.min(index, count - 1)} width={width} height={height} />
                 </div>
@@ -211,37 +222,145 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
             </div>
           )}
         </main>
-        {multi && (
+        {multi && !grid && (
           <>
-            {/* Mouse-only arrows (hover); keyboard and screen readers use the Pages switcher. */}
-            <button type="button" aria-hidden="true" tabIndex={-1} disabled={index === 0} onClick={() => go(index - 1)} className="kv-view-float kv-view-dock left-3 hidden md:flex">
+            {/* Mouse-only arrows (hover); keyboard and screen readers use the bottom bar. */}
+            <button type="button" aria-hidden="true" tabIndex={-1} disabled={index === 0} onClick={() => go(index - 1)} className="kv-view-float left-3 hidden md:flex">
               <ChevronLeft size={20} />
             </button>
-            <button type="button" aria-hidden="true" tabIndex={-1} disabled={index >= count - 1} onClick={() => go(index + 1)} className="kv-view-float kv-view-dock right-3 hidden md:flex">
+            <button type="button" aria-hidden="true" tabIndex={-1} disabled={index >= count - 1} onClick={() => go(index + 1)} className="kv-view-float right-3 hidden md:flex">
               <ChevronRight size={20} />
             </button>
-            <footer data-viewer-filmstrip="" className="pointer-events-none absolute inset-x-3 bottom-3 z-10 hidden justify-center md:flex">
-              <div className="kv-view-dock pointer-events-auto flex min-w-0 max-w-full items-center gap-2 rounded-2xl p-1.5">
-                <button type="button" aria-expanded={stripOpen} aria-controls="kv-view-strip" onClick={() => setStripOpen((o) => !o)} className="kv-view-btn shrink-0">
-                  <GalleryHorizontalEnd size={15} /> Pages ({count}) {stripOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-                </button>
-                {stripOpen && (
-                  <ol id="kv-view-strip" aria-label="Page thumbnails" className="flex min-w-0 gap-2 overflow-x-auto p-1">
-                    {doc.pages.map((p, i) => (
-                      <li key={p.id} className="shrink-0">
-                        <button type="button" aria-label={`Go to page ${i + 1}`} aria-current={i === index ? "page" : undefined} onClick={() => go(i)} className="kv-view-tile relative block overflow-hidden">
-                          <ScaledPage page={p} width={width} height={height} boxWidth={Math.round((52 * width) / height)} />
-                          <span className="absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 text-[10px] text-white">{i + 1}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-            </footer>
           </>
         )}
+        {grid && (
+          <section aria-label="All pages" data-viewer-grid="" className="absolute inset-0 z-10 overflow-auto p-4 sm:p-8">
+            <div className="mx-auto mb-4 flex max-w-6xl items-center justify-between">
+              <h2 className="text-sm font-semibold text-neutral-700">
+                {count} {count === 1 ? "page" : "pages"}
+              </h2>
+              <button type="button" aria-label="Close grid view" onClick={() => setGrid(false)} className={`${iconBtn()} bg-white shadow-sm`}>
+                <X size={16} />
+              </button>
+            </div>
+            <ol className="mx-auto grid max-w-6xl grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 sm:gap-6">
+              {doc.pages.map((p, i) => (
+                <li key={p.id} className="min-w-0">
+                  <button
+                    type="button"
+                    aria-label={`Open page ${i + 1}`}
+                    aria-current={i === index ? "page" : undefined}
+                    onClick={() => pick(i)}
+                    className={`block w-full overflow-hidden rounded-md border-2 bg-white text-left shadow-[0_2px_12px_rgba(0,0,0,0.08)] ${i === index ? "border-violet-600" : "border-transparent ring-1 ring-neutral-200 hover:ring-neutral-400"}`}
+                  >
+                    <span className="block" style={{ aspectRatio: `${width} / ${height}` }}>
+                      <GridThumb page={p} width={width} height={height} />
+                    </span>
+                  </button>
+                  <span className="mt-1.5 block truncate text-xs text-neutral-600">
+                    {i + 1}
+                    {p.title ? ` · ${p.title}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
       </div>
+
+      {/* Page strip: the editor's PageStrip look, read-only (no "+", no duplicate / delete). */}
+      {multi && stripOpen && !grid && (
+        <nav aria-label="Pages strip" data-viewer-filmstrip="" className="shrink-0 border-t border-neutral-200 bg-white">
+          <ol id="kv-view-strip" aria-label="Page thumbnails" className="flex items-center gap-3 overflow-x-auto px-4 py-2">
+            {doc.pages.map((p, i) => (
+              <li key={p.id} className="relative shrink-0">
+                <button
+                  type="button"
+                  aria-label={`Go to page ${i + 1}`}
+                  aria-current={i === index ? "page" : undefined}
+                  onClick={() => go(i)}
+                  className={`block overflow-hidden rounded-md border-2 bg-white ${i === index ? "border-violet-600" : "border-transparent ring-1 ring-neutral-200 hover:ring-neutral-400"}`}
+                >
+                  <ScaledPage page={p} width={width} height={height} boxWidth={thumbW} />
+                </button>
+                <span aria-hidden="true" className="absolute bottom-1 left-1.5 rounded bg-black/55 px-1 text-[10px] text-white">
+                  {i + 1}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
+
+      {/* Bottom bar: the editor's BottomBar tokens. */}
+      <footer data-viewer-bottombar="" className={BOTTOMBAR}>
+        {multi && !grid && (
+          <button type="button" aria-label="Pages" title="Pages" aria-pressed={stripOpen} aria-expanded={stripOpen} aria-controls="kv-view-strip" onClick={() => setStripOpen((o) => !o)} className={iconBtn(stripOpen)}>
+            <PanelBottom size={16} />
+            <span className="ml-1 hidden text-xs sm:inline">Pages</span>
+          </button>
+        )}
+        <nav aria-label="Pages" data-viewer-pages="" className="flex items-center gap-0.5">
+          <button type="button" aria-label="Previous page" disabled={index === 0 || grid} onClick={() => go(index - 1)} className={iconBtn()}>
+            <ChevronLeft size={16} />
+          </button>
+          <span className="min-w-[4.5rem] text-center text-xs tabular-nums text-neutral-500" aria-live="polite">
+            Page {index + 1} / {count}
+          </span>
+          <button type="button" aria-label="Next page" disabled={index >= count - 1 || grid} onClick={() => go(index + 1)} className={iconBtn()}>
+            <ChevronRight size={16} />
+          </button>
+        </nav>
+        <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
+          <button type="button" aria-label={grid ? "Close grid view" : "Grid view"} title={grid ? "Close grid view" : "Grid view"} aria-pressed={grid} onClick={() => setGrid((g) => !g)} className={iconBtn(grid)}>
+            <Grid2x2 size={16} />
+          </button>
+          {!grid && (
+            <>
+              <button type="button" aria-label="Zoom out" title="Zoom out (−)" onClick={zoomOut} className={iconBtn(false, "hidden sm:inline-flex")}>
+                <Minus size={16} />
+              </button>
+              <input
+                type="range"
+                aria-label="Zoom"
+                min={ZOOM_MIN}
+                max={ZOOM_MAX}
+                step={5}
+                value={Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, pct))}
+                onChange={(e) => setZoom(Number(e.target.value) / 100)}
+                onKeyDown={(e) => e.stopPropagation()}
+                data-viewer-zoom-slider=""
+                className="hidden w-28 accent-violet-600 md:block lg:w-40"
+              />
+              <select
+                aria-label="Zoom level"
+                value={zoom === "fit" ? "fit" : String(zoom)}
+                onChange={(e) => setZoom(e.target.value === "fit" ? "fit" : Number(e.target.value))}
+                className="h-8 max-w-[5.5rem] rounded-md border border-neutral-300 bg-white px-1 text-xs sm:max-w-none"
+              >
+                <option value="fit">Fit ({Math.round(fitScale * 100)}%)</option>
+                {zoom !== "fit" && !ZOOMS.includes(zoom) && (
+                  <option value={String(zoom)} hidden>
+                    {pct}%
+                  </option>
+                )}
+                {ZOOMS.map((z) => (
+                  <option key={z} value={String(z)}>
+                    {Math.round(z * 100)}%
+                  </option>
+                ))}
+              </select>
+              <button type="button" aria-label="Zoom in" title="Zoom in (+)" onClick={zoomIn} className={iconBtn(false, "hidden sm:inline-flex")}>
+                <Plus size={16} />
+              </button>
+            </>
+          )}
+          <button type="button" aria-label="Full screen" title="Full screen (F)" onClick={() => setPresenting(true)} className={iconBtn()}>
+            <Maximize size={16} />
+          </button>
+        </div>
+      </footer>
+
       {presenting && (
         <CinemaPresent
           pages={doc.pages}
@@ -254,5 +373,23 @@ export default function Viewer({ driveFileId, source, actions, role = "view" }: 
         />
       )}
     </div>
+  );
+}
+
+/** A grid tile: the page scaled to the tile's measured width. */
+function GridThumb({ page, width, height }: { page: EditorDocument["pages"][number]; width: number; height: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.floor(e.contentRect.width)));
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <span ref={ref} className="block h-full w-full">
+      {w > 0 && <ScaledPage page={page} width={width} height={height} boxWidth={w} />}
+    </span>
   );
 }

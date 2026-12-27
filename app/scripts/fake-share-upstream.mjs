@@ -129,10 +129,19 @@ if (FIXTURES && SMTP_PORT && SMTP_LOG) {
         const cmd = line.slice(0, 4).toUpperCase();
         if (cmd === "EHLO" || cmd === "HELO") sock.write("250-fake-smtp.local\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n");
         else if (cmd === "AUTH") say("235 2.7.0 Authentication successful");
-        else if (cmd === "MAIL") (msg.from = line.slice(10).trim()), say("250 2.1.0 OK");
-        else if (cmd === "RCPT") msg.to.push(line.slice(8).trim()), say("250 2.1.5 OK");
-        else if (cmd === "DATA") (inData = true), say("354 End data with <CR><LF>.<CR><LF>");
-        else if (cmd === "QUIT") say("221 2.0.0 Bye"), sock.end();
+        else if (cmd === "MAIL") {
+          msg.from = line.slice(10).trim();
+          say("250 2.1.0 OK");
+        } else if (cmd === "RCPT") {
+          msg.to.push(line.slice(8).trim());
+          say("250 2.1.5 OK");
+        } else if (cmd === "DATA") {
+          inData = true;
+          say("354 End data with <CR><LF>.<CR><LF>");
+        } else if (cmd === "QUIT") {
+          say("221 2.0.0 Bye");
+          sock.end();
+        }
         else if (cmd === "RSET" || cmd === "NOOP") say("250 OK");
         else say("502 5.5.2 Command not recognized");
       }

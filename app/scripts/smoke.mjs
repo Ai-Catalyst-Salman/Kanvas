@@ -6535,9 +6535,22 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     JSON.stringify(pub),
   );
 
-  // Batch 22: Kanvas Studio Viewer on the public 3-page link (4 viewports): obsidian header with the logo, elevated
-  // artboard, filmstrip (≥ 768) or phone page dock, Copy link → "Copied!", F → cinema Present, Esc exits; branded sign-in card.
+  // Batch 22 → Batch 24: Canva-style view-only in the Kanvas studio on the public 3-page link (4 viewports): the editor's
+  // purple top bar, light-gray stage with the white page, white bottom bar (Pages, zoom slider, Fit menu, Grid view), page
+  // strip from 768 px, no editing tool; Copy link → "Copied!", F → dark cinema Present, Esc back; light sign-in card.
   {
+    // A computed colour (Tailwind 4 gives oklch) composited on white, as sRGB luminance 0–255 (canvas does the conversion).
+    const lum = (loc) =>
+      loc.evaluate((e) => {
+        const c = document.createElement("canvas").getContext("2d");
+        const st = getComputedStyle(e);
+        c.fillStyle = "#fff";
+        c.fillRect(0, 0, 1, 1);
+        c.fillStyle = st.backgroundColor;
+        c.fillRect(0, 0, 1, 1);
+        const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+        return Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
+      });
     const b22 = [];
     for (const [width, height] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
       const v = await ctx19({ viewport: { width, height } });
@@ -6545,43 +6558,64 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
       await v.p.goto(`${BASE}/view/${pubId}`);
       await v.p.getByText(/^Page 1 \/ 3$/).waitFor({ timeout: 20000 });
       const art = await v.p.locator("[data-viewer-artboard]").boundingBox();
+      const head = v.p.locator("[data-viewer-header]");
       const r = {
         width,
-        of: await overflow(v.p),
-        logo: await v.p.locator("[data-viewer-logo]").evaluate((i) => i.getAttribute("src") === "/brand/kanvas-logo.png" && i.complete && i.naturalWidth > 0),
-        bar: await v.p.locator("[data-viewer-header]").evaluate((e) => e.classList.contains("kv-view-bar")),
+        wordmark: (await v.p.locator("[data-viewer-wordmark]").innerText()) === "Kanvas",
+        bar: (await head.evaluate((e) => getComputedStyle(e).backgroundImage.startsWith("linear-gradient") && e.getBoundingClientRect().height === 56)) && !(await head.evaluate((e) => e.className.includes("kv-view-bar"))),
+        stage: await lum(v.p.locator("[data-viewer-stage]")),
+        bottom: (await lum(v.p.locator("[data-viewer-bottombar]"))) === 255 && (await v.p.locator("[data-viewer-bottombar]").evaluate((e) => e.getBoundingClientRect().height)) === 44,
         art: !!art && art.width > 120 && art.x >= 0 && art.x + art.width <= width,
         pill: (await v.p.locator("[data-viewer-role]").innerText().catch(() => "")) || (await v.p.locator("[data-viewer-role]").textContent()),
-        tiles: width >= 768 ? await v.p.getByRole("list", { name: "Page thumbnails" }).getByRole("button").count() : 3,
+        tools: await v.p.evaluate(() => [...document.querySelectorAll("button,[role=menuitem],[role=tab]")].filter((b) => /^(Elements|Templates|Text|Uploads|Tools|Add page|Undo|Redo|Share)$/.test((b.getAttribute("aria-label") || b.textContent || "").trim())).length + document.querySelectorAll('[role="menubar"],[data-kv-topbar],[data-kv-rail],[contenteditable="true"]').length),
+        tiles: width >= 768 ? await v.p.getByRole("list", { name: "Page thumbnails" }).getByRole("button").count() : (await v.p.locator("[data-viewer-filmstrip]").count()) === 0 ? 3 : -1,
       };
+      // Zoom: the slider (from 768 px) or the Fit / zoom menu; the select follows the slider.
+      if (width >= 768) {
+        await v.p.getByRole("slider", { name: "Zoom" }).fill("150");
+        r.zoom = (await v.p.getByRole("combobox", { name: "Zoom level" }).inputValue()) === "1.5" && (await v.p.locator("[data-viewer-artboard]").boundingBox()).width > art.width;
+      } else {
+        await v.p.getByRole("combobox", { name: "Zoom level" }).selectOption("1.5");
+        r.zoom = (await v.p.locator("[data-viewer-artboard]").boundingBox()).width > art.width;
+      }
+      await v.p.getByRole("combobox", { name: "Zoom level" }).selectOption("fit");
+      // Grid view: overview → page 2 → closes; Esc closes it too.
+      await v.p.getByRole("button", { name: "Grid view", exact: true }).click();
+      const gridOpen = await v.p.getByRole("region", { name: "All pages" }).isVisible();
+      await v.p.getByRole("button", { name: "Open page 2" }).click();
+      const jumped = (await v.p.getByText(/^Page 2 \/ 3$/).count()) === 1 && (await v.p.getByRole("region", { name: "All pages" }).count()) === 0;
+      await v.p.getByRole("button", { name: "Grid view", exact: true }).click();
+      await v.p.keyboard.press("Escape");
+      r.grid = gridOpen && jumped && (await v.p.getByRole("region", { name: "All pages" }).count()) === 0;
       if (width >= 768) await v.p.getByRole("button", { name: "Go to page 3" }).click();
       else await v.p.getByRole("button", { name: "Next page" }).click();
-      r.paged = (await v.p.getByText(width >= 768 ? /^Page 3 \/ 3$/ : /^Page 2 \/ 3$/).count()) === 1;
+      r.paged = (await v.p.getByText(/^Page 3 \/ 3$/).count()) === 1;
       await v.p.getByRole("button", { name: "Copy link" }).click();
       await v.p.waitForTimeout(200);
       r.copied = (await v.p.getByRole("button", { name: "Copy link" }).innerText()).includes("Copied!") && (await v.p.evaluate(() => navigator.clipboard.readText())) === `${BASE}/view/${pubId}`;
       await v.p.locator("[data-viewer-header] h1").click();
       await v.p.keyboard.press("f");
-      r.present = await v.p.getByRole("dialog", { name: "Presentation" }).isVisible().catch(() => false);
+      r.present = (await v.p.getByRole("dialog", { name: "Presentation" }).isVisible().catch(() => false)) && (await lum(v.p.getByRole("dialog", { name: "Presentation" }))) < 20;
       await v.p.keyboard.press("Escape");
       await v.p.waitForTimeout(250);
       if (await v.p.getByRole("dialog", { name: "Presentation" }).count()) await v.p.keyboard.press("Escape");
       await v.p.waitForTimeout(150);
       r.exited = (await v.p.getByRole("dialog", { name: "Presentation" }).count()) === 0;
+      r.of = await overflow(v.p);
       b22.push(r);
       await done19(v);
     }
     check(
-      "B22-1 studio viewer at 375 / 768 / 1024 / 1440: 0 px overflow, Kanvas logo, obsidian header, elevated artboard, View only pill, filmstrip / phone dock paging, Copy link → Copied!, F → cinema Present, Esc exits",
-      b22.every((x) => x.of <= 0 && x.logo && x.bar && x.art && /View only/.test(x.pill ?? "") && x.tiles === 3 && x.paged && x.copied && x.present && x.exited),
+      "B22-1 / B24-1 view-only in the Kanvas studio at 375 / 768 / 1024 / 1440: 0 px overflow, purple 56 px top bar + Kanvas wordmark, light stage, white 44 px bottom bar, View only badge, 0 editing tools, zoom (slider / menu), Grid view open → page 2 → Esc, strip (≥ 768) / bottom-bar paging, Copy link → Copied!, F → dark cinema, Esc back",
+      b22.every((x) => x.of <= 0 && x.wordmark && x.bar && x.stage >= 200 && x.bottom && x.art && /View only/.test(x.pill ?? "") && x.tools === 0 && x.tiles === 3 && x.zoom && x.grid && x.paged && x.copied && x.present && x.exited),
       JSON.stringify(b22),
     );
     const g = await ctx19({ viewport: { width: 375, height: 812 } });
     await g.p.goto(`${BASE}/view/${asView.id}`);
     await g.p.getByRole("heading", { name: "Sign in to view this shared design" }).waitFor({ timeout: 20000 });
     const card22 = await g.p.locator("[data-view-card]").boundingBox();
-    const gate22 = { of: await overflow(g.p), card: !!card22 && card22.x >= 0 && card22.x + card22.width <= 375, glass: await g.p.locator("[data-view-card]").evaluate((e) => e.classList.contains("kv-card")), google: await g.p.getByRole("button", { name: /Sign in with Google|Loading Google Sign-In/ }).isVisible(), here: await g.p.getByRole("button", { name: /Sign in in this tab/ }).isVisible() };
-    check("B22-2 private link at 375: branded frosted-glass sign-in card fits (0 px overflow), Sign in with Google + in-tab fallback visible", gate22.of <= 0 && gate22.card && gate22.glass && gate22.google && gate22.here, JSON.stringify(gate22));
+    const gate22 = { of: await overflow(g.p), card: !!card22 && card22.x >= 0 && card22.x + card22.width <= 375, light: (await lum(g.p.locator("[data-view-card]"))) === 255 && (await lum(g.p.locator("[data-view-gate]"))) >= 240, google: await g.p.getByRole("button", { name: /Sign in with Google|Loading Google Sign-In/ }).isVisible(), here: await g.p.getByRole("button", { name: /Sign in in this tab/ }).isVisible() };
+    check("B22-2 / B24-2 private link at 375: light Kanvas sign-in card (white on the soft studio canvas) fits (0 px overflow), Sign in with Google + in-tab fallback visible", gate22.of <= 0 && gate22.card && gate22.light && gate22.google && gate22.here, JSON.stringify(gate22));
     await done19(g);
   }
 

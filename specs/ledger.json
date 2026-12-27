@@ -3419,6 +3419,20 @@
         "live 127.0.0.1:3101 without SMTP env: 10 grey-box probes (401 x2, 403 cross-site, 413, 415, 400 x2, 405, 403 not owner, 503 SMTP_NOT_CONFIGURED) and the Share flow at 1440 / 1024 (sendNotificationEmail=false, Bearer header, honest status, share kept, 0 CSP, only the expected 503 resource line): 13/13",
         "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs with the loopback SMTP sink: 605/605 (+B23-1 email content, +B23-2 probes), 0 console / CSP errors, 0 unhandled rejections (two earlier runs hit a transient B19-7 Back timing and a staticimgly.com model download in B14-1, both green on rerun); servers stopped; D:\\rea-tmp emptied; 0 mojibake"
       ]
+    },
+    "B24-CANVA-NATIVE-VIEW-ONLY-UI": {
+      "title": "Batch 24: /view/<id> as Canva-style view-only inside the Kanvas studio (editor TopBar / Stage / PageStrip / BottomBar tokens, Grid view, zoom slider, light sign-in / no-access cards; dark obsidian viewer theme removed, Present stays the dark cinema)",
+      "completed": "2026-12-27",
+      "spec": "specs/parity/batch24-canva-native-viewer.md",
+      "verification": [
+        "modified: components/viewer/ViewerChrome.tsx (TOPBAR / STAGE_BG / BOTTOMBAR / barBtn / barPrimary / iconBtn(active, display), light skeleton + cards), Viewer.tsx (light studio, strip, bottom bar, Grid view, zoom slider), SharedDesignView.tsx (light buttons / toast, Home when signed in), CinemaPresent.tsx (HUD class), app/globals.css (B22 dark block replaced by the Batch 24 layer); 0 editor / auth / drive / share-API files touched; package.json unchanged",
+        "tests: new tests/batch24-canva-native-viewer.test.ts (21); tests/batch22-pro-studio-viewer.test.ts class / CSS checks only (role, security, keyboard, dependency checks unchanged); smoke B22-1 / B24-1 and B22-2 / B24-2 aligned to the light studio",
+        "npx tsc --noEmit (0); npx eslint . (0 errors / 0 warnings; the 4 pre-existing harness warnings in scripts/fake-share-upstream.mjs fixed)",
+        "npx vitest run --maxWorkers=2: 1035/1035 (44 files); mutation 4/4 (Edit-token rule, Grid Esc, phone strip default, TopBar gradient)",
+        "next build OK; startup JS / 572.1 KB (0), /login 571.4 (0), /view 569.5 (+1.1, Grid view + slider); 0 client .map, 0 secrets",
+        "live 127.0.0.1:3101 at 375 / 768 / 1024 / 1440: 0 px overflow (public + private), 0 clipped controls, 56 px gradient bar, stage luminance 236 (not #131522), white 44 px bottom bar, 0 editing tools, zoom slider / menu, Grid open -> page 3 -> closed, Present dark cinema + Esc, light sign-in card, 0 CSP, 0 app console errors (only the private link's designed Drive 404 / proxy 403)",
+        "drawer jitter 261 STABLE, CLS 0; smoke 605/605 (an earlier run hit a one-off E10 editor grid-drag timeout; no editor file or class changed, clean on rerun); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+      ]
     }
   }
 }

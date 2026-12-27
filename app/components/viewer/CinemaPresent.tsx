@@ -8,7 +8,7 @@ import { SlidePlayer } from "@/components/editor/SlidePlayer";
 const IDLE_MS = 2500;
 
 /**
- * Batch 22: the /view cinema Present mode. Edge-to-edge #07070c backdrop, the
+ * Batch 22: the /view cinema Present mode (Batch 24: still the only dark surface of /view, like Canva). Edge-to-edge #07070c backdrop, the
  * slide scaled to the window, a floating translucent HUD (Prev, Page X of Y,
  * Next, Exit (Esc)) that fades after 2.5 s without the pointer. Keys: → / Space
  * / PageDown next, ← / PageUp previous, Home / End, Esc or F exits (Esc also
@@ -109,7 +109,7 @@ export function CinemaPresent({ pages, size, startIndex, onExit }: { pages: Page
           aria-label="Presentation controls"
           data-idle={idle}
           onClick={(e) => e.stopPropagation()}
-          className="kv-cinema-hud kv-view-dock pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-1.5"
+          className="kv-cinema-hud pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-1.5"
         >
           <button type="button" aria-label="Previous slide" disabled={index === 0} onClick={prev} className={hudBtn}>
             <ChevronLeft size={17} /> <span className="hidden sm:inline">Prev</span>
