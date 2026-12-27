@@ -29,7 +29,7 @@ import { createShape } from "@/lib/factory";
 
 const ROOT = join(__dirname, "..");
 const src = (p: string) => readFileSync(join(ROOT, p), "utf8");
-const DOMAIN = "example.com"; // the fake Drive account is test.user@example.com
+const DOMAIN = "kahanievents.in"; // the fake Drive account is test.user@kahanievents.in (Batch 20)
 
 type Fake = ReturnType<typeof createFakeDrive>;
 let fake: Fake;
@@ -209,8 +209,8 @@ describe("auth gate on / and the /login page", () => {
   });
 
   it("a stale status or a hint without an in-memory token does not open the gate", async () => {
-    useDrive.getState().set({ status: "signedIn", user: { displayName: "X", emailAddress: "x@example.com" } });
-    localStorage.setItem("easel:drive:account:v1", JSON.stringify({ email: "x@example.com", name: "X" }));
+    useDrive.getState().set({ status: "signedIn", user: { displayName: "X", emailAddress: "x@kahanievents.in" } });
+    localStorage.setItem("easel:drive:account:v1", JSON.stringify({ email: "x@kahanievents.in", name: "X" }));
     mount(createElement(AuthGate, null, child()));
     await flush();
     expect(host.querySelector("[data-editor-child]")).toBeNull();
@@ -326,7 +326,7 @@ describe("token stays in memory only", () => {
   });
 
   it("an expired in-memory token is never used (expiry margin)", () => {
-    saveSession({ accessToken: "old", expiresAt: Date.now() + 30_000, scope: OAUTH_SCOPES });
+    saveSession({ accessToken: "old", expiresAt: Date.now() + 30_000, scope: OAUTH_SCOPES }, "test.user@kahanievents.in");
     expect(readSession()).toBeNull();
   });
 
@@ -344,8 +344,11 @@ describe("token stays in memory only", () => {
 
 describe("OAuth hd spoofing: the verified identity decides, not the hd hint", () => {
   it("verifyIdentity matrix", () => {
-    const ok = (email: string, extra: object = {}) => verifyIdentity({ email, email_verified: true, ...extra }, "kahanievents.in").ok;
+    // Batch 20: the hd claim and the Drive account are required too (a missing hd or Drive email is refused).
+    const ok = (email: string, extra: object = {}) => verifyIdentity({ email, email_verified: true, hd: "kahanievents.in", ...extra }, "kahanievents.in", typeof email === "string" ? email : null).ok;
     expect(ok("ana@kahanievents.in")).toBe(true);
+    expect(verifyIdentity({ email: "ana@kahanievents.in", email_verified: true }, "kahanievents.in", "ana@kahanievents.in")).toEqual({ ok: false, reason: "hd" });
+    expect(verifyIdentity({ email: "ana@kahanievents.in", email_verified: true, hd: "kahanievents.in" }, "kahanievents.in")).toEqual({ ok: false, reason: "mismatch" });
     expect(ok("Ana@KahaniEvents.IN", { hd: "KAHANIEVENTS.IN" })).toBe(true);
     expect(verifyIdentity({ email: "ana@kahanievents.in", email_verified: false }, "kahanievents.in")).toEqual({ ok: false, reason: "unverified" });
     expect(verifyIdentity({ email: "ana@kahanievents.in" }, "kahanievents.in")).toEqual({ ok: false, reason: "unverified" });
@@ -353,24 +356,24 @@ describe("OAuth hd spoofing: the verified identity decides, not the hd hint", ()
     for (const e of ["a@b@kahanievents.in", "ana@kahanievents.in ", "ana\u200b@kahanievents.in", "ana@kahanievents.in\n", "@kahanievents.in", ""]) expect(ok(e)).toBe(false);
     expect(ok("ana@kahanievents.in", { hd: "gmail.com" })).toBe(false);
     expect(ok("ana@kahanievents.in", { hd: 1 })).toBe(false);
-    expect(verifyIdentity({ email: "ana@kahanievents.in", email_verified: true }, "kahanievents.in", "bob@kahanievents.in")).toEqual({ ok: false, reason: "mismatch" });
+    expect(verifyIdentity({ email: "ana@kahanievents.in", email_verified: true, hd: "kahanievents.in" }, "kahanievents.in", "bob@kahanievents.in")).toEqual({ ok: false, reason: "mismatch" });
     expect(verifyIdentity(null, "kahanievents.in")).toEqual({ ok: false, reason: "no_email" });
     expect(inAllowedDomain("ana@kahanievents.in.evil.com", "kahanievents.in")).toBe(false);
     expect(inAllowedDomain("x@kahanievents.in", null)).toBe(false);
   });
 
   for (const [name, info] of [
-    ["unverified email", { email: "test.user@example.com", email_verified: false, hd: DOMAIN }],
+    ["unverified email", { email: "test.user@kahanievents.in", email_verified: false, hd: DOMAIN }],
     ["other domain with a spoofed hd claim", { email: "attacker@gmail.com", email_verified: true, hd: DOMAIN }],
-    ["hd claim of another Workspace", { email: "test.user@example.com", email_verified: true, hd: "evil.com" }],
-    ["identity differs from the Drive account", { email: "other@example.com", email_verified: true, hd: DOMAIN }],
+    ["hd claim of another Workspace", { email: "test.user@kahanievents.in", email_verified: true, hd: "evil.com" }],
+    ["identity differs from the Drive account", { email: "other@kahanievents.in", email_verified: true, hd: DOMAIN }],
   ] as const) {
     it(`refuses ${name}: token revoked, nothing written, gate stays shut`, async () => {
       fake.setUserInfo(info);
       useEditor.getState().addElement(createShape("rect", 1, 1));
       await rt.signIn();
       expect(useDrive.getState()).toMatchObject({ status: "signedOut", user: null });
-      expect(useDrive.getState().authError).toMatch(/Kanvas is for @example\.com accounts/);
+      expect(useDrive.getState().authError).toBe("Access denied: Only verified @kahanievents.in company accounts can sign in to Kanvas.");
       expect(gis.revoked).toContain(FAKE_TOKEN);
       expect(readSession()).toBeNull();
       expect(fake.files.size).toBe(0);

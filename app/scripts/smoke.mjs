@@ -2786,8 +2786,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await projects().getByRole("menuitem", { name: `More options for ${name}`, exact: true }).click();
   };
   const undoBtn = () => page.getByRole("menuitem", { name: "Undo" });
-  // The fake account is test.user@example.com, so the Workspace domain hint is example.com.
-  const withConfig = (ctx) => ctx.addInitScript(([clientId, apiKey]) => (window.__EASEL_GOOGLE__ = { clientId, apiKey, domain: "example.com" }), [FAKE_CLIENT_ID, FAKE_API_KEY]);
+  // The fake account is test.user@kahanievents.in: Batch 20 locks the Workspace domain to kahanievents.in.
+  const withConfig = (ctx) => ctx.addInitScript(([clientId, apiKey]) => (window.__EASEL_GOOGLE__ = { clientId, apiKey, domain: "kahanievents.in" }), [FAKE_CLIENT_ID, FAKE_API_KEY]);
   await page.keyboard.press("Escape");
   // Batch 17: the sections above ran signed in to their own fake Drive; from here on, a fresh one.
   const titleRect0 = await titleBox().boundingBox();
@@ -2814,7 +2814,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await page.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
   await page.getByRole("button", { name: "Sign in with Google" }).waitFor();
   check("R1 signed out: / redirects to /login?next=/?view=editor; the editor is never rendered", new URL(page.url()).searchParams.get("next") === "/?view=editor" && (await page.locator("#canvas, [data-element-id]").count()) === 0, page.url());
-  check("R1 Workspace domain is stated on /login", (await page.locator('[data-login-domain="example.com"]').count()) === 1 && /@example\.com Google account/.test(await page.locator("section[aria-labelledby=login-title]").innerText()));
+  check("R1 Workspace domain is stated on /login", (await page.locator('[data-login-domain="kahanievents.in"]').count()) === 1 && /@kahanievents\.in Google account/.test(await page.locator("section[aria-labelledby=login-title]").innerText()));
   check("R1 /login offers no offline or guest way in", (await page.getByRole("button", { name: /offline|guest|browser only/i }).count()) === 0 && !/Continue offline/.test(await page.locator("main").innerText()));
 
   // R2. Sign in (/login → editor): account badge, Easel Designs root, open design saved, no undo step, no top-bar shift, token in memory only.
@@ -2823,7 +2823,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await waitFor(async () => (await syncState()) === "saved" && designs().length === 1);
   const rootId = drive.byRole("root")[0]?.id;
   const d0 = designs()[0];
-  check("R2 GIS asked with the Workspace hd hint", (await page.evaluate(() => window.__FAKE_GIS__?.lastHd)) === "example.com");
+  check("R2 GIS asked with the Workspace hd hint", (await page.evaluate(() => window.__FAKE_GIS__?.lastHd)) === "kahanievents.in");
   check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && d0.parents[0] === rootId && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
   // Batch 7E: the Drive thumbnail is a full-size JPEG (it was a 320 px PNG that Drive showed as a tiny image on white).
   check("R2 Drive file: validated design JSON, schemaVersion 1, JPEG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/jpeg;base64,\/9j\//.test(d0.thumbnailLink ?? ""));
@@ -2983,19 +2983,24 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const sh = shareDialog();
   await sh.getByText("Owner").waitFor();
   const fileId = await sh.locator("[data-drive-share]").getAttribute("data-drive-share");
+  // Batch 20: an outside address is refused inline (Share disabled, nothing sent); company addresses are added.
   await sh.getByRole("textbox", { name: "Add people by email" }).fill("Friend@Example.com");
+  const outsideMsg = await sh.locator("[data-share-domain-error]").innerText();
+  const outsideOff = await sh.getByRole("button", { name: "Share", exact: true }).isDisabled();
+  check("B20 Share refuses an outside address inline: 'Only @kahanievents.in company emails can be added.', Share disabled", outsideMsg === "Only @kahanievents.in company emails can be added." && outsideOff, outsideMsg);
+  await sh.getByRole("textbox", { name: "Add people by email" }).fill("Friend@KahaniEvents.in");
   await sh.getByRole("combobox", { name: "Permission for new people" }).selectOption("writer");
   await sh.getByRole("button", { name: "Share", exact: true }).click();
-  await sh.getByText("friend@example.com").waitFor();
-  const perm = drive.files.get(fileId).permissions.find((p) => p.emailAddress === "friend@example.com");
+  await sh.getByText("friend@kahanievents.in").waitFor();
+  const perm = drive.files.get(fileId).permissions.find((p) => p.emailAddress === "friend@kahanievents.in");
   check("R13 person added as editor with a Google notification", fileId === cur.id && perm?.role === "writer" && perm.notified === true);
   await sh.getByRole("combobox", { name: "General access" }).selectOption("anyone");
   check("R13 General access → Anyone with the link can view", await waitFor(() => drive.files.get(fileId).permissions.some((p) => p.type === "anyone" && p.role === "reader")));
   await sh.getByRole("button", { name: "Copy view-only link" }).click();
   await waitFor(async () => (await page.evaluate(() => navigator.clipboard.readText())).includes("/view/"));
   check("R13 Copy view-only link gives /view/<fileId>", (await page.evaluate(() => navigator.clipboard.readText())) === `${BASE}/view/${fileId}`);
-  await sh.getByRole("button", { name: "Remove friend@example.com" }).click();
-  check("R13 Remove person", await waitFor(() => !drive.files.get(fileId).permissions.some((p) => p.emailAddress === "friend@example.com")));
+  await sh.getByRole("button", { name: "Remove friend@kahanievents.in" }).click();
+  check("R13 Remove person", await waitFor(() => !drive.files.get(fileId).permissions.some((p) => p.emailAddress === "friend@kahanievents.in")));
 
   // R14. /view/<fileId> in a signed-out browser: works with link access, clear message without.
   {
@@ -3198,11 +3203,11 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const a6 = acct();
   check(
     "S6 account popover: name, email, Easel Designs/ ready",
-    (await a6.locator("[data-account-name]").innerText()) === "Test User" && (await a6.locator("[data-account-email]").innerText()) === "test.user@example.com" && /Easel Designs\/ ready/.test(await a6.locator("[data-drive-sync]").innerText()),
+    (await a6.locator("[data-account-name]").innerText()) === "Test User" && (await a6.locator("[data-account-email]").innerText()) === "test.user@kahanievents.in" && /Easel Designs\/ ready/.test(await a6.locator("[data-drive-sync]").innerText()),
   );
   await a6.getByRole("button", { name: "Copy email" }).click();
   await toast().filter({ hasText: "Email copied" }).waitFor();
-  check("S6 Copy email → clipboard + toast", (await clipText()) === "test.user@example.com");
+  check("S6 Copy email → clipboard + toast", (await clipText()) === "test.user@kahanievents.in");
   await a6.getByRole("button", { name: "Copy view-only link" }).click();
   await toast().filter({ hasText: "View-only link copied" }).waitFor();
   check("S6 Copy view-only link → /view/<fileId> + toast", (await clipText()) === `${BASE}/view/${expiredFile.id}`, await clipText());
@@ -3272,7 +3277,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   const gisAfter = await page.evaluate(() => ({ prompt: window.__FAKE_GIS__?.lastPrompt, hint: window.__FAKE_GIS__?.lastLoginHint, requests: window.__FAKE_GIS__?.requests }));
   const stS12 = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
-  check("S12 reload: no token survives it; one Sign in click on /login (remembered account, no chooser) restores Drive", gisAfter.prompt === "" && gisAfter.hint === "test.user@example.com" && gisAfter.requests === (reqs0 || 0) + 1 && !stS12.includes(FAKE_TOKEN), JSON.stringify(gisAfter));
+  check("S12 reload: no token survives it; one Sign in click on /login (remembered account, no chooser) restores Drive", gisAfter.prompt === "" && gisAfter.hint === "test.user@kahanievents.in" && gisAfter.requests === (reqs0 || 0) + 1 && !stS12.includes(FAKE_TOKEN), JSON.stringify(gisAfter));
   await gotoSignedIn(page, `${BASE}/?view=editor`);
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   await page.waitForTimeout(600);
@@ -4780,7 +4785,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // A signed-in landing opens Home (Batch 5B); either view proves the session is live.
   await page.getByRole("menuitem", { name: "Google account: Test User" }).or(home()).first().waitFor({ timeout: 15000 });
   const gis8 = await page.evaluate(() => ({ hd: window.__FAKE_GIS__.lastHd, store: JSON.stringify({ ...localStorage, ...sessionStorage }), url: location.href }));
-  check("8-1 /login: diagnostics show the origin; Sign in with Google (hd) → open redirect blocked (lands on /); no offline way in; token never stored", origin.includes(new URL(BASE).host) && offlineBtn && gis8.hd === "example.com" && !gis8.store.includes("renewed-token") && !gis8.url.includes("evil"), JSON.stringify({ origin, hd: gis8.hd, url: gis8.url }));
+  check("8-1 /login: diagnostics show the origin; Sign in with Google (hd) → open redirect blocked (lands on /); no offline way in; token never stored", origin.includes(new URL(BASE).host) && offlineBtn && gis8.hd === "kahanievents.in" && !gis8.store.includes("renewed-token") && !gis8.url.includes("evil"), JSON.stringify({ origin, hd: gis8.hd, url: gis8.url }));
   if (await home().count()) {
     await gotoSignedIn(page, `${BASE}/?view=editor`);
     await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
@@ -6324,7 +6329,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const q18 = a.log[0] ?? {};
   check(
     "B18-1 same-tab sign-in: response_type=token, hd, redirect_uri=/login, Drive scopes, 43-char state; only {state,next,ts} stored (no token)",
-    q18.response_type === "token" && q18.hd === "example.com" && q18.redirect_uri === `${BASE}/login` && /drive\.file/.test(q18.scope ?? "") && /^[\w-]{43}$/.test(q18.state ?? "") && q18.prompt === "select_account" &&
+    q18.response_type === "token" && q18.hd === "kahanievents.in" && q18.redirect_uri === `${BASE}/login` && /drive\.file/.test(q18.scope ?? "") && /^[\w-]{43}$/.test(q18.state ?? "") && q18.prompt === "select_account" &&
       (stored18 === null || stored18 === "unreadable" || (Object.keys(JSON.parse(stored18)).sort().join() === "next,state,ts" && !/token/i.test(stored18))),
     JSON.stringify({ q18, stored18 }),
   );
@@ -6363,12 +6368,12 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await done18(c);
 
   // B18-5. Unverified identity via the redirect: refused and revoked (same checks as the popup).
-  activeDrive.setUserInfo({ sub: "1", email: "test.user@example.com", email_verified: false, hd: "example.com" });
+  activeDrive.setUserInfo({ sub: "1", email: "test.user@kahanievents.in", email_verified: false, hd: "kahanievents.in" });
   const d = await ctx18();
   await d.p.goto(`${BASE}/login`);
   await signInReady(d.p);
   await d.p.getByRole("button", { name: /Sign in in this tab/ }).click();
-  await d.p.locator("main [role=alert]", { hasText: /verified @example\.com/ }).waitFor({ timeout: 15000 });
+  await d.p.locator("main [role=alert]", { hasText: "Access denied: Only verified @kahanievents.in company accounts can sign in to Kanvas." }).waitFor({ timeout: 15000 });
   const rev18 = await d.p.evaluate(() => window.__FAKE_GIS__?.revoked ?? []);
   check("B18-5 redirect token with email_verified:false is refused and revoked; /login stays locked", new URL(d.p.url()).pathname === "/login" && rev18.includes(FAKE_TOKEN), JSON.stringify(rev18));
   activeDrive.setUserInfo(null);

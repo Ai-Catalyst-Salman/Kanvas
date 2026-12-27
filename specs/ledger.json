@@ -3359,6 +3359,23 @@
         "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs: 596/596 incl. B19-0..9, 0 console errors, 0 CSP violations, 0 unhandled rejections",
         "manual next start PID 2036 stopped with the user's approval for the rebuild (not restarted); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
       ]
+    },
+    "B20-IRONCLAD-WORKSPACE-DOMAIN-LOCK": {
+      "title": "Batch 20: fail-closed @kahanievents.in-only sign-in, session and collaborator lock (constant domain, hd required, guarded setSession, AuthGate identity invariant, company-only Share)",
+      "completed": "2026-12-27",
+      "spec": "specs/parity/batch20-workspace-domain-lock.md",
+      "verification": [
+        "findings: (1) Share/createPermission accepted any address (collaborator incident root cause); (2) domain configurable via env/runtime (e.g. gmail.com disabled the lock); (3) missing hd accepted (Gmail / consumer account with a company address); (4) token stored before the identity check; (5) Edit in Kanvas upgrade skipped the new token's Drive check",
+        "Google Cloud: set the OAuth client Audience to Internal so Google blocks non-Workspace accounts (org_internal) before Kanvas sees a token",
+        "npx tsc --noEmit (0); npx eslint (0/0)",
+        "npx vitest run --maxWorkers=2: 943/943 once, 942/943 on the final run (the 1 is the pre-existing batch10 lazy-3D race, 42/42 alone); +59 tests/batch20-workspace-domain-lock.test.ts; harness account moved to test.user@kahanievents.in",
+        "mutation: M1 hd optional (4 red), M2 setSession guard (3), M3 createPermission guard (1), M4 AuthGate invariant (2), M5 gmail allowed (11)",
+        "next build OK (NODE_OPTIONS semi/old space limited: low RAM); startup JS / 572.1 KB raw (+3.3: gate imports the identity check), /login 571.4, /view 565.5 (flat); 0 .map, 0 secrets",
+        "live 127.0.0.1:3101: 7/7 - shaikhsalman742292@gmail.com refused + revoked via popup, same-tab redirect and /view sign-in with the access-denied message, never reaches /; mis@kahanievents.in signs in; Share refuses the Gmail address inline with no permission request; 0 console / CSP errors",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs: 597/597 (+B20 Share check), 0 console errors, 0 CSP violations, 0 unhandled rejections",
+        "earlier smoke attempts failed in untouched export steps: drive C: was full (pagefile + Playwright downloads); 51 leftover Playwright temp folders deleted with the user's OK and the user freed space",
+        "our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+      ]
     }
   }
 }

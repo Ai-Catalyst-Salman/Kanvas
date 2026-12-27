@@ -97,7 +97,7 @@ function parseMultipart(contentType, bytes) {
 
 const FIELDS = ["id", "name", "mimeType", "parents", "trashed", "explicitlyTrashed", "createdTime", "modifiedTime", "appProperties", "thumbnailLink", "size"];
 
-export function createFakeDrive({ user = { displayName: "Test User", emailAddress: "test.user@example.com" }, tokens = [FAKE_TOKEN], apiKey = FAKE_API_KEY } = {}) {
+export function createFakeDrive({ user = { displayName: "Test User", emailAddress: "test.user@kahanievents.in" }, tokens = [FAKE_TOKEN], apiKey = FAKE_API_KEY } = {}) {
   const files = new Map();
   const calls = [];
   const valid = new Set(tokens);

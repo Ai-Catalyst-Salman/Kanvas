@@ -68,13 +68,15 @@ describe("config and auth", () => {
     expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: FAKE_API_KEY, domain: "kahanievents.in" });
     window.__EASEL_GOOGLE__ = { clientId: "javascript:alert(1)", apiKey: "<x>", domain: "evil.com/x" };
     expect(googleConfig()).toEqual({ clientId: null, apiKey: null, domain: "kahanievents.in" });
+    // Batch 20: the Workspace domain is a constant; a configured domain (valid or not) can't change it.
     window.__EASEL_GOOGLE__ = { clientId: ` ${FAKE_CLIENT_ID} `, domain: "@Example.ORG" };
-    expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: null, domain: "example.org" });
+    expect(googleConfig()).toEqual({ clientId: FAKE_CLIENT_ID, apiKey: null, domain: "kahanievents.in" });
     window.__EASEL_GOOGLE__ = {}; // runtime config replaces build-time values as a whole
     expect(googleConfig().clientId).toBeNull();
-    expect(inAllowedDomain("a.b@Example.org", "example.org")).toBe(true);
-    expect(inAllowedDomain("a@notexample.org", "example.org")).toBe(false);
-    expect(inAllowedDomain("a@example.org.evil.com", "example.org")).toBe(false);
+    expect(inAllowedDomain("a.b@KahaniEvents.in", "kahanievents.in")).toBe(true);
+    expect(inAllowedDomain("a@notkahanievents.in", "kahanievents.in")).toBe(false);
+    expect(inAllowedDomain("a@kahanievents.in.evil.com", "kahanievents.in")).toBe(false);
+    expect(inAllowedDomain("a.b@example.org", "example.org")).toBe(false); // Batch 20: no other domain, whatever is passed
     // Batch 17: no domain no longer means "any account" (fail closed).
     expect(inAllowedDomain("anyone@gmail.com", null)).toBe(false);
     expect(viewUrl("abc_DEF-123", "https://easel.test")).toBe("https://easel.test/view/abc_DEF-123");
@@ -87,8 +89,8 @@ describe("config and auth", () => {
     expect(() => sessionFromResponse({ error: "access_denied" })).toThrow(/access_denied/);
     const s = sessionFromResponse({ access_token: "t", expires_in: 3600, scope: `email ${DRIVE_SCOPE}` }, 1_000);
     expect(s).toEqual({ accessToken: "t", expiresAt: 1_000 + 3_600_000, scope: `email ${DRIVE_SCOPE}` });
-    saveSession(s);
-    expect(readSession(1_000)).toEqual(s);
+    saveSession(s, "a@kahanievents.in");
+    expect(readSession(1_000)).toEqual({ ...s, email: "a@kahanievents.in" });
     expect(readSession(s.expiresAt - EXPIRY_MARGIN_MS + 1)).toBeNull();
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
@@ -101,7 +103,7 @@ describe("config and auth", () => {
 describe("Drive client", () => {
   it("retries 5xx with backoff, refreshes once on 401, classifies errors", async () => {
     fake.failNext(503, 503);
-    expect((await client().about()).emailAddress).toBe("test.user@example.com");
+    expect((await client().about()).emailAddress).toBe("test.user@kahanievents.in");
 
     let refreshed = 0;
     let tok = "stale";
@@ -283,20 +285,20 @@ describe("view-only links (/view/<fileId>)", () => {
     expect((await src.load()).title).toBe("Public deck");
     expect(fake.calls.at(-1)!.query.key).toBe(FAKE_API_KEY);
     await expect(driveViewSource("../x").load()).rejects.toThrow(/isn't valid/);
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "kahanievents.in" };
     await expect(driveViewSource(f.id, { fetch: fake.fetch as typeof fetch }).load()).rejects.toThrow(/Sign in/);
   });
 
   it("a signed-in viewer uses this tab's session", async () => {
     const f = await repo().saveDesign({ ...useEditor.getState().doc, title: "Team deck" });
-    saveSession({ accessToken: FAKE_TOKEN, expiresAt: Date.now() + 3_600_000, scope: DRIVE_SCOPE });
+    saveSession({ accessToken: FAKE_TOKEN, expiresAt: Date.now() + 3_600_000, scope: DRIVE_SCOPE }, "test.user@kahanievents.in");
     expect((await driveViewSource(f.id, { fetch: fake.fetch as typeof fetch }).load()).title).toBe("Team deck");
   });
 });
 
 describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Drive)", () => {
   beforeEach(async () => {
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "kahanievents.in" };
     (window as unknown as { __FAKE_GIS__: object }).__FAKE_GIS__ = { revoked: [] }; // fresh token / deny flags per test
     new Function(FAKE_GIS_SCRIPT)();
     rt.thumbnails.render = async () => new Uint8Array([137, 80, 78, 71]); // jsdom has no canvas
@@ -315,7 +317,7 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     delete window.__EASEL_GOOGLE__;
     await rt.initDrive();
     expect(useDrive.getState().status).toBe("unconfigured");
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "kahanievents.in" };
     await rt.initDrive();
     expect(useDrive.getState().status).toBe("signedOut");
   });
@@ -326,7 +328,7 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     await rt.signIn();
     const d = useDrive.getState();
     expect(d.status).toBe("signedIn");
-    expect(d.user?.emailAddress).toBe("test.user@example.com");
+    expect(d.user?.emailAddress).toBe("test.user@kahanievents.in");
     expect(d.rootId).toBe(fake.byRole("root")[0].id);
     expect(getMediaStore().kind).toBe("drive");
     await rt.saveNow();
@@ -341,24 +343,27 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
   it("Workspace domain: hd + login_hint go to Google; other accounts are refused before any Drive write", async () => {
     type Gis = { lastHd?: string; lastLoginHint?: string; revoked: string[] };
     const gis = () => (window as unknown as { __FAKE_GIS__: Gis }).__FAKE_GIS__;
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.org" };
+    // Batch 20: a personal Google account, even with a runtime domain naming it, is refused.
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "gmail.com" };
+    fake.user.emailAddress = "shaikh.test@gmail.com";
     await rt.initDrive();
-    expect(useDrive.getState().domain).toBe("example.org");
+    expect(useDrive.getState().domain).toBe("kahanievents.in");
     useEditor.getState().addElement(createShape("rect", 1, 1));
-    await rt.signIn(); // the fake account is test.user@example.com
-    expect(gis().lastHd).toBe("example.org");
+    await rt.signIn();
+    expect(gis().lastHd).toBe("kahanievents.in");
     expect(useDrive.getState()).toMatchObject({ status: "signedOut", user: null, hint: null });
-    expect(useDrive.getState().authError).toMatch(/Kanvas is for @example\.org accounts/);
+    expect(useDrive.getState().authError).toBe("Access denied: Only verified @kahanievents.in company accounts can sign in to Kanvas.");
     expect(fake.files.size).toBe(0); // no root folder, no design
     expect(gis().revoked).toContain(FAKE_TOKEN);
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
     expect(getMediaStore().kind).toBe("local");
 
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
+    fake.user.emailAddress = "test.user@kahanievents.in";
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "kahanievents.in" };
     await rt.initDrive();
     await rt.signIn();
     expect(useDrive.getState().status).toBe("signedIn");
-    expect(gis().lastHd).toBe("example.com");
+    expect(gis().lastHd).toBe("kahanievents.in");
     // Reconnect preselects the remembered account through login_hint. Batch 17: a 401 never opens a GIS popup
     // by itself (no user gesture: the browser blocks it); the session expires and the Reconnect click asks GIS.
     fake.revokeToken(FAKE_TOKEN);
@@ -371,7 +376,7 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     expect((gis() as unknown as { requests: number }).requests).toBe(reqs);
     await rt.signIn();
     expect(useDrive.getState().status).toBe("signedIn");
-    expect(gis().lastLoginHint).toBe("test.user@example.com");
+    expect(gis().lastLoginHint).toBe("test.user@kahanievents.in");
     expect(await rt.saveNow()).toBe(true);
   });
 
@@ -479,13 +484,15 @@ describe("editor runtime: sign-in, autosave, CRUD, sharing (fake GIS + fake Driv
     let perms = await rt.listPermissions(id);
     expect(perms.map((p) => p.role)).toEqual(["owner"]);
     await rt.setLinkAccess(id, true, perms);
-    await rt.addPerson(id, "Friend@Example.com", "writer");
+    await rt.addPerson(id, "Friend@KahaniEvents.in", "writer");
+    // Batch 20: company addresses only; refused before any Drive request.
+    await expect(rt.addPerson(id, "friend@example.com", "reader")).rejects.toMatchObject({ kind: "invalid", message: "Only @kahanievents.in company emails can be added." });
     await expect(rt.addPerson(id, "not an email", "reader")).rejects.toMatchObject({ kind: "invalid" });
     perms = await rt.listPermissions(id);
     expect(perms.find((p) => p.type === "anyone")?.role).toBe("reader");
-    expect(perms.find((p) => p.emailAddress === "friend@example.com")).toMatchObject({ role: "writer" });
+    expect(perms.find((p) => p.emailAddress === "friend@kahanievents.in")).toMatchObject({ role: "writer" });
     await rt.setLinkAccess(id, false, perms);
-    await rt.removePermission(id, perms.find((p) => p.emailAddress === "friend@example.com")!.id);
+    await rt.removePermission(id, perms.find((p) => p.emailAddress === "friend@kahanievents.in")!.id);
     expect((await rt.listPermissions(id)).map((p) => p.type)).toEqual(["user"]);
   });
 

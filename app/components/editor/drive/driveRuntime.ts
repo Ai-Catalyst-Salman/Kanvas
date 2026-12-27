@@ -7,7 +7,7 @@ import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import type { EditorDocument, Page } from "@/lib/schema";
-import { ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
+import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
 import { templateDrive } from "@/store/savedTemplates";
@@ -250,10 +250,20 @@ export async function signIn(o: { scopes?: readonly string[] } = {}): Promise<Au
 }
 
 /** Batch 19: does this tab's session hold `scope`? (`drive` covers `drive.readonly`.) */
-export const hasSessionScope = (scope: string) => !!session && scopeCovers(session.scope, scope);
+export const hasSessionScope = (scope: string) => !!verifiedSession() && scopeCovers(session!.scope, scope);
 
 /** Batch 19: a Drive client on this tab's token (null when signed out); used by the /view page. */
-export const sessionClient = (): DriveClient | null => (session ? getRepo().client : null);
+export const sessionClient = (): DriveClient | null => (verifiedSession() ? getRepo().client : null);
+
+/**
+ * Batch 20: this tab's token, but only once its identity passed every check
+ * (verified @kahanievents.in, `hd`, Drive account) and it was stored by the
+ * guarded `saveSession`. A token still being checked in connect() is never used.
+ */
+function verifiedSession(): DriveSession | null {
+  const stored = readSession();
+  return session && stored && stored.accessToken === session.accessToken && verifiedEmail === stored.email && isAllowedWorkspaceEmail(verifiedEmail) ? session : null;
+}
 
 /**
  * Batch 19: incremental authorization for the account already signed in
@@ -271,14 +281,28 @@ export async function grantScopes(scopes: readonly string[]): Promise<AuthErrorK
   } catch (e) {
     return e instanceof AuthError ? e.kind : "unavailable";
   }
-  const id = verifyIdentity(await fetchUserInfo(s.accessToken), domain, email);
-  if (!id.ok || !verifiedEmail || id.email !== verifiedEmail || !scopes.every((x) => scopeCovers(s.scope, x))) {
+  // Batch 20: the upgraded token gets all four checks itself (userinfo + its own Drive account), and must be this account.
+  const [info, driveEmail] = await Promise.all([fetchUserInfo(s.accessToken), fetchDriveEmail(s.accessToken)]);
+  const id = verifyIdentity(info, domain, driveEmail);
+  if (!id.ok || !verifiedEmail || id.email !== verifiedEmail || email?.toLowerCase() !== verifiedEmail || !scopes.every((x) => scopeCovers(s.scope, x))) {
     await revokeToken(s.accessToken);
     return id.ok && id.email === verifiedEmail ? "scope" : "account";
   }
   session = s;
-  saveSession(s);
+  saveSession(s, id.email);
   return null;
+}
+
+/** Batch 20: the Drive account of a token (`about?fields=user(emailAddress)`), or null. */
+async function fetchDriveEmail(token: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${DRIVE_API}/about?fields=${encodeURIComponent("user(emailAddress)")}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { user?: { emailAddress?: unknown } } | null;
+    return typeof j?.user?.emailAddress === "string" ? j.user.emailAddress : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -343,8 +367,9 @@ function expire() {
 }
 
 async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>) {
+  // Batch 20: the token is only *pending* here (used for the identity checks below). It reaches the
+  // stored session (saveSession, guarded) and the "signedIn" status only after all four checks pass.
   session = s;
-  saveSession(s);
   repo = makeRepo();
   const d = useDrive.getState();
   d.set({ status: "connecting" });
@@ -356,10 +381,11 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
     const id = verifyIdentity(info, domain, about.emailAddress);
     if (session !== s) return; // signed out / switched while checking
     if (!id.ok) {
-      await refuseAccount(typeof info?.email === "string" ? info.email : about.emailAddress, domain);
+      await refuseAccount();
       return;
     }
     verifiedEmail = id.email;
+    saveSession(s, id.email);
     const user = { displayName: String(about.displayName ?? "").slice(0, 200), emailAddress: about.emailAddress, photoLink: safeAvatarUrl(about.photoLink) ?? undefined };
     if (hint && hint.email !== user.emailAddress) localStorage.removeItem(BINDING_KEY); // another account
     const newHint = { email: user.emailAddress, name: user.displayName || user.emailAddress };
@@ -384,7 +410,9 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
     }
     // Batch 17: only an identity this page already verified may stay "signed in" without the network.
     if (e instanceof DriveError && e.kind === "offline" && hint && verifiedEmail === hint.email.toLowerCase()) {
-      // Token still valid but no network: stay "signed in" and retry when back online.
+      // Token still valid but no network: stay "signed in" and retry when back online. Batch 20: kept under the
+      // account this page already verified; the reconnect (connect() again once online) re-runs every check.
+      saveSession(s, verifiedEmail);
       d.set({ status: "signedIn", user: { displayName: hint.name, emailAddress: hint.email }, hint, sync: "offline", syncError: describeDriveError(e) });
       restoreBinding(hint.email);
       return;
@@ -398,11 +426,11 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
 }
 
 /** An account outside the Workspace domain: nothing is read or written; the token is revoked. */
-async function refuseAccount(email: string, domain: string) {
+async function refuseAccount() {
   const t = teardown();
   await revokeSession(t);
-  const shown = String(email).replace(/[^\w.@+-]/g, "").slice(0, 120) || "another account";
-  const e = new AuthError("domain", `Kanvas is for @${domain} accounts. You chose ${shown}; sign in with your verified @${domain} Google account.`);
+  // Batch 20: one fixed message whatever was chosen (no attacker-supplied text is echoed).
+  const e = new AuthError("domain", ACCESS_DENIED_MESSAGE);
   useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: describeAuthError(e), fileId: null, folderId: null, rootId: null, sync: "local", syncError: null });
 }
 
@@ -833,6 +861,8 @@ export const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
 export async function addPerson(fileId: string, email: string, role: "reader" | "writer") {
   const e = email.trim().toLowerCase();
   if (!EMAIL.test(e) || e.length > 254) throw new DriveError("invalid", "Enter a valid email address.");
+  // Batch 20: company addresses only (DriveClient.createPermission enforces it again before any request).
+  if (!isAllowedWorkspaceEmail(e)) throw new DriveError("invalid", COMPANY_EMAIL_ONLY_MESSAGE);
   return getRepo().client.createPermission(fileId, { type: "user", role, emailAddress: e }, true);
 }
 

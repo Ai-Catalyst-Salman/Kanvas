@@ -4,6 +4,7 @@ import { useEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } f
 import { useRouter } from "next/navigation";
 import { useDrive } from "@/store/drive";
 import { readSession } from "@/lib/drive/session";
+import { isAllowedWorkspaceEmail } from "@/lib/drive/config";
 import { safeNextPath } from "@/lib/nextPath";
 import { lockHistory } from "@/lib/historyGuard";
 
@@ -25,6 +26,11 @@ const noSubscribe = () => () => {};
  *   browser) behind "Reconnect". A sign-out or a refused account closes the
  *   gate at once: the editor unmounts, the in-memory design is wiped, /login.
  * - A page restored from the back/forward cache re-checks the session.
+ * - Batch 20 invariant: the gate opens only for an @kahanievents.in identity.
+ *   The live session (guarded saveSession) and the signed-in Drive user must
+ *   both be the same company address; a lost session may stay open only for a
+ *   company account. Anything else renders the closed shell and goes to /login,
+ *   whatever the Drive store says.
  * - Batch 19: while open, Back / Forward stay on / (lib/historyGuard): the tab
  *   never walks back to /login or Google's sign-in pages. The lock is released
  *   as soon as the gate closes (sign-out), before it navigates to /login.
@@ -34,11 +40,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
   const status = useDrive((s) => s.status);
   const sessionLost = useDrive((s) => s.sessionLost);
+  const userEmail = useDrive((s) => s.user?.emailAddress ?? null);
+  const hintEmail = useDrive((s) => s.hint?.email ?? null);
   const [, recheck] = useReducer((n: number) => n + 1, 0);
   const wasOpen = useRef(false);
-  const live = status === "signedIn" && !!readSession();
+  // readSession() reads the clock: only once signed in (never during the server / prerender pass).
+  const stored = status === "signedIn" ? readSession() : null;
+  const live = !!stored && isAllowedWorkspaceEmail(userEmail) && stored.email === userEmail?.toLowerCase();
   // sessionLost is set only when a verified session of this page expired (driveRuntime.expire).
-  const open = hydrated && (live || ((status === "expired" || status === "connecting") && sessionLost));
+  const lost = (status === "expired" || status === "connecting") && sessionLost && isAllowedWorkspaceEmail(userEmail ?? hintEmail);
+  const open = hydrated && (live || lost);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -60,7 +71,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {
-      if (!e.persisted || (useDrive.getState().status === "signedIn" && readSession())) return;
+      const d = useDrive.getState();
+      if (!e.persisted || (d.status === "signedIn" && readSession()?.email === d.user?.emailAddress?.toLowerCase() && isAllowedWorkspaceEmail(d.user?.emailAddress))) return;
       recheck();
       router.replace("/login");
     };

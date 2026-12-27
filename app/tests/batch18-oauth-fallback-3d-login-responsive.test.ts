@@ -39,7 +39,7 @@ import { buildCsp, securityHeaders } from "@/lib/securityHeaders";
 
 const ROOT = join(__dirname, "..");
 const src = (p: string) => readFileSync(join(ROOT, p), "utf8");
-const DOMAIN = "example.com";
+const DOMAIN = "kahanievents.in"; // Batch 20: the only Workspace
 const ORIGIN = "https://kanvas.example";
 
 let fake: ReturnType<typeof createFakeDrive>;
@@ -331,9 +331,9 @@ describe("/login: popup primary, same-tab fallback, identity checks", () => {
   });
 
   it.each([
-    ["email_verified: false", { sub: "1", email: "test.user@example.com", email_verified: false, hd: DOMAIN }],
+    ["email_verified: false", { sub: "1", email: "test.user@kahanievents.in", email_verified: false, hd: DOMAIN }],
     ["another domain", { sub: "1", email: "test.user@evil.com", email_verified: true }],
-    ["a different person than the Drive account", { sub: "2", email: "someone.else@example.com", email_verified: true, hd: DOMAIN }],
+    ["a different person than the Drive account", { sub: "2", email: "someone.else@kahanievents.in", email_verified: true, hd: DOMAIN }],
   ])("redirect token for %s is refused and revoked at once", async (_name, info) => {
     fake.setUserInfo(info);
     arrive(tokenFrag(), { state: STATE, next: "/?view=editor", ts: Date.now() });

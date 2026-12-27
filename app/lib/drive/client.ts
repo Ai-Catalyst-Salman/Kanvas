@@ -1,4 +1,4 @@
-import { DRIVE_API, DRIVE_UPLOAD_API, FOLDER_MIME } from "./config";
+import { COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, DRIVE_UPLOAD_API, FOLDER_MIME, WORKSPACE_DOMAIN, isAllowedWorkspaceEmail } from "./config";
 import { driveQueryLiteral } from "../security";
 
 /**
@@ -262,7 +262,14 @@ export class DriveClient {
     return this.request<{ permissions: DrivePermission[] }>("GET", `/files/${enc(id)}/permissions`, { query: { fields: "permissions(id,type,role,emailAddress,displayName)" } }).then((r) => r.permissions ?? []);
   }
 
-  createPermission(id: string, perm: { type: DrivePermission["type"]; role: DrivePermission["role"]; emailAddress?: string }, notify = false) {
+  createPermission(id: string, perm: { type: DrivePermission["type"]; role: DrivePermission["role"]; emailAddress?: string; domain?: string }, notify = false) {
+    // Batch 20: people can be added only by their @kahanievents.in address; a domain grant only for that domain.
+    // Refused before any request (no permission is created, no email is sent by Google).
+    const companyOnly =
+      perm.type === "anyone" ? !perm.emailAddress && !perm.domain
+      : perm.type === "domain" ? !perm.emailAddress && String(perm.domain ?? "").toLowerCase() === WORKSPACE_DOMAIN
+      : (perm.type === "user" || perm.type === "group") && !perm.domain && isAllowedWorkspaceEmail(perm.emailAddress);
+    if (!companyOnly) return Promise.reject(new DriveError("invalid", COMPANY_EMAIL_ONLY_MESSAGE, 400));
     return this.request<DrivePermission>("POST", `/files/${enc(id)}/permissions`, {
       query: { fields: "id,type,role,emailAddress,displayName", sendNotificationEmail: perm.type === "user" ? notify : undefined },
       headers: { "Content-Type": "application/json; charset=UTF-8" },

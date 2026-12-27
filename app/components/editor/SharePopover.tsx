@@ -33,7 +33,7 @@ import { ScaledPage } from "./PageView";
 import { cx } from "./ui";
 import { importDocumentFromFile } from "./docActions";
 import { useDrive } from "@/store/drive";
-import { googleConfig, viewUrl } from "@/lib/drive/config";
+import { COMPANY_EMAIL_ONLY_MESSAGE, isAllowedWorkspaceEmail, viewUrl } from "@/lib/drive/config";
 import { describeDriveError, type DrivePermission } from "@/lib/drive/client";
 import { EMAIL, addPerson, ensureSavedForSharing, lastExportFolder, listPermissions, removePermission, saveExportToDrive, setLinkAccess, type FolderRef } from "./drive/driveRuntime";
 import { driveFileUrl, driveFolderUrl, type DriveExportKind } from "@/lib/drive/config";
@@ -187,7 +187,9 @@ function DriveShare() {
       setBusy(false);
     }
   };
-  const domain = googleConfig().domain;
+  // Batch 20: only @kahanievents.in company addresses can be added (checked again in addPerson / createPermission).
+  const typed = email.trim();
+  const external = EMAIL.test(typed) && !isAllowedWorkspaceEmail(typed.toLowerCase());
   const anyone = !!perms?.some((p) => p.type === "anyone");
   const people = (perms ?? []).filter((p) => p.type === "user" || p.type === "group");
   return (
@@ -197,11 +199,8 @@ function DriveShare() {
         onSubmit={(e) => {
           e.preventDefault();
           const who = email.trim().toLowerCase();
-          const outside = domain && !who.endsWith(`@${domain}`);
-          void act(
-            (id) => addPerson(id, who, role),
-            `Added as ${role === "writer" ? "Can edit" : "Can view"}. Google emailed them the link.${outside ? ` Only @${domain} accounts can sign in to Kanvas: they can open it only while “Anyone with the link” is on.` : ""}`,
-          ).then((ok) => ok && setEmail(""));
+          if (!isAllowedWorkspaceEmail(who)) return; // the inline message below is already shown; nothing is sent to Drive
+          void act((id) => addPerson(id, who, role), `Added as ${role === "writer" ? "Can edit" : "Can view"}. Google emailed them the link.`).then((ok) => ok && setEmail(""));
         }}
       >
         <input
@@ -210,6 +209,8 @@ function DriveShare() {
           placeholder="Add people by email"
           value={email}
           maxLength={254}
+          aria-invalid={external || undefined}
+          aria-describedby={external ? "share-company-only" : undefined}
           onChange={(e) => setEmail(e.target.value)}
           className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-300 px-3 text-sm outline-none focus:border-violet-500"
         />
@@ -217,10 +218,15 @@ function DriveShare() {
           <option value="reader">Can view</option>
           <option value="writer">Can edit</option>
         </select>
-        <button type="submit" disabled={busy || !fileId || !EMAIL.test(email.trim())} className="h-10 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
+        <button type="submit" disabled={busy || !fileId || !EMAIL.test(typed) || external} className="h-10 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
           Share
         </button>
       </form>
+      {external && (
+        <p id="share-company-only" role="alert" data-share-domain-error="" className="text-xs text-red-700">
+          {COMPANY_EMAIL_ONLY_MESSAGE}
+        </p>
+      )}
       <ul aria-label="People with access" className="max-h-40 min-h-10 space-y-1 overflow-y-auto">
         {!perms && !error && <li className="flex h-10 items-center gap-2 text-sm text-neutral-500"><Loader2 size={14} className="animate-spin" /> Saving to Drive and loading access…</li>}
         {people.map((p) => (

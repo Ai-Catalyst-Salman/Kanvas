@@ -205,7 +205,7 @@ describe("Home ↔ editor and creating designs (0 undo steps)", () => {
 
 describe("Account popover", () => {
   beforeEach(async () => {
-    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "example.com" };
+    window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: "kahanievents.in" };
     (window as unknown as { __FAKE_GIS__: object }).__FAKE_GIS__ = { revoked: [] };
     new Function(FAKE_GIS_SCRIPT)();
     rt.thumbnails.render = async () => new Uint8Array([137, 80, 78, 71]);
@@ -242,7 +242,7 @@ describe("Account popover", () => {
     const c = clip();
     await rt.signIn();
     expect(await copyWithToast(useDrive.getState().user!.emailAddress, "Email copied")).toBe(true);
-    expect(c.text()).toBe("test.user@example.com");
+    expect(c.text()).toBe("test.user@kahanievents.in");
     expect(useApp.getState().toast?.text).toBe("Email copied");
 
     // The open design has no Drive file yet: it is saved first, then its /view link is copied.

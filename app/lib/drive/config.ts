@@ -5,10 +5,9 @@
  * - `NEXT_PUBLIC_GOOGLE_CLIENT_ID`: OAuth 2.0 Web client (Google Identity Services token model).
  * - `NEXT_PUBLIC_GOOGLE_API_KEY`: optional; lets signed-out visitors open designs shared
  *   as "Anyone with the link" on /view/<fileId>.
- * - `NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN`: optional (e.g. `kahanievents.in`). Sent to Google
- *   as the `hd` hint and checked after sign-in, so other accounts get a clear message.
- *   This is UX only: the real gate is the OAuth consent screen's "Internal" user type in
- *   Google Cloud, which lets only accounts of that Workspace organisation sign in.
+ * - `NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN`: ignored since Batch 20. The Workspace domain is the
+ *   compile-time constant `WORKSPACE_DOMAIN` (`kahanievents.in`): no env value, runtime config,
+ *   empty string, `*`, `any` or other domain can widen or disable the domain lock.
  * The OAuth client *secret* is never used: the token model runs entirely in the browser.
  *
  * A deployment (or the smoke test) may provide the values at runtime instead through
@@ -52,8 +51,17 @@ export function scopeCovers(granted: string | null | undefined, want: string): b
 }
 export const USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
 
-/** Batch 17: Kanvas is for this Workspace only; used whenever no (valid) domain is configured. */
-export const DEFAULT_WORKSPACE_DOMAIN = "kahanievents.in";
+/**
+ * Batch 20: Kanvas is for this Google Workspace only. A compile-time constant,
+ * fail-closed: nothing at build or run time can change it.
+ */
+export const WORKSPACE_DOMAIN = "kahanievents.in";
+/** Batch 17 name, kept for existing imports. */
+export const DEFAULT_WORKSPACE_DOMAIN = WORKSPACE_DOMAIN;
+/** Batch 20: shown on /login (and /view) whenever an account is refused. */
+export const ACCESS_DENIED_MESSAGE = `Access denied: Only verified @${WORKSPACE_DOMAIN} company accounts can sign in to Kanvas.`;
+/** Batch 20: shown by Share when a non-company address is entered. */
+export const COMPANY_EMAIL_ONLY_MESSAGE = `Only @${WORKSPACE_DOMAIN} company emails can be added.`;
 
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
@@ -101,7 +109,7 @@ export type SettingsKey = keyof typeof SETTINGS_FILES;
 export interface GoogleConfig {
   clientId: string | null;
   apiKey: string | null;
-  /** Google Workspace domain the editor is for (lower case). Batch 17: always set (DEFAULT_WORKSPACE_DOMAIN). */
+  /** Google Workspace domain the editor is for. Batch 20: always WORKSPACE_DOMAIN. */
   domain: string;
 }
 
@@ -113,7 +121,6 @@ declare global {
 
 const CLIENT_ID = /^[\w.-]+\.apps\.googleusercontent\.com$/;
 const API_KEY = /^[\w-]{20,60}$/;
-const DOMAIN = /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 export function googleConfig(): GoogleConfig {
   const rt = typeof window !== "undefined" ? window.__EASEL_GOOGLE__ : undefined;
@@ -121,16 +128,14 @@ export function googleConfig(): GoogleConfig {
   const src = rt ?? {
     clientId: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID,
     apiKey: process.env.NEXT_PUBLIC_GOOGLE_API_KEY,
-    domain: process.env.NEXT_PUBLIC_GOOGLE_WORKSPACE_DOMAIN,
   };
   const clientId = cleanEnv(src.clientId);
   const apiKey = cleanEnv(src.apiKey);
-  const domain = cleanEnv(src.domain).toLowerCase().replace(/^@/, "");
   return {
     clientId: CLIENT_ID.test(clientId) ? clientId : null,
     apiKey: API_KEY.test(apiKey) ? apiKey : null,
-    // Batch 17: never "any Google account": an unset or malformed domain means the default Workspace.
-    domain: DOMAIN.test(domain) ? domain : DEFAULT_WORKSPACE_DOMAIN,
+    // Batch 20: never configurable. A `domain` in the env or in window.__EASEL_GOOGLE__ is ignored.
+    domain: WORKSPACE_DOMAIN,
   };
 }
 
@@ -147,29 +152,63 @@ export interface UserInfo {
   picture?: unknown;
 }
 
-export type IdentityCheck = { ok: true; email: string } | { ok: false; reason: "no_email" | "unverified" | "domain" | "hd" | "mismatch" };
+export type IdentityReason = "no_email" | "unverified" | "domain" | "hd" | "mismatch";
+export type IdentityCheck = { ok: true; email: string } | { ok: false; reason: IdentityReason };
+
+const BAD_EMAIL_CHARS = /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
 
 /**
- * Batch 17: the account check after sign-in. The `hd` sign-in parameter is a
- * chooser hint only (a crafted request drops it), so the identity Google
- * returns is checked: a verified email whose domain is exactly `domain`
- * (case-insensitive, one "@", no whitespace / controls), Google's `hd` claim
- * (when present) equal to it, and the same address as the Drive profile.
+ * Batch 20: the lower-cased address if `v` is one plain email (one "@", a
+ * non-empty local part, no whitespace / control / invisible characters,
+ * at most 254 characters), else null. Nothing is trimmed: " a@b" is refused.
  */
-export function verifyIdentity(info: UserInfo | null | undefined, domain: string, driveEmail?: string | null): IdentityCheck {
-  const raw = typeof info?.email === "string" ? info.email : "";
-  if (!raw || raw.length > 254 || /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(raw)) return { ok: false, reason: "no_email" };
-  const email = raw.toLowerCase();
-  const at = email.indexOf("@");
-  if (at < 1 || at !== email.lastIndexOf("@")) return { ok: false, reason: "no_email" };
-  if (info?.email_verified !== true && info?.email_verified !== "true") return { ok: false, reason: "unverified" };
-  if (email.slice(at + 1) !== domain.toLowerCase()) return { ok: false, reason: "domain" };
-  if (info?.hd !== undefined && (typeof info.hd !== "string" || info.hd.toLowerCase() !== domain.toLowerCase())) return { ok: false, reason: "hd" };
-  if (driveEmail != null && driveEmail.toLowerCase() !== email) return { ok: false, reason: "mismatch" };
+export function normalizeEmail(v: unknown): string | null {
+  if (typeof v !== "string" || !v || v.length > 254 || BAD_EMAIL_CHARS.test(v)) return null;
+  const e = v.toLowerCase();
+  const at = e.indexOf("@");
+  return at > 0 && at === e.lastIndexOf("@") && at < e.length - 1 ? e : null;
+}
+
+/**
+ * Batch 20: is `email` a company address? The domain after the single "@"
+ * must be exactly `kahanievents.in` (so `gmail.com`, `evil-kahanievents.in`,
+ * `kahanievents.in.evil.com`, `sub.kahanievents.in` and "" are all refused).
+ */
+export function isAllowedWorkspaceEmail(email: unknown): boolean {
+  const e = normalizeEmail(email);
+  return !!e && e.slice(e.indexOf("@") + 1) === WORKSPACE_DOMAIN;
+}
+
+/**
+ * Batch 20: the one identity rule for every sign-in path (GIS popup, same-tab
+ * redirect, /view sign-in, "Edit in Kanvas" scope upgrade, "Use another
+ * account"). All four must hold, fail-closed:
+ * 1. Google userinfo `email_verified === true` (the boolean, nothing else);
+ * 2. the userinfo email is an exact `@kahanievents.in` address;
+ * 3. Google's `hd` claim is present and equals `kahanievents.in` (case-insensitive).
+ *    Personal accounts (`@gmail.com`, or a consumer Google account registered
+ *    with a company address) carry no `hd` and are refused;
+ * 4. the Drive account (`about.user.emailAddress`) is that same address.
+ */
+export function isAllowedWorkspaceIdentity(i: { email: unknown; emailVerified: unknown; hd: unknown; driveEmail: unknown }): IdentityCheck {
+  const email = normalizeEmail(i.email);
+  if (!email) return { ok: false, reason: "no_email" };
+  if (i.emailVerified !== true) return { ok: false, reason: "unverified" };
+  if (!isAllowedWorkspaceEmail(email)) return { ok: false, reason: "domain" };
+  if (typeof i.hd !== "string" || i.hd.toLowerCase() !== WORKSPACE_DOMAIN) return { ok: false, reason: "hd" };
+  if (normalizeEmail(i.driveEmail) !== email) return { ok: false, reason: "mismatch" };
   return { ok: true, email };
 }
 
-/** True when `email` belongs to the configured Workspace domain (or no domain is configured). */
+/**
+ * Batch 17 entry point, Batch 20 rule: Google's userinfo answer plus the Drive
+ * profile email, checked by `isAllowedWorkspaceIdentity`. `_domain` is ignored
+ * (the domain is the constant `WORKSPACE_DOMAIN`); a missing Drive email fails.
+ */
+export function verifyIdentity(info: UserInfo | null | undefined, _domain?: string, driveEmail?: string | null): IdentityCheck {
+  return isAllowedWorkspaceIdentity({ email: info?.email, emailVerified: info?.email_verified, hd: info?.hd, driveEmail });
+}
+
 /** Batch 17: a profile picture is shown only from Google's own https image hosts. */
 export function safeAvatarUrl(v: unknown): string | null {
   if (typeof v !== "string" || v.length > 2048) return null;
@@ -181,11 +220,12 @@ export function safeAvatarUrl(v: unknown): string | null {
   }
 }
 
-export function inAllowedDomain(email: string | undefined | null, domain: string | null = googleConfig().domain): boolean {
-  if (!domain || typeof email !== "string") return false;
-  const e = email.toLowerCase();
-  const at = e.indexOf("@");
-  return at > 0 && at === e.lastIndexOf("@") && e.slice(at + 1) === domain.toLowerCase();
+/**
+ * True when `email` is a company address. Batch 20: always `@kahanievents.in`;
+ * a `domain` argument can only narrow it (null, or any other domain, is false).
+ */
+export function inAllowedDomain(email: string | undefined | null, domain: string | null = WORKSPACE_DOMAIN): boolean {
+  return typeof domain === "string" && domain.toLowerCase() === WORKSPACE_DOMAIN && isAllowedWorkspaceEmail(email);
 }
 
 /** Shareable view-only URL for a Drive design. */

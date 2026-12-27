@@ -4,8 +4,8 @@
 // touches the app's code paths: there is no test-only flag, query parameter or header in production.
 import { FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_GIS_SCRIPT, FAKE_TOKEN } from "./fake-drive.mjs";
 
-/** The fake account is test.user@example.com, so the harness Workspace is example.com. */
-export const HARNESS_DOMAIN = "example.com";
+/** The fake account is test.user@kahanievents.in: Batch 20 locks Kanvas to the kahanievents.in Workspace. */
+export const HARNESS_DOMAIN = "kahanievents.in";
 
 /** Route GIS + the Google APIs of a context to a fake Drive (`getDrive()` is read per request, so it can be swapped). */
 export async function routeFakeGoogle(ctx, getDrive) {
