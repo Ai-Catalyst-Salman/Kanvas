@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { useEditor } from "@/store/editor";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { parseDocument, serializeDocument } from "@/lib/io";
@@ -23,6 +24,7 @@ import { FONT_RECENTS_KEY, mergeFontRecents, parseFontRecents, serializeFontRece
 import { useDrive } from "@/store/drive";
 import { initDrive, openDesign, watchDocument, watchUserData } from "./drive/driveRuntime";
 import { isDriveId } from "@/lib/drive/config";
+import { DriveError } from "@/lib/drive/client";
 import { DriveDialogHost, SessionExpiredBanner } from "./drive/DriveUI";
 import { SignOutDialogHost } from "./drive/SignOutDialog";
 import { SaveTemplateDialogHost } from "./SaveTemplateDialog";
@@ -90,6 +92,14 @@ function useRecentsPersistence() {
  * autosave below keeps running in every state (signed out, offline, expired).
  */
 function useDriveSync() {
+  const router = useRouter();
+  // Batch 21: a design this account may only view is never edited here: /view/<id> instead (client navigation).
+  const viewOnly = useDrive((s) => s.viewOnly);
+  useEffect(() => {
+    if (!viewOnly) return;
+    useDrive.getState().set({ viewOnly: null });
+    router.replace("/view/" + encodeURIComponent(viewOnly));
+  }, [viewOnly, router]);
   useEffect(() => {
     const landing = landingFromUrl();
     // Batch 19: /?file=<driveFileId> ("Edit in Kanvas" / "Make a copy" on /view) opens that Drive design in the editor.
@@ -102,8 +112,13 @@ function useDriveSync() {
         if (r !== "restored") return;
         useApp.getState().set({ view: "editor" });
         void openDesign(openFile).then(
-          () => showToast("Opened from Google Drive: changes save to this design"),
-          () => showToast(useDrive.getState().syncError ?? "This design couldn't be opened from Google Drive."),
+          (role) => role !== "viewer" && showToast("Opened from Google Drive: changes save to this design"),
+          (e) => {
+            // Batch 21: a design this account can't open for editing (someone else's, not shared for editing with
+            // this app's access) is never edited here: fail closed to the read-only /view/<id> page.
+            if (e instanceof DriveError && (e.kind === "notFound" || e.kind === "permission")) useDrive.getState().set({ viewOnly: openFile });
+            else showToast(useDrive.getState().syncError ?? "This design couldn't be opened from Google Drive.");
+          },
         );
         return;
       }

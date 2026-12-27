@@ -13,6 +13,7 @@ import type { ViewSource } from "@/lib/viewSource";
 import { grantScopes, hasSessionScope, initDrive, saveCopyToDrive, sessionClient, signIn, switchAccount } from "@/components/editor/drive/driveRuntime";
 import { GoogleMark } from "@/components/login/GoogleMark";
 import Viewer from "./Viewer";
+import { ViewerCard as GateCard, ViewerSkeleton, cardGoogle, cardPrimary, cardSecondary } from "./ViewerChrome";
 
 /**
  * Batch 19: /view/<fileId> end to end.
@@ -23,6 +24,8 @@ import Viewer from "./Viewer";
  * D. signed in without access: who is signed in, Switch account, Open Kanvas;
  * E. Can edit: "Edit in Kanvas" (asks for `drive` on that click, then /?file=<id>);
  *    Can view: read-only, "Make a copy to my Drive".
+ * Batch 22: Kanvas Studio visuals only (obsidian cards, studio header actions, role pill);
+ * every state, handler and test hook above is unchanged.
  */
 
 export const SIGNIN_TITLE = "Sign in to view this shared design";
@@ -129,20 +132,22 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
           <button
             type="button"
             data-view-edit=""
+            aria-label="Edit in Kanvas"
             disabled={!!busy}
             onClick={() => {
               const open = () => router.push(`/?file=${encodeURIComponent(fileId)}`);
               if (hasSessionScope(DRIVE_FULL_SCOPE)) open();
               else onGrant([DRIVE_FULL_SCOPE], open);
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-violet-300 bg-violet-50 px-2.5 text-sm font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60 sm:px-3"
+            className="kv-view-btn kv-view-edit"
           >
-            {busy === "grant" ? <Loader2 size={15} className="animate-spin" /> : <PenLine size={15} />} Edit in Kanvas
+            {busy === "grant" ? <Loader2 size={15} className="animate-spin" /> : <PenLine size={15} />} <span className="hidden lg:inline">Edit in Kanvas</span>
           </button>
         ) : (
           <button
             type="button"
             data-view-copy=""
+            aria-label="Make a copy to my Drive"
             disabled={!!busy}
             onClick={() => {
               setBusy("copy");
@@ -154,19 +159,18 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
                   setNotice(describeDriveError(e));
                 });
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-300 px-2.5 text-sm font-medium hover:bg-neutral-50 disabled:opacity-60 sm:px-3"
+            className="kv-view-btn"
           >
-            {busy === "copy" ? <Loader2 size={15} className="animate-spin" /> : <Copy size={15} />} <span className="hidden sm:inline">Make a copy to my Drive</span>
-            <span className="sm:hidden">Copy</span>
+            {busy === "copy" ? <Loader2 size={15} className="animate-spin" /> : <Copy size={15} />} <span className="hidden xl:inline">Make a copy to my Drive</span>
           </button>
         )}
       </>
     ) : null;
     return (
       <>
-        <Viewer source={source} actions={actions} />
+        <Viewer source={source} actions={actions} role={signedIn && canEdit ? "edit" : "view"} />
         {notice && (
-          <p role="alert" data-view-notice="" className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-lg bg-neutral-900 px-4 py-2.5 text-center text-sm text-white shadow-lg">
+          <p role="alert" data-view-notice="" className="kv-view-dock fixed inset-x-3 top-16 z-50 mx-auto max-w-md rounded-xl px-4 py-2.5 text-center text-sm text-white">
             {notice}
           </p>
         )}
@@ -175,16 +179,12 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
   }
 
   if (state.kind === "loading" || !ready)
-    return (
-      <main className="flex h-dvh items-center justify-center bg-neutral-100 text-sm text-neutral-500">
-        <Loader2 className="mr-2 animate-spin" size={16} /> Loading design…
-      </main>
-    );
+    return <ViewerSkeleton />;
 
   if (state.kind === "error")
     return (
       <GateCard icon={<RefreshCw size={22} />} title="This design can’t be shown" text={state.message} notice={notice}>
-        <button type="button" onClick={() => setAttempt((n) => n + 1)} className={primary}>
+        <button type="button" onClick={() => setAttempt((n) => n + 1)} className={cardPrimary}>
           <RefreshCw size={16} /> Try again
         </button>
       </GateCard>
@@ -205,14 +205,14 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
         notice={notice}
       >
         {needScope && (
-          <button type="button" disabled={!!busy} onClick={() => onGrant([DRIVE_READONLY_SCOPE], () => setAttempt((n) => n + 1))} className={primary}>
+          <button type="button" disabled={!!busy} onClick={() => onGrant([DRIVE_READONLY_SCOPE], () => setAttempt((n) => n + 1))} className={cardGoogle}>
             {busy === "grant" ? <Loader2 size={16} className="animate-spin" /> : <GoogleMark />} Continue with Google
           </button>
         )}
-        <button type="button" disabled={!!busy} onClick={onSwitch} className={needScope ? secondary : primary}>
+        <button type="button" disabled={!!busy} onClick={onSwitch} className={needScope ? cardSecondary : cardPrimary}>
           {busy === "switch" ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />} Switch account
         </button>
-        <button type="button" onClick={() => router.push("/")} className={secondary}>
+        <button type="button" onClick={() => router.push("/")} className={cardSecondary}>
           Open Kanvas
         </button>
       </GateCard>
@@ -229,41 +229,15 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
       text={tooLarge ? "This design is too large for the public link viewer. Sign in with your @kahanievents.in Google account that has access." : SIGNIN_SUBTITLE}
       notice={notice}
     >
-      <button type="button" data-view-signin="" disabled={gis !== "ready" || !!busy} onClick={onSignIn} className={primary}>
+      <button type="button" data-view-signin="" disabled={gis !== "ready" || !!busy} onClick={onSignIn} className={cardGoogle}>
         {busy === "signin" || busy === "leaving" ? <Loader2 size={16} className="animate-spin" /> : <GoogleMark />} {gis === "loading" ? "Loading Google Sign-In…" : "Sign in with Google"}
       </button>
-      <button type="button" data-view-redirect="" disabled={!!busy} onClick={signInHere} className={secondary}>
+      <button type="button" data-view-redirect="" disabled={!!busy} onClick={signInHere} className={cardSecondary}>
         {REDIRECT_LABEL}
       </button>
-      <p className="flex items-center justify-center gap-1.5 pt-1 text-xs text-neutral-500">
-        <ShieldCheck size={13} /> Your Google token stays in this tab’s memory only.
+      <p className="flex items-center justify-center gap-1.5 pt-1 text-xs text-white/55">
+        <ShieldCheck size={13} className="text-[#d4af37]" /> Your Google token stays in this tab’s memory only.
       </p>
     </GateCard>
-  );
-}
-
-const primary = "flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-60";
-const secondary = "flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-center text-sm font-medium text-neutral-800 hover:bg-neutral-50 disabled:opacity-60";
-
-function GateCard({ gate, icon, title, text, notice, children }: { gate?: string; icon: React.ReactNode; title: string; text: string; notice: string | null; children: React.ReactNode }) {
-  return (
-    <main data-view-gate={gate ?? "error"} className="flex min-h-dvh items-center justify-center bg-gradient-to-br from-violet-50 via-neutral-100 to-amber-50 p-4">
-      <section aria-labelledby="view-gate-title" className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-6 text-center shadow-xl sm:p-8">
-        <div className="mx-auto mb-4 flex items-center justify-center gap-2.5">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/kanvas-logo.png" alt="" width={32} height={29} className="h-7 w-8 object-contain" draggable={false} />
-          <span className="text-lg font-semibold tracking-tight text-neutral-900">Kanvas</span>
-        </div>
-        <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-violet-100 text-violet-700">{icon}</span>
-        <h1 id="view-gate-title" className="text-lg font-semibold text-neutral-900">
-          {title}
-        </h1>
-        <p className="mt-2 text-sm text-neutral-600">{text}</p>
-        <div className="mt-5 grid gap-2.5">{children}</div>
-        <p role="alert" className="mt-3 min-h-4 text-xs text-red-600">
-          {notice}
-        </p>
-      </section>
-    </main>
   );
 }

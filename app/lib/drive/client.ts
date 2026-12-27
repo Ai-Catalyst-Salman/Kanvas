@@ -1,5 +1,6 @@
 import { COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, DRIVE_UPLOAD_API, FOLDER_MIME, WORKSPACE_DOMAIN, isAllowedWorkspaceEmail } from "./config";
 import { driveQueryLiteral } from "../security";
+import { ACCESS_FIELDS } from "./rbac";
 
 /**
  * Batch 5: a small, dependency-free Google Drive v3 REST client.
@@ -13,7 +14,8 @@ import { driveQueryLiteral } from "../security";
  *   offline / signed-out / permission / not-found states.
  */
 
-export type DriveErrorKind = "offline" | "auth" | "permission" | "notFound" | "rateLimit" | "server" | "invalid";
+/** Batch 21: "notOwner" = refused by Kanvas before any request (owner-only action, or a view-only design). */
+export type DriveErrorKind = "offline" | "auth" | "permission" | "notFound" | "rateLimit" | "server" | "invalid" | "notOwner";
 
 export class DriveError extends Error {
   constructor(
@@ -38,6 +40,10 @@ export interface DriveFile {
   appProperties?: Record<string, string>;
   thumbnailLink?: string;
   size?: string;
+  /** Batch 21: who may do what (lib/drive/rbac resolveFileAccessRole). */
+  ownedByMe?: boolean;
+  owners?: { emailAddress?: string; displayName?: string }[];
+  capabilities?: { canEdit?: boolean; canCopy?: boolean; canShare?: boolean; canDelete?: boolean };
 }
 
 export interface DrivePermission {
@@ -54,7 +60,8 @@ export interface DriveUser {
   photoLink?: string;
 }
 
-export const FILE_FIELDS = "id,name,mimeType,parents,trashed,explicitlyTrashed,createdTime,modifiedTime,appProperties,thumbnailLink,size";
+// Batch 21: ownership and capabilities come with every file, so the role is known wherever a file is.
+export const FILE_FIELDS = `id,name,mimeType,parents,trashed,explicitlyTrashed,createdTime,modifiedTime,appProperties,thumbnailLink,size,${ACCESS_FIELDS}`;
 
 export interface DriveClientOptions {
   /** Current access token, or null when signed out. */

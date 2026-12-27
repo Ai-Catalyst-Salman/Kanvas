@@ -114,8 +114,17 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
     const o = {};
     for (const k of FIELDS) if (f[k] !== undefined) o[k] = f[k];
     o.size = String(f.content?.length ?? 0);
-    // Batch 19: what the signed-in user may do with the file (Can view / Can edit).
-    if (typeof fields === "string" && fields.includes("capabilities")) o.capabilities = { canEdit: roleOf(f) === "owner" || roleOf(f) === "writer", canCopy: true };
+    const want = (k) => typeof fields === "string" && fields.includes(k);
+    const role = roleOf(f);
+    // Batch 21: ownership, like real Drive (owners = the owner permission; ownedByMe for the signed-in user).
+    if (want("ownedByMe")) o.ownedByMe = role === "owner";
+    if (want("owners")) o.owners = f.permissions.filter((p) => p.role === "owner").map((p) => ({ emailAddress: p.emailAddress, displayName: p.displayName }));
+    // Batch 19 / 21: what the signed-in user may do (writers can share by default in Drive; only the owner deletes).
+    if (want("capabilities")) {
+      o.capabilities = { canEdit: role === "owner" || role === "writer", canCopy: true };
+      if (want("canShare")) o.capabilities.canShare = role === "owner" || role === "writer";
+      if (want("canDelete")) o.capabilities.canDelete = role === "owner";
+    }
     return o;
   }
 
@@ -220,15 +229,15 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
         const size = Number(u.searchParams.get("pageSize") ?? 100);
         const offset = Number(u.searchParams.get("pageToken") ?? 0);
         const page = list.slice(offset, offset + size);
-        return json(200, { files: page.map(view), nextPageToken: offset + size < list.length ? String(offset + size) : undefined });
+        return json(200, { files: page.map((f) => view(f, u.searchParams.get("fields") ?? "")), nextPageToken: offset + size < list.length ? String(offset + size) : undefined });
       }
 
       if (method === "POST" && path === "/files") {
         if (upload) {
           const p = parseMultipart(h["content-type"], toBytes(body));
-          return json(200, view(create({ ...p.meta, mimeType: p.meta.mimeType ?? p.type }, p.content, p.type)));
+          return json(200, view(create({ ...p.meta, mimeType: p.meta.mimeType ?? p.type }, p.content, p.type), u.searchParams.get("fields") ?? ""));
         }
-        return json(200, view(create(JSON.parse(dec.decode(toBytes(body)) || "{}"))));
+        return json(200, view(create(JSON.parse(dec.decode(toBytes(body)) || "{}")), u.searchParams.get("fields") ?? ""));
       }
 
       if ((m = /^\/files\/([^/]+)$/.exec(path))) {
@@ -260,7 +269,7 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
           if (add) f.parents = [...new Set([...f.parents, ...add.split(",")])];
           f.modifiedTime = now();
           f.thumbnailLink = thumbFor(f, meta.contentHints);
-          return json(200, view(f));
+          return json(200, view(f, u.searchParams.get("fields") ?? ""));
         }
       }
 
@@ -270,7 +279,7 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
         const meta = JSON.parse(dec.decode(toBytes(body)) || "{}");
         const c = create({ name: meta.name ?? `Copy of ${f.name}`, mimeType: f.mimeType, parents: meta.parents ?? f.parents, appProperties: meta.appProperties ?? f.appProperties }, f.content.slice(), f.mimeType);
         c.thumbnailLink = f.thumbnailLink;
-        return json(200, view(c));
+        return json(200, view(c, u.searchParams.get("fields") ?? ""));
       }
 
       if ((m = /^\/files\/([^/]+)\/permissions(?:\/([^/]+))?$/.exec(path))) {

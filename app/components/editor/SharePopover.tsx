@@ -34,8 +34,9 @@ import { cx } from "./ui";
 import { importDocumentFromFile } from "./docActions";
 import { useDrive } from "@/store/drive";
 import { COMPANY_EMAIL_ONLY_MESSAGE, isAllowedWorkspaceEmail, viewUrl } from "@/lib/drive/config";
+import { OWNER_ONLY_SHARE_NOTE, activeRoleOf } from "@/lib/drive/rbac";
 import { describeDriveError, type DrivePermission } from "@/lib/drive/client";
-import { EMAIL, addPerson, ensureSavedForSharing, lastExportFolder, listPermissions, removePermission, saveExportToDrive, setLinkAccess, type FolderRef } from "./drive/driveRuntime";
+import { EMAIL, addPerson, ensureSavedForSharing, lastExportFolder, listPermissions, notifyShareEmail, removePermission, saveExportToDrive, setLinkAccess, type FolderRef, type ShareEmailOutcome } from "./drive/driveRuntime";
 import { driveFileUrl, driveFolderUrl, type DriveExportKind } from "@/lib/drive/config";
 import { DriveFolderPicker } from "./drive/DriveFolderPicker";
 import { exportFilename, sanitizeFilename } from "@/lib/security";
@@ -141,6 +142,11 @@ export function ShareButton() {
 
 // ---------------------------------------------------------------- main view
 
+/** Batch 23: the Share status once the branded email has been tried (the recipient's address is already in the list above). */
+export function shareEmailStatus(added: string, r: ShareEmailOutcome): string {
+  return r === "sent" ? `${added} · Email sent.` : r === "not_configured" ? `${added} (email not configured yet — copy the link above).` : `${added} (email couldn't be sent — copy the link above).`;
+}
+
 /**
  * Batch 5: Drive sharing for the open design. People (Can view / Can edit,
  * notified by Google), General access (Restricted / Anyone with the link can
@@ -155,6 +161,8 @@ function DriveShare() {
   const [role, setRole] = useState<"reader" | "writer">("reader");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  /** Batch 23: the newest status owner; a late email result never overwrites a newer action's message. */
+  const doneSeq = useRef(0);
   useEffect(() => {
     let alive = true;
     ensureSavedForSharing()
@@ -175,6 +183,7 @@ function DriveShare() {
     setBusy(true);
     setError(null);
     setDone(null);
+    doneSeq.current++;
     try {
       await fn(fileId);
       setPerms(await listPermissions(fileId));
@@ -190,17 +199,28 @@ function DriveShare() {
   // Batch 20: only @kahanievents.in company addresses can be added (checked again in addPerson / createPermission).
   const typed = email.trim();
   const external = EMAIL.test(typed) && !isAllowedWorkspaceEmail(typed.toLowerCase());
+  // Batch 21: only the owner manages sharing (add / remove people, General access). Editors and viewers see a read-only list.
+  const owner = useDrive((s) => activeRoleOf(s)) === "owner";
   const anyone = !!perms?.some((p) => p.type === "anyone");
   const people = (perms ?? []).filter((p) => p.type === "user" || p.type === "group");
   return (
     <section aria-label="Share with people" className="mt-4 space-y-3" data-drive-share={fileId ?? ""}>
+      {owner && (
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           const who = email.trim().toLowerCase();
           if (!isAllowedWorkspaceEmail(who)) return; // the inline message below is already shown; nothing is sent to Drive
-          void act((id) => addPerson(id, who, role), `Added as ${role === "writer" ? "Can edit" : "Can view"}. Google emailed them the link.`).then((ok) => ok && setEmail(""));
+          // Batch 23: Drive's raw email is off; the branded Kanvas email is sent after the share, without blocking it.
+          const added = `Added as ${role === "writer" ? "Can edit" : "Can view"}`;
+          const id = fileId;
+          void act((fid) => addPerson(fid, who, role), `${added} · Sending email…`).then((ok) => {
+            if (!ok || !id) return;
+            setEmail("");
+            const seq = doneSeq.current;
+            void notifyShareEmail(id, who, role, useEditor.getState().doc.title).then((r) => seq === doneSeq.current && setDone(shareEmailStatus(added, r)));
+          });
         }}
       >
         <input
@@ -222,7 +242,8 @@ function DriveShare() {
           Share
         </button>
       </form>
-      {external && (
+      )}
+      {owner && external && (
         <p id="share-company-only" role="alert" data-share-domain-error="" className="text-xs text-red-700">
           {COMPANY_EMAIL_ONLY_MESSAGE}
         </p>
@@ -236,7 +257,7 @@ function DriveShare() {
               {p.displayName && p.emailAddress && <span className="block truncate text-xs text-neutral-500">{p.emailAddress}</span>}
             </span>
             <span className="text-xs text-neutral-600">{p.role === "owner" ? "Owner" : p.role === "writer" ? "Can edit" : p.role === "commenter" ? "Can comment" : "Can view"}</span>
-            {p.role !== "owner" && (
+            {owner && p.role !== "owner" && (
               <button type="button" aria-label={`Remove ${p.emailAddress ?? p.displayName}`} disabled={busy} onClick={() => void act((id) => removePermission(id, p.id))} className="h-7 rounded-md px-2 text-xs text-red-700 hover:bg-red-50 disabled:opacity-40">
                 Remove
               </button>
@@ -244,6 +265,7 @@ function DriveShare() {
           </li>
         ))}
       </ul>
+      {owner ? (
       <label className="flex items-center justify-between gap-3 text-sm">
         <span className="font-medium">General access</span>
         <select
@@ -260,6 +282,17 @@ function DriveShare() {
           <option value="anyone">Anyone with the link can view</option>
         </select>
       </label>
+      ) : (
+        <>
+          <p data-share-access-readonly="" className="flex items-center justify-between gap-3 text-sm">
+            <span className="font-medium">General access</span>
+            <span className="text-neutral-600">{!perms ? "…" : anyone ? "Anyone with the link can view" : "Restricted: only people added"}</span>
+          </p>
+          <p role="note" data-share-owner-only="" className="rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
+            {OWNER_ONLY_SHARE_NOTE}
+          </p>
+        </>
+      )}
       <p role="alert" className="min-h-4 text-xs text-red-600">
         {error}
       </p>

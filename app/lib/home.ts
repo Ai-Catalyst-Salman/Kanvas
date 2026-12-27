@@ -78,13 +78,15 @@ export interface DesignCard {
   editedAt: string | null;
   source: "drive" | "browser";
   thumbnailLink?: string;
+  /** Batch 21: Drive says this account owns the file (only owners can delete it). */
+  owned?: boolean;
 }
 
 export interface HomeDesignsInput {
   status: DriveStatusLike;
   sync: SyncLike;
   /** Drive listing (null = not loaded yet / not signed in). */
-  driveFiles: { id: string; name: string; modifiedTime?: string; thumbnailLink?: string; appProperties?: Record<string, string> }[] | null;
+  driveFiles: { id: string; name: string; modifiedTime?: string; thumbnailLink?: string; appProperties?: Record<string, string>; ownedByMe?: boolean }[] | null;
   /** Error kind of the last Drive listing, if it failed. */
   driveError: string | null;
   /** The design open in this browser. */
@@ -129,6 +131,7 @@ export function homeDesigns(i: HomeDesignsInput): HomeDesigns {
       editedAt: f.modifiedTime ?? null,
       source: "drive",
       thumbnailLink: f.thumbnailLink,
+      owned: f.ownedByMe === true,
     }));
     // The open design isn't on Drive yet (blank / just trashed): still offer to continue it.
     if (!i.openFileId && i.local.hasContent) cards.unshift(localCard(i.local));

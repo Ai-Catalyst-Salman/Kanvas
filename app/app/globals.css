@@ -580,3 +580,268 @@ input[type="number"]::-webkit-inner-spin-button {
     overflow-y: auto;
   }
 }
+
+/* ============================================================================
+ * Batch 22: /view/<id> Kanvas Studio Viewer (components/viewer/*). Obsidian
+ * glass chrome, a recessed dark-slate stage that makes the artboard pop, a
+ * frosted filmstrip dock and a cinema Present mode. In `components` so Tailwind
+ * utilities (hidden, md:flex, ...) still win. Backgrounds are static: the only
+ * animations are the loading shimmer and the cinema fade-in, and reduced motion
+ * turns both off (a loaded view runs 0 animations of its own).
+ * ========================================================================== */
+@layer components {
+  .kv-view {
+    color-scheme: dark;
+    background: #0d0e17;
+  }
+  /* Phones: opaque, no backdrop-filter (a filtered header would become the containing block of the fixed page dock). */
+  .kv-view-bar {
+    background: rgba(13, 14, 23, 0.97);
+    border-bottom: 1px solid #ffffff18;
+  }
+  @media (min-width: 768px) {
+    .kv-view-bar {
+      background: rgba(13, 14, 23, 0.84);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      backdrop-filter: blur(16px) saturate(140%);
+    }
+  }
+  .kv-view-stage {
+    background-color: #131522;
+    background-image:
+      radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(4, 4, 9, 0.6) 100%),
+      radial-gradient(70% 55% at 50% 0%, rgba(124, 58, 237, 0.1), transparent 70%),
+      radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1.2px);
+    background-size: 100% 100%, 100% 100%, 22px 22px;
+  }
+  .kv-view-artboard {
+    border-radius: 6px;
+    overflow: hidden;
+    background: #fff;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.08),
+      0 24px 64px rgba(0, 0, 0, 0.45),
+      0 2px 10px rgba(0, 0, 0, 0.3);
+  }
+  .kv-view-btn {
+    display: inline-flex;
+    height: 36px;
+    min-width: 36px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 10px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: #e9e9f4;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+  .kv-view-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.18);
+  }
+  .kv-view-btn:disabled {
+    opacity: 0.55;
+  }
+  .kv-view-primary {
+    color: #fff;
+    font-weight: 600;
+    border-color: rgba(167, 139, 250, 0.45);
+    background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 50%, #6d28d9 100%);
+    box-shadow: 0 8px 24px -10px rgba(124, 58, 237, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+  .kv-view-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #9b6dfa 0%, #8b5cf6 50%, #7c3aed 100%);
+    border-color: rgba(196, 181, 253, 0.6);
+  }
+  .kv-view-edit {
+    color: #fff;
+    font-weight: 600;
+    border-color: rgba(233, 207, 122, 0.45);
+    background: linear-gradient(120deg, #7c3aed 0%, #8b5cf6 58%, #b8892e 130%);
+    box-shadow: 0 8px 24px -10px rgba(212, 175, 55, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+  .kv-view-edit:hover:not(:disabled) {
+    background: linear-gradient(120deg, #8b5cf6 0%, #9b6dfa 58%, #d4af37 130%);
+  }
+  .kv-view-icon {
+    display: inline-flex;
+    height: 32px;
+    width: 32px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    color: #e9e9f4;
+  }
+  .kv-view-icon:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .kv-view-icon:disabled {
+    opacity: 0.3;
+  }
+  .kv-view-btn:focus-visible,
+  .kv-view-icon:focus-visible,
+  .kv-view-tile:focus-visible,
+  .kv-view-zoom:focus-visible {
+    outline: 2px solid #a78bfa;
+    outline-offset: 2px;
+  }
+  .kv-view-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: #c9cbe0;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .kv-view-pill-edit {
+    color: #f3e3a6;
+    background: linear-gradient(90deg, rgba(124, 58, 237, 0.3), rgba(212, 175, 55, 0.2));
+    border-color: rgba(233, 207, 122, 0.42);
+  }
+  .kv-view-dock {
+    background: rgba(17, 16, 34, 0.74);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  /* The page switcher: a floating dock on phones, a segmented control in the header from 768 px. */
+  .kv-view-pages {
+    position: fixed;
+    left: 50%;
+    bottom: 12px;
+    z-index: 30;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 999px;
+  }
+  @media (min-width: 768px) {
+    .kv-view-pages {
+      position: static;
+      transform: none;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: none;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+  .kv-view-zoom {
+    height: 32px;
+    border-radius: 8px;
+    padding: 0 6px;
+    font-size: 13px;
+    color: #e9e9f4;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .kv-view-zoom option {
+    color: #111;
+  }
+  .kv-view-tile {
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+    transition: box-shadow 0.15s ease;
+  }
+  .kv-view-tile:hover {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+  }
+  .kv-view-tile[aria-current="page"] {
+    box-shadow: 0 0 0 2px #8b5cf6, 0 0 0 4px rgba(212, 175, 55, 0.5);
+  }
+  /* Mouse-only page arrows on the stage (keyboard and screen readers use the header switcher). */
+  .kv-view-float {
+    position: absolute;
+    top: 50%;
+    z-index: 10;
+    display: flex;
+    height: 40px;
+    width: 40px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    color: #fff;
+    opacity: 0;
+    transform: translateY(-50%);
+    transition: opacity 0.2s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .kv-view-stage:hover .kv-view-float:not(:disabled) {
+      opacity: 0.9;
+    }
+  }
+  .kv-view-float:disabled {
+    pointer-events: none;
+  }
+  .kv-view-shimmer {
+    position: relative;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .kv-view-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 20%, rgba(167, 139, 250, 0.16) 45%, rgba(233, 207, 122, 0.1) 55%, transparent 80%);
+    transform: translateX(-100%);
+    animation: kv-view-shimmer 1.6s ease-in-out infinite;
+  }
+  @keyframes kv-view-shimmer {
+    to {
+      transform: translateX(100%);
+    }
+  }
+  .kv-cinema {
+    background: #07070c;
+    animation: kv-cinema-in 0.28s ease-out both;
+  }
+  .kv-cinema-slide {
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+    animation: kv-cinema-zoom 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  @keyframes kv-cinema-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes kv-cinema-zoom {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
+  .kv-cinema-hud {
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
+  .kv-cinema-hud[data-idle="true"]:not(:focus-within) {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .kv-view-shimmer::after,
+    .kv-cinema,
+    .kv-cinema-slide {
+      animation: none;
+    }
+    .kv-view-btn,
+    .kv-view-tile,
+    .kv-view-float,
+    .kv-cinema-hud {
+      transition: none;
+    }
+  }
+}

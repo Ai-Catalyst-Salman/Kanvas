@@ -220,7 +220,14 @@ function DesignCardView({ c, busy, onOpen }: { c: DesignCard; busy: boolean; onO
         <button type="button" aria-label={`Make a copy of ${c.title}`} title={local ? localWhy : "Make a copy"} disabled={local || !signedIn} className={act} onClick={() => void duplicateFile(c.id, c.title)}>
           <Copy size={14} />
         </button>
-        <button type="button" aria-label={`Move ${c.title} to trash`} title={local ? localWhy : "Move to trash"} disabled={local || !signedIn} className={act} onClick={() => void trashFile(c.id)}>
+        <button
+          type="button"
+          aria-label={`Move ${c.title} to trash`}
+          title={local ? localWhy : c.owned ? "Move to trash" : "Only the design owner can delete this design"}
+          disabled={local || !signedIn || !c.owned}
+          className={act}
+          onClick={() => void trashFile(c.id).catch(() => undefined)}
+        >
           <Trash2 size={14} />
         </button>
       </div>

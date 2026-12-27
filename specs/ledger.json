@@ -3376,6 +3376,49 @@
         "earlier smoke attempts failed in untouched export steps: drive C: was full (pagefile + Playwright downloads); 51 leftover Playwright temp folders deleted with the user's OK and the user freed space",
         "our server stopped; D:\\rea-tmp emptied; 0 mojibake"
       ]
+    },
+    "B21-STRICT-OWNER-RBAC-SHARING-PERMISSIONS": {
+      "title": "Batch 21: strict fail-closed Owner / Editor / Viewer RBAC (owner-only sharing and delete, editor read-only Share, viewer /?file= -> /view/<id>, service-layer guards)",
+      "completed": "2026-12-27",
+      "spec": "specs/parity/batch21-owner-rbac-permissions.md",
+      "verification": [
+        "resolveFileAccessRole (lib/drive/rbac.ts): ownedByMe / owners[] email (verified company session) = owner, capabilities.canEdit === true = editor, anything else (incl. malformed or loading) = viewer; FILE_FIELDS requests ownedByMe,owners,capabilities(canEdit,canCopy,canShare,canDelete)",
+        "driveRuntime requireOwner() before addPerson / removePermission / setLinkAccess / trashFile / deleteForever (DriveError notOwner, 0 mutating requests); runSave aborts for viewer and while opening; openDesign never loads or binds a view-only design (viewOnly -> Editor router.replace('/view/<id>'))",
+        "npx tsc --noEmit (0); npx eslint (0)",
+        "npx vitest run --maxWorkers=2: 969/969 (+26 tests/batch21-owner-rbac-permissions.test.ts)",
+        "mutation: Share owner gate, removePermission owner check, viewer redirect guard, resolver canEdit truthy, viewer save guard: 5/5 caught",
+        "next build OK; startup JS / 572.2 KB raw (+0.1), /login 571.4, /view 565.5 (flat); 0 client .map, 0 secrets",
+        "live 127.0.0.1:3101 (fake Google): 4/4 - owner adds + removes teammate@kahanievents.in; editor autosaves, Share has 0 Remove / 0 Add / 0 General access dropdown + owner-only note, 0 permission writes; viewer /?file=<id> -> /view/<id>, 0 writes; 0 console / CSP errors",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs: 601/601 (+B21-0..3), 0 console / CSP errors, 0 unhandled rejections; our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+      ]
+    },
+    "B22-PRO-STUDIO-VIEWER-REDESIGN": {
+      "title": "Batch 22: Kanvas Studio Viewer for /view/[id] (obsidian glass header, elevated dark-slate stage, floating filmstrip dock, cinema Present, keyboard, branded loading / sign-in / no-access cards)",
+      "completed": "2026-12-27",
+      "spec": "specs/parity/batch22-pro-studio-viewer.md",
+      "verification": [
+        "scope: app/view/**, components/viewer/** (Viewer, SharedDesignView, ClientViewer, new CinemaPresent + ViewerChrome), viewer CSS in globals.css (@layer components); 0 new packages; editor, /login, AuthGate, SharePopover, lib/drive/*, /api/share/view untouched",
+        "npx tsc --noEmit (0); npx eslint (0 errors / 0 warnings)",
+        "npx vitest run --maxWorkers=2: 986/987 (+18 tests/batch22-pro-studio-viewer.test.ts); the 1 is the pre-existing batch10 lazy-3D race, 42/42 alone; mutation 4/4 (Edit-in-Kanvas token rule, cinema Esc, form-field key guard, role pill)",
+        "next build OK; startup JS / 572.1 KB raw (-0.1), /login 571.4 (0), /view 568.4 (+2.9: cinema mode + studio chrome); 0 client .map, 0 secrets",
+        "live 127.0.0.1:3101 4-viewport audit 9/9: public 3-page and private sign-in at 375x812 / 768x1024 / 1024x768 / 1440x900, 0 px overflow, logo, artboard 327x184 / 720x405 / 976x549 / 1244x700, Present + Esc, Copy link, filmstrip, branded skeleton; 0 console / CSP errors",
+        "fix found live: a backdrop-filter header trapped the phone page dock (fixed descendant); header blur now only from 768 px",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs: 603/603 (+B22-1 4-viewport studio viewer, +B22-2 private card at 375; D8 artboard vs PNG export mean diff 0.004; H9 reduced motion 0 animations), 0 console / CSP errors, 0 unhandled rejections; our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+      ]
+    },
+    "B23-BRANDED-SHARE-EMAIL-NOTIFICATIONS": {
+      "title": "Batch 23: branded share notification email (POST /api/share/notify, nodemailer over SMTP, Drive sendNotificationEmail=false, Kanvas obsidian / violet-gold email with a trusted Open in Kanvas link)",
+      "completed": "2026-12-27",
+      "spec": "specs/parity/batch23-share-email-notify.md",
+      "verification": [
+        "new: app/api/share/notify/route.ts, lib/server/shareEmail.ts, tests/batch23-share-email-notify.test.ts; modified: SharePopover (status + non-blocking notify), driveRuntime (addPerson notify=false, notifyShareEmail), scripts/fake-share-upstream.mjs (googleapis fixtures + loopback SMTP sink), smoke R13 / B19-8 (notified false, Email sent), batch22 dependency snapshot (+nodemailer)",
+        "nodemailer ^11.4.1 (bundled types; v8 had 8 high advisories, so no @types/nodemailer); 0 client chunks reference nodemailer / SMTP; no runtime export (cacheComponents forbids it; Node.js is the runtime)",
+        "npx tsc --noEmit (0); npx eslint (0 errors / 0 warnings)",
+        "npx vitest run --maxWorkers=2: 1013/1014 (+27 batch23); the 1 is the pre-existing batch10 lazy-3D race, 42/42 alone; mutation 4/4 (ownedByMe check, recipient lock, title escaping, sendNotificationEmail=false)",
+        "next build OK; startup JS / 572.1 KB (0), /login 571.4 (0), /view 568.4 (0); 0 client .map, 0 secrets",
+        "live 127.0.0.1:3101 without SMTP env: 10 grey-box probes (401 x2, 403 cross-site, 413, 415, 400 x2, 405, 403 not owner, 503 SMTP_NOT_CONFIGURED) and the Share flow at 1440 / 1024 (sendNotificationEmail=false, Bearer header, honest status, share kept, 0 CSP, only the expected 503 resource line): 13/13",
+        "scripts/drawer-jitter.mjs: 261 STABLE, CLS 0; scripts/smoke.mjs with the loopback SMTP sink: 605/605 (+B23-1 email content, +B23-2 probes), 0 console / CSP errors, 0 unhandled rejections (two earlier runs hit a transient B19-7 Back timing and a staticimgly.com model download in B14-1, both green on rerun); servers stopped; D:\\rea-tmp emptied; 0 mojibake"
+      ]
     }
   }
 }

@@ -7,6 +7,7 @@ import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import type { EditorDocument, Page } from "@/lib/schema";
+import { OWNER_ONLY_MESSAGE, VIEW_ONLY_SAVE_MESSAGE, activeRoleOf, resolveFileAccessRole, type FileRole } from "@/lib/drive/rbac";
 import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
@@ -191,6 +192,52 @@ function bind(docId: string | null, file: DriveFile | null) {
   if (useDrive.getState().folderId !== before || !useDrive.getState().folderName) void syncFolderName();
 }
 
+// ---------------------------------------------------------------- Batch 21: owner / editor / viewer
+
+/** The role for the open design right now (fail-closed: unknown or loading = "viewer"). */
+export const activeFileRole = (): FileRole => activeRoleOf(useDrive.getState());
+
+/** Remember the role Drive's metadata gives for `file` (owned / owners / capabilities vs the verified account). */
+function noteAccess(file: DriveFile): FileRole {
+  const role = resolveFileAccessRole(file, verifiedEmail);
+  useDrive.getState().set({ access: { fileId: file.id, role } });
+  return role;
+}
+
+/**
+ * The open design's role, asking Drive (one metadata GET, never a write) when
+ * a bound file's role isn't known yet (e.g. after a reload restored the binding).
+ * A file Drive can't find is left to the save path (which re-creates it as the user's own).
+ */
+async function ensureActiveRole(): Promise<FileRole> {
+  const s = useDrive.getState();
+  if (s.opening || !s.fileId || s.access?.fileId === s.fileId) return activeRoleOf(s);
+  const fileId = s.fileId;
+  try {
+    const f = await getRepo().client.get(fileId);
+    if (useDrive.getState().fileId === fileId) noteAccess(f);
+  } catch (e) {
+    if (e instanceof DriveError && e.kind === "notFound") return "owner";
+    throw e;
+  }
+  return activeFileRole();
+}
+
+/**
+ * Owner-only actions (add / remove people, General access, trash, delete
+ * forever): refused before any mutating Drive request unless Drive says this
+ * account owns `fileId`. The open design uses its known role; any other file
+ * is checked with one metadata GET.
+ */
+async function requireOwner(fileId: string): Promise<void> {
+  const s = useDrive.getState();
+  let role: FileRole;
+  if (s.opening) role = "viewer";
+  else if (fileId === s.fileId && s.access?.fileId === fileId) role = s.access.role;
+  else role = resolveFileAccessRole(await getRepo().client.get(fileId), verifiedEmail);
+  if (role !== "owner") throw new DriveError("notOwner", OWNER_ONLY_MESSAGE, 403);
+}
+
 // ---------------------------------------------------------------- session
 
 /** Called once by the editor (and by the viewer for its own token use). */
@@ -337,7 +384,7 @@ export async function switchAccount(o: { scopes?: readonly string[] } = {}) {
   if (isSignedIn()) await Promise.race([saveNow(), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]).catch(() => false);
   const old = teardown();
   if (old && old !== s.accessToken) await revokeSession(old);
-  useDrive.getState().set({ user: null, hint: null, fileId: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, media: [] });
+  useDrive.getState().set({ user: null, hint: null, fileId: null, access: null, opening: null, viewOnly: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, media: [] });
   await connect(s, null);
 }
 
@@ -431,7 +478,7 @@ async function refuseAccount() {
   await revokeSession(t);
   // Batch 20: one fixed message whatever was chosen (no attacker-supplied text is echoed).
   const e = new AuthError("domain", ACCESS_DENIED_MESSAGE);
-  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: describeAuthError(e), fileId: null, folderId: null, rootId: null, sync: "local", syncError: null });
+  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: describeAuthError(e), fileId: null, access: null, opening: null, viewOnly: null, folderId: null, rootId: null, sync: "local", syncError: null });
 }
 
 /**
@@ -456,7 +503,7 @@ export async function signOut(): Promise<{ saved: boolean }> {
       /* storage unavailable */
     }
   }
-  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, media: [], dialog: null, sessionLost: false });
+  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, access: null, opening: null, viewOnly: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, media: [], dialog: null, sessionLost: false });
   return { saved };
 }
 
@@ -625,6 +672,23 @@ export function saveNow(o: { thumbnail?: boolean } = {}): Promise<boolean> {
 async function runSave(forceThumb: boolean): Promise<boolean> {
   const d = useDrive.getState();
   const doc = useEditor.getState().doc;
+  // Batch 21: nothing is written while a design is being opened, nor for a view-only design (no request at all).
+  if (d.opening) return false;
+  if (d.fileId && boundDocId === doc.id) {
+    let role: FileRole;
+    try {
+      role = await ensureActiveRole();
+    } catch (e) {
+      const kind = e instanceof DriveError ? e.kind : "invalid";
+      if (kind === "auth") expire();
+      else d.set({ sync: kind === "offline" ? "offline" : "error", syncError: describeDriveError(e) });
+      return false;
+    }
+    if (role === "viewer") {
+      useDrive.getState().set({ sync: "error", syncError: VIEW_ONLY_SAVE_MESSAGE });
+      return false;
+    }
+  }
   if (!d.fileId && !hasContent(doc) && !forceThumb) {
     d.set({ sync: "local" });
     return true;
@@ -652,6 +716,7 @@ async function runSave(forceThumb: boolean): Promise<boolean> {
       recreated = true;
     }
     lastSavedDoc = doc;
+    noteAccess(file);
     if (useEditor.getState().doc.id === doc.id) bind(doc.id, file);
     const changedSince = useEditor.getState().doc !== doc;
     useDrive.getState().set({
@@ -692,21 +757,35 @@ function fail(e: unknown): never {
   throw e;
 }
 
-/** Open a design from Drive (the current one is saved first). */
-export async function openDesign(fileId: string) {
+/**
+ * Open a design from Drive (the current one is saved first). Batch 21: while
+ * its metadata loads the role is "viewer" (no save, no sharing admin). A
+ * view-only design is never loaded into the editor nor bound: it resolves
+ * "viewer" and the editor sends the user to /view/<id> (store `viewOnly`).
+ */
+export async function openDesign(fileId: string): Promise<FileRole> {
   await saveNow();
+  useDrive.getState().set({ opening: fileId });
   try {
     const { file, doc } = await getRepo().openDesign(fileId);
+    const role = resolveFileAccessRole(file, verifiedEmail);
+    if (role === "viewer") {
+      useDrive.getState().set({ viewOnly: file.id });
+      return role;
+    }
     boundDocId = doc.id;
     // Set before loadDocument: the document subscription runs synchronously and must not re-save it.
     lastSavedDoc = doc;
-    useDrive.getState().set({ fileId: file.id, folderId: file.parents?.[0] ?? null, sync: "saved", syncError: null, lastSavedAt: file.modifiedTime ?? null });
+    useDrive.getState().set({ fileId: file.id, access: { fileId: file.id, role }, folderId: file.parents?.[0] ?? null, sync: "saved", syncError: null, lastSavedAt: file.modifiedTime ?? null });
     writeBinding();
     void syncFolderName();
     useEditor.getState().loadDocument(doc);
     void loadDocumentFonts(doc.pages);
+    return role;
   } catch (e) {
-    fail(e);
+    return fail(e);
+  } finally {
+    useDrive.getState().set({ opening: null });
   }
 }
 
@@ -735,6 +814,7 @@ export async function saveAs(name: string, folder?: FolderRef | null) {
     const d = useDrive.getState();
     if (folder) rememberFolderName(folder.id, folder.name);
     const file = await getRepo().saveDesign(copy, { parentId: folder?.id ?? d.folderId ?? d.rootId, thumbnail: await makeThumbnail(copy) });
+    noteAccess(file);
     boundDocId = copy.id;
     useDrive.getState().set({ fileId: file.id, folderId: file.parents?.[0] ?? d.folderId, sync: "saved", lastSavedAt: file.modifiedTime ?? now });
     writeBinding();
@@ -797,6 +877,7 @@ export async function moveFile(fileId: string, toFolderId: string) {
 
 export async function trashFile(fileId: string) {
   try {
+    await requireOwner(fileId); // Batch 21: only the owner deletes; nothing is sent otherwise
     await getRepo().trash(fileId);
     if (fileId === useDrive.getState().fileId) {
       // Keep editing the open copy in this browser; it is no longer bound to Drive.
@@ -820,6 +901,7 @@ export async function restoreFile(fileId: string) {
 
 export async function deleteForever(fileId: string) {
   try {
+    await requireOwner(fileId);
     await getRepo().deleteForever(fileId);
     useDrive.getState().bumpLists();
   } catch (e) {
@@ -850,6 +932,7 @@ export async function saveCopyToDrive(doc: EditorDocument): Promise<string> {
 }
 
 export async function setLinkAccess(fileId: string, anyone: boolean, current: DrivePermission[]) {
+  await requireOwner(fileId); // Batch 21: General access is the owner's
   const c = getRepo().client;
   const existing = current.filter((p) => p.type === "anyone");
   if (anyone && !existing.length) await c.createPermission(fileId, { type: "anyone", role: "reader" });
@@ -863,10 +946,45 @@ export async function addPerson(fileId: string, email: string, role: "reader" | 
   if (!EMAIL.test(e) || e.length > 254) throw new DriveError("invalid", "Enter a valid email address.");
   // Batch 20: company addresses only (DriveClient.createPermission enforces it again before any request).
   if (!isAllowedWorkspaceEmail(e)) throw new DriveError("invalid", COMPANY_EMAIL_ONLY_MESSAGE);
-  return getRepo().client.createPermission(fileId, { type: "user", role, emailAddress: e }, true);
+  await requireOwner(fileId); // Batch 21: only the owner adds people
+  // Batch 23: Drive's own email (a raw .easel Drive link) is off; Kanvas sends its branded email instead (notifyShareEmail).
+  return getRepo().client.createPermission(fileId, { type: "user", role, emailAddress: e }, false);
 }
 
-export const removePermission = (fileId: string, permissionId: string) => getRepo().client.deletePermission(fileId, permissionId);
+export type ShareEmailOutcome = "sent" | "not_configured" | "failed";
+
+/**
+ * Batch 23: ask /api/share/notify to send the branded "Open in Kanvas" email to
+ * a teammate just added. Owner only (requireOwner), the in-memory token goes in
+ * the Authorization header (never a URL); the server re-verifies everything.
+ * Never throws: a failed or unconfigured email leaves the Drive share in place.
+ */
+export async function notifyShareEmail(fileId: string, email: string, role: "reader" | "writer", designTitle?: string): Promise<ShareEmailOutcome> {
+  try {
+    await requireOwner(fileId);
+    const t = token();
+    if (!t) return "failed";
+    const res = await fetch("/api/share/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
+      body: JSON.stringify({ fileId, recipientEmail: email.trim().toLowerCase(), role: role === "writer" ? "editor" : "viewer", designTitle: (designTitle ?? "").slice(0, 140) }),
+      cache: "no-store",
+      credentials: "same-origin",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = (await res.json().catch(() => null)) as { sent?: unknown; code?: unknown } | null;
+    if (res.ok && body?.sent === true) return "sent";
+    return body?.code === "SMTP_NOT_CONFIGURED" ? "not_configured" : "failed";
+  } catch {
+    return "failed";
+  }
+}
+
+export async function removePermission(fileId: string, permissionId: string) {
+  await requireOwner(fileId); // Batch 21: only the owner removes people
+  return getRepo().client.deletePermission(fileId, permissionId);
+}
 
 // ---------------------------------------------------------------- media library
 

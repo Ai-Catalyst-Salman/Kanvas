@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronRight, Cloud, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
+import { canDeleteListed } from "@/lib/drive/rbac";
 import { describeDriveError, type DriveFile } from "@/lib/drive/client";
 import { ROOT_FOLDER_NAME } from "@/lib/drive/config";
 import type { DesignListing } from "@/lib/drive/repo";
@@ -223,7 +224,8 @@ export function ProjectsPanel() {
                     { label: "Make a copy", onSelect: () => run(duplicateFile(f.id, f.name), setActionError) },
                     { label: "Save as template…", onSelect: () => openSaveTemplateDialog(f.id === openId ? { name: f.name } : { fileId: f.id, name: f.name }) },
                     { label: "Move to folder…", onSelect: () => dialog({ kind: "move", fileId: f.id, name: f.name, fromFolderId: folderId }) },
-                    { label: "Move to trash", onSelect: () => run(trashFile(f.id), setActionError) },
+                    // Batch 21: only the owner can delete (trashFile refuses too, before any request).
+                    { label: "Move to trash", disabled: !canDeleteListed(f), onSelect: () => run(trashFile(f.id), setActionError) },
                   ]}
                 />
               </Row>
@@ -254,6 +256,7 @@ export function ProjectsPanel() {
                     type="button"
                     aria-label={`Delete ${f.name} forever`}
                     title="Delete forever"
+                    disabled={!canDeleteListed(f)}
                     onClick={() => confirm(`Delete “${f.name}” forever? This can't be undone.`) && run(deleteForever(f.id), setActionError)}
                     className="flex h-8 w-8 items-center justify-center rounded-md text-red-600 hover:bg-red-50"
                   >

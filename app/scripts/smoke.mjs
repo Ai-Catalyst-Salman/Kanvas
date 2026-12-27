@@ -256,6 +256,25 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 // Drive error statuses (401 / 403 / 404) are injected on purpose in the Batch 5 section; the browser logs those loads.
 // Batch 0: J6c injects a real-world Iconify 429 (text/plain, no CORS headers); the browser logs that blocked load too.
+// Batch 23: fixtures for the server-side fake Google (merged into KANVAS_FAKE_SHARE_FIXTURES) and the loopback SMTP sink's log.
+const shareFx = (o) => {
+  const f = process.env.KANVAS_FAKE_SHARE_FIXTURES;
+  if (!f) return;
+  let cur = {};
+  try {
+    cur = JSON.parse(readFileSync(f, "utf8"));
+  } catch {}
+  const next = { ...cur, ...o, __files__: { ...(cur.__files__ ?? {}), ...(o.__files__ ?? {}) } };
+  if (o.__userinfo__ === null) delete next.__userinfo__;
+  writeFileSync(f, JSON.stringify(next));
+};
+const smtpLog = () => {
+  try {
+    return readFileSync(process.env.KANVAS_FAKE_SMTP_LOG ?? "", "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+};
 const injectedStockFailure = (m) => /Failed to load resource|blocked by CORS policy/.test(m.text()) && /^https:\/\/api\.iconify\.design\//.test(m.location()?.url || (m.text().match(/https:\/\/\S+/)?.[0] ?? ""));
 page.on("console", (m) => m.type() === "error" && !(/Failed to load resource/.test(m.text()) && (m.location()?.url ?? "").startsWith("https://www.googleapis.com/")) && !injectedStockFailure(m) && errors.push(`${m.text()}${m.location()?.url ? ` @ ${m.location().url.slice(0, 160)}` : ""}`));
 const failedRequests = [];
@@ -2988,12 +3007,26 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const outsideMsg = await sh.locator("[data-share-domain-error]").innerText();
   const outsideOff = await sh.getByRole("button", { name: "Share", exact: true }).isDisabled();
   check("B20 Share refuses an outside address inline: 'Only @kahanievents.in company emails can be added.', Share disabled", outsideMsg === "Only @kahanievents.in company emails can be added." && outsideOff, outsideMsg);
+  check(
+    "B21-0 owner Share: full admin (Add people, editable General access), no Remove on the Owner row, no owner-only note",
+    (await sh.locator("[data-share-owner-only]").count()) === 0 && (await sh.getByRole("combobox", { name: "General access" }).isEnabled()) && (await sh.getByRole("button", { name: "Remove test.user@kahanievents.in" }).count()) === 0,
+  );
   await sh.getByRole("textbox", { name: "Add people by email" }).fill("Friend@KahaniEvents.in");
   await sh.getByRole("combobox", { name: "Permission for new people" }).selectOption("writer");
+  // Batch 23: the server-side Google check behind /api/share/notify sees this file (owned, shared with friend@ as writer).
+  shareFx({ __userinfo__: null, __files__: { [fileId]: { name: drive.files.get(fileId)?.name ?? "Design", ownedByMe: true, owners: [{ emailAddress: "test.user@kahanievents.in" }], permissions: [{ type: "user", role: "owner", emailAddress: "test.user@kahanievents.in" }, { type: "user", role: "writer", emailAddress: "friend@kahanievents.in" }] } } });
+  const mails13 = smtpLog().length;
   await sh.getByRole("button", { name: "Share", exact: true }).click();
   await sh.getByText("friend@kahanievents.in").waitFor();
+  await page.waitForFunction(() => /Email sent|email (not configured|couldn't)/.test(document.querySelector("[data-share-done]")?.textContent ?? ""), null, { timeout: 20000 }).catch(() => {});
+  const done13 = await sh.locator("[data-share-done]").innerText().catch(() => "");
   const perm = drive.files.get(fileId).permissions.find((p) => p.emailAddress === "friend@kahanievents.in");
-  check("R13 person added as editor with a Google notification", fileId === cur.id && perm?.role === "writer" && perm.notified === true);
+  const mail13 = smtpLog().slice(mails13);
+  check(
+    "R13 person added as editor; Drive's own email off (sendNotificationEmail=false), branded Kanvas email sent instead",
+    fileId === cur.id && perm?.role === "writer" && perm.notified === false && done13 === "Added as Can edit · Email sent." && mail13.length === 1 && mail13[0].to.join() === "<friend@kahanievents.in>" && mail13[0].data.includes(`https://kanvas-kahani.vercel.app/view/${fileId}`),
+    JSON.stringify({ done13, notified: perm?.notified, mails: mail13.map((m) => m.to) }),
+  );
   await sh.getByRole("combobox", { name: "General access" }).selectOption("anyone");
   check("R13 General access → Anyone with the link can view", await waitFor(() => drive.files.get(fileId).permissions.some((p) => p.type === "anyone" && p.role === "reader")));
   await sh.getByRole("button", { name: "Copy view-only link" }).click();
@@ -6502,6 +6535,56 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     JSON.stringify(pub),
   );
 
+  // Batch 22: Kanvas Studio Viewer on the public 3-page link (4 viewports): obsidian header with the logo, elevated
+  // artboard, filmstrip (≥ 768) or phone page dock, Copy link → "Copied!", F → cinema Present, Esc exits; branded sign-in card.
+  {
+    const b22 = [];
+    for (const [width, height] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+      const v = await ctx19({ viewport: { width, height } });
+      await v.c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+      await v.p.goto(`${BASE}/view/${pubId}`);
+      await v.p.getByText(/^Page 1 \/ 3$/).waitFor({ timeout: 20000 });
+      const art = await v.p.locator("[data-viewer-artboard]").boundingBox();
+      const r = {
+        width,
+        of: await overflow(v.p),
+        logo: await v.p.locator("[data-viewer-logo]").evaluate((i) => i.getAttribute("src") === "/brand/kanvas-logo.png" && i.complete && i.naturalWidth > 0),
+        bar: await v.p.locator("[data-viewer-header]").evaluate((e) => e.classList.contains("kv-view-bar")),
+        art: !!art && art.width > 120 && art.x >= 0 && art.x + art.width <= width,
+        pill: (await v.p.locator("[data-viewer-role]").innerText().catch(() => "")) || (await v.p.locator("[data-viewer-role]").textContent()),
+        tiles: width >= 768 ? await v.p.getByRole("list", { name: "Page thumbnails" }).getByRole("button").count() : 3,
+      };
+      if (width >= 768) await v.p.getByRole("button", { name: "Go to page 3" }).click();
+      else await v.p.getByRole("button", { name: "Next page" }).click();
+      r.paged = (await v.p.getByText(width >= 768 ? /^Page 3 \/ 3$/ : /^Page 2 \/ 3$/).count()) === 1;
+      await v.p.getByRole("button", { name: "Copy link" }).click();
+      await v.p.waitForTimeout(200);
+      r.copied = (await v.p.getByRole("button", { name: "Copy link" }).innerText()).includes("Copied!") && (await v.p.evaluate(() => navigator.clipboard.readText())) === `${BASE}/view/${pubId}`;
+      await v.p.locator("[data-viewer-header] h1").click();
+      await v.p.keyboard.press("f");
+      r.present = await v.p.getByRole("dialog", { name: "Presentation" }).isVisible().catch(() => false);
+      await v.p.keyboard.press("Escape");
+      await v.p.waitForTimeout(250);
+      if (await v.p.getByRole("dialog", { name: "Presentation" }).count()) await v.p.keyboard.press("Escape");
+      await v.p.waitForTimeout(150);
+      r.exited = (await v.p.getByRole("dialog", { name: "Presentation" }).count()) === 0;
+      b22.push(r);
+      await done19(v);
+    }
+    check(
+      "B22-1 studio viewer at 375 / 768 / 1024 / 1440: 0 px overflow, Kanvas logo, obsidian header, elevated artboard, View only pill, filmstrip / phone dock paging, Copy link → Copied!, F → cinema Present, Esc exits",
+      b22.every((x) => x.of <= 0 && x.logo && x.bar && x.art && /View only/.test(x.pill ?? "") && x.tiles === 3 && x.paged && x.copied && x.present && x.exited),
+      JSON.stringify(b22),
+    );
+    const g = await ctx19({ viewport: { width: 375, height: 812 } });
+    await g.p.goto(`${BASE}/view/${asView.id}`);
+    await g.p.getByRole("heading", { name: "Sign in to view this shared design" }).waitFor({ timeout: 20000 });
+    const card22 = await g.p.locator("[data-view-card]").boundingBox();
+    const gate22 = { of: await overflow(g.p), card: !!card22 && card22.x >= 0 && card22.x + card22.width <= 375, glass: await g.p.locator("[data-view-card]").evaluate((e) => e.classList.contains("kv-card")), google: await g.p.getByRole("button", { name: /Sign in with Google|Loading Google Sign-In/ }).isVisible(), here: await g.p.getByRole("button", { name: /Sign in in this tab/ }).isVisible() };
+    check("B22-2 private link at 375: branded frosted-glass sign-in card fits (0 px overflow), Sign in with Google + in-tab fallback visible", gate22.of <= 0 && gate22.card && gate22.glass && gate22.google && gate22.here, JSON.stringify(gate22));
+    await done19(g);
+  }
+
   // B19-2. Restricted (Can edit) shared by email to mis@: sign-in card → popup (drive.readonly) → design → Edit in Kanvas (drive) → editor → saves to the owner's file.
   const e = await ctx19();
   await e.p.goto(`${BASE}/view/${asEdit.id}`);
@@ -6647,19 +6730,123 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const fid = new URL(clip19).pathname.split("/view/")[1];
   await sh19.locator("[data-drive-share]:not([data-drive-share=''])").waitFor({ timeout: 15000 });
   await sh19.getByRole("textbox", { name: "Add people by email" }).fill("salman.shaikh@kahanievents.in");
+  // Batch 23: the notify route's server-side Google check: MIS owns <fid>, salman.shaikh@ holds Can view.
+  shareFx({ __userinfo__: { email: MIS.emailAddress, email_verified: true, hd: "kahanievents.in", name: "MIS Team" }, __files__: { [fid]: { name: "Untitled design.easel", ownedByMe: true, owners: [{ emailAddress: MIS.emailAddress }], permissions: [{ type: "user", role: "reader", emailAddress: "salman.shaikh@kahanievents.in" }] } } });
+  const mails19 = smtpLog().length;
   await sh19.getByRole("button", { name: "Share", exact: true }).click();
-  await sh19.locator("[data-share-done]").waitFor({ timeout: 15000 });
+  await s.p.waitForFunction(() => /Email sent|email (not configured|couldn't)/.test(document.querySelector("[data-share-done]")?.textContent ?? ""), null, { timeout: 20000 }).catch(() => {});
   const done1 = await sh19.locator("[data-share-done]").innerText();
+  const mail19 = smtpLog().slice(mails19);
   const perm = drive19.files.get(fid)?.permissions.find((x) => x.emailAddress === "salman.shaikh@kahanievents.in");
   await sh19.getByRole("combobox", { name: "General access" }).selectOption("anyone");
   await s.p.waitForFunction(() => /Anyone with the link can now view/.test(document.querySelector("[data-share-done]")?.textContent ?? ""), null, { timeout: 15000 });
   check(
-    "B19-8 Share: Copy view-only link → 'Copied!' + ${origin}/view/<id> (auto-saved to Drive first); Add people → Permissions API (Can view, Google notifies), list refreshed; General access → Anyone with the link",
-    clip19 === `${BASE}/view/${fid}` && !!drive19.files.get(fid) && perm?.role === "reader" && perm?.notified === true && /^Added as Can view\. Google emailed them the link\.$/.test(done1) &&
+    "B19-8 Share: Copy view-only link → 'Copied!' + ${origin}/view/<id> (auto-saved to Drive first); Add people → Permissions API (Can view, Drive's own email off, Kanvas email sent), list refreshed; General access → Anyone with the link",
+    clip19 === `${BASE}/view/${fid}` && !!drive19.files.get(fid) && perm?.role === "reader" && perm?.notified === false && done1 === "Added as Can view · Email sent." && mail19.length === 1 &&
       (await sh19.getByRole("list", { name: "People with access" }).innerText()).includes("salman.shaikh@kahanievents.in") && drive19.files.get(fid).permissions.some((x) => x.type === "anyone"),
     JSON.stringify({ clip19, perm, done1 }),
   );
   await done19(s);
+
+  // ================= Batch 23 (B23-BRANDED-SHARE-EMAIL-NOTIFICATIONS): POST /api/share/notify =================
+  // B23-1. The email B19-8 sent (captured by the harness's loopback SMTP sink, never relayed): branded, trusted link, Reply-To.
+  {
+    const m = mail19[0] ?? { to: [], from: "", data: "" };
+    // MIME as sent: RFC 2047 encoded-word headers (folded) and quoted-printable parts, decoded byte-exactly.
+    const qp = (t) => Buffer.from(t.replace(/=\r?\n/g, "").replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), "latin1").toString("utf8");
+    const d = qp(m.data.replace(/\r?\n[ \t]+/g, " ").replace(/\?=\s+=\?/g, "?==?").replace(/=\?UTF-8\?Q\?([^?]*)\?=/gi, (_, w) => w.replace(/_/g, " ")));
+    check(
+      "B23-1 branded share email: To the teammate only, From 'Kanvas · Kahani Events' <SMTP_USER>, Reply-To the verified owner, 'Open in Kanvas' → https://kanvas-kahani.vercel.app/view/<id> (no Drive / .easel link), Can view pill, footer",
+      m.to.join() === "<salman.shaikh@kahanievents.in>" && /^<kanvas\.bot@kahanievents\.in>/.test(m.from) && /^Reply-To: mis@kahanievents\.in\r?$/im.test(d) && /^From: Kanvas · Kahani Events <kanvas\.bot@kahanievents\.in>\r?$/im.test(d) && /^Subject: MIS Team shared "Untitled design" with you\r?$/im.test(d) &&
+        /href="https:\/\/kanvas-kahani\.vercel\.app\/view\/[A-Za-z0-9_-]+"/.test(d) && d.includes("Open in Kanvas") && d.includes("Can view") && d.includes("Sent via Kanvas") && !/drive\.google\.com|\.easel/.test(d) && !/^Bcc:/im.test(d),
+      JSON.stringify({ to: m.to, from: m.from, head: d.slice(0, 400) }),
+    );
+  }
+  // B23-2. Grey-box probes from outside a browser: every gate answers a bare code, private, no-store, no stack, nothing sent.
+  {
+    const before = smtpLog().length;
+    const post = async (o) => {
+      const res = await fetch(`${BASE}/api/share/notify`, { method: o.method ?? "POST", headers: { "content-type": "application/json", ...(o.headers ?? {}) }, body: o.method === "GET" ? undefined : (o.raw ?? JSON.stringify(o.body ?? { fileId: "FILEb23abc", recipientEmail: "salman.shaikh@kahanievents.in", role: "viewer" })) });
+      return { status: res.status, cc: res.headers.get("cache-control"), nosniff: res.headers.get("x-content-type-options"), body: await res.text() };
+    };
+    const r = [
+      await post({}), // 1 no Bearer → 401
+      await post({ headers: { authorization: "Bearer not-a-google-token-xyz" } }), // 1 rejected by Google → 401
+      await post({ headers: { authorization: `Bearer ${FAKE_TOKEN}`, "sec-fetch-site": "cross-site" } }), // 9 cross-site → 403
+      await post({ raw: JSON.stringify({ pad: "x".repeat(9000) }) }), // 9 > 8 KB → 413
+      await post({ headers: { "content-type": "text/plain" } }), // 9 non-JSON → 415
+      await post({ body: { fileId: "FILEb23abc", recipientEmail: "victim@gmail.com", role: "viewer" } }), // 4 → 400
+      await post({ body: { fileId: "FILEb23abc", recipientEmail: "a@kahanievents.in\r\nBcc:evil@x.com", role: "viewer" } }), // 6 → 400
+      await post({ body: { fileId: "FILEb23abc", recipientEmail: "a@kahanievents.in,evil@gmail.com", role: "viewer" } }), // 5 → 400
+      await post({ method: "GET" }), // 405
+      await post({ headers: { authorization: `Bearer ${FAKE_TOKEN}` }, body: { fileId: "NOTOWNEDb23", recipientEmail: "salman.shaikh@kahanievents.in", role: "viewer", linkUrl: "https://evil.com/phish" } }), // 3 unknown / not owned → 403
+    ];
+    const want = [401, 401, 403, 413, 415, 400, 400, 400, 405, 403];
+    check(
+      "B23-2 /api/share/notify probes: no / bad token 401, cross-site 403, > 8 KB 413, text/plain 415, gmail / CRLF / list recipients 400, GET 405, not-owner 403; private, no-store, nosniff; no stack or secrets; 0 emails",
+      r.every((x, i) => x.status === want[i] && x.cc === "private, no-store" && x.nosniff === "nosniff" && /^\{"sent":false,"code":"[A-Z_]+"\}$/.test(x.body)) && smtpLog().length === before,
+      JSON.stringify(r.map((x, i) => [want[i], x.status, x.body])),
+    );
+  }
+
+  // Batch 21: Owner / Editor / Viewer. Only the owner manages sharing; an editor edits + autosaves with a read-only
+  // Share panel; a viewer's /?file=<id> goes to /view/<id> without a single write.
+  {
+    const ed21 = drive19.addForeignFile({ name: "B21 deck (edit)", content: docJson("B21 deck (edit)", 1), shares: [{ email: MIS.emailAddress, role: "writer" }, { email: "teammate@kahanievents.in", role: "reader" }] });
+    const vw21 = drive19.addForeignFile({ name: "B21 deck (view)", content: docJson("B21 deck (view)", 1), shares: [{ email: MIS.emailAddress, role: "reader" }] });
+    writeFx({ [ed21.id]: { private: true }, [vw21.id]: { private: true } });
+    const w = await ctx19();
+    const reqs = [];
+    w.p.on("request", (r) => /googleapis\.com\/(upload\/)?drive/.test(r.url()) && reqs.push({ m: r.method(), u: r.url() }));
+    await w.p.goto(`${BASE}/view/${ed21.id}`);
+    await w.p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled), null, { timeout: 20000 });
+    await w.p.getByRole("button", { name: "Sign in with Google" }).click();
+    await w.p.getByRole("button", { name: "Edit in Kanvas" }).click();
+    await w.p.locator("#canvas").waitFor({ timeout: 20000 });
+    await w.p.waitForFunction(() => /B21 deck \(edit\)/.test(document.querySelector('input[aria-label="Design title"]')?.value ?? ""), null, { timeout: 20000 });
+    const tb = w.p.getByRole("textbox", { name: "Design title" });
+    await tb.fill("B21 deck (editor change)");
+    await tb.press("Enter");
+    const t21 = Date.now();
+    while (Date.now() - t21 < 15000 && !drive19.text(ed21.id).includes("editor change")) await w.p.waitForTimeout(200);
+    const saved21 = drive19.text(ed21.id).includes("editor change");
+    const n0 = reqs.length;
+    await w.p.getByRole("menuitem", { name: "Share" }).click();
+    const sh21 = w.p.getByRole("dialog", { name: /Share/ }).first();
+    await sh21.locator("[data-share-owner-only]").waitFor({ timeout: 20000 });
+    await sh21.getByText("teammate@kahanievents.in").waitFor({ timeout: 15000 });
+    const ui21 = {
+      remove: await sh21.getByRole("button", { name: /^Remove / }).count(),
+      add: await sh21.getByRole("textbox", { name: "Add people by email" }).count(),
+      general: await sh21.getByRole("combobox", { name: "General access" }).count(),
+      note: (await sh21.locator("[data-share-owner-only]").innerText()).trim(),
+      copy: await sh21.getByRole("button", { name: "Copy view-only link" }).count(),
+      permWrites: reqs.slice(n0).filter((x) => x.m !== "GET" && /\/permissions/.test(x.u)).length,
+    };
+    check("B21-1 editor (Can edit, not owner): Edit in Kanvas → edits autosave to the owner's file", saved21, JSON.stringify({ saved21 }));
+    check(
+      "B21-2 editor Share is read-only: 0 Remove, 0 Add people, 0 General access dropdown, owner-only note, Copy view-only link kept, 0 permission writes",
+      ui21.remove === 0 && ui21.add === 0 && ui21.general === 0 && ui21.note === "Only the design owner can manage sharing and remove people." && ui21.copy === 1 && ui21.permWrites === 0,
+      JSON.stringify(ui21),
+    );
+    await done19(w);
+
+    const v = await ctx19();
+    const vreqs = [];
+    v.p.on("request", (r) => /googleapis\.com\/(upload\/)?drive/.test(r.url()) && vreqs.push({ m: r.method(), u: r.url() }));
+    const before21 = drive19.text(vw21.id);
+    await v.p.goto(`${BASE}/?file=${vw21.id}`);
+    await signInThroughLogin(v.p);
+    await v.p.waitForURL((u) => u.pathname === `/view/${vw21.id}`, { timeout: 20000 }).catch(() => undefined);
+    const vu = new URL(v.p.url());
+    const vWrites = vreqs.filter((x) => x.m !== "GET" && x.u.includes(vw21.id)).length;
+    check(
+      "B21-3 viewer: /?file=<id> → /view/<id> (router.replace), never opened in the editor, 0 writes to the design",
+      vu.pathname === `/view/${vw21.id}` && !vu.search.includes("file=") && vWrites === 0 && drive19.text(vw21.id) === before21,
+      JSON.stringify({ url: vu.href, vWrites }),
+    );
+    await done19(v);
+  }
 
   check("B19-9 0 console / page errors and 0 CSP violations across the share, history and sign-out flows", err19.length === 0 && csp19.length === 0, [...err19, ...csp19].slice(0, 3).join(" | "));
 }

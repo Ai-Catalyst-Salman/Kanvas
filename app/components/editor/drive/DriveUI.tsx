@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Cloud, CloudOff, FileImage, Folder, FolderPlus, Loader2, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
+import { activeRoleOf } from "@/lib/drive/rbac";
 import { useApp } from "@/store/app";
 import type { DriveFile } from "@/lib/drive/client";
 import { describeDriveError } from "@/lib/drive/client";
@@ -147,6 +148,7 @@ export function SaveStatus({ local }: { local: "saved" | "saving" | "error" }) {
 export function useDriveFileItems(): MenuItem[] {
   const status = useDrive((s) => s.status);
   const fileId = useDrive((s) => s.fileId);
+  const isOwner = useDrive((s) => activeRoleOf(s)) === "owner";
   const title = useEditor((s) => s.doc.title);
   if (status === "unconfigured") return [{ label: "Save to Google Drive (not configured)", disabled: true }];
   if (status !== "signedIn") return [{ label: status === "expired" ? "Reconnect Google Drive" : "Sign in to save to Google Drive…", onSelect: () => void signIn() }];
@@ -160,7 +162,7 @@ export function useDriveFileItems(): MenuItem[] {
     { label: "Open from Drive…", onSelect: showProjects },
     {
       label: "Move to trash",
-      disabled: !fileId,
+      disabled: !fileId || !isOwner, // Batch 21: only the owner deletes
       onSelect: () => fileId && confirm(`Move “${title}” to the trash? You can restore it from Projects › Trash.`) && void trashFile(fileId).catch(() => undefined),
     },
   ];

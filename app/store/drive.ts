@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import type { DriveFile, DriveUser } from "@/lib/drive/client";
 import type { AccountHint } from "@/lib/drive/auth";
+import type { FileRole } from "@/lib/drive/rbac";
 
 /**
  * Batch 5: Google Drive session + sync state. A separate store with no zundo
@@ -39,6 +40,12 @@ export interface DriveState {
 
   /** Drive file the open design is saved to (null = not saved to Drive yet). */
   fileId: string | null;
+  /** Batch 21: the resolved role for `access.fileId` (owner / editor / viewer); see lib/drive/rbac activeRoleOf. */
+  access: { fileId: string; role: FileRole } | null;
+  /** Batch 21: a Drive design being opened (role not confirmed yet: fail-closed "viewer"). */
+  opening: string | null;
+  /** Batch 21: a view-only design someone tried to open in the editor; the editor sends them to /view/<id>. */
+  viewOnly: string | null;
   /** Folder that holds it (Batch 8: or the folder the next save goes to). */
   folderId: string | null;
   /** Batch 8: that folder's name ("Saved to <name>"). */
@@ -67,6 +74,9 @@ export const useDrive = create<DriveState>()((set) => ({
   authError: null,
   domain: null,
   fileId: null,
+  access: null,
+  opening: null,
+  viewOnly: null,
   folderId: null,
   folderName: null,
   sessionLost: false,
