@@ -31,6 +31,9 @@ import { useDrive } from "@/store/drive";
 import { useApp } from "@/store/app";
 import { relativeTime } from "@/lib/comments";
 import { DriveError, describeDriveError, type DriveFile } from "@/lib/drive/client";
+import { SizeFields } from "@/components/ui/DimensionInput";
+import { getPageSize } from "@/lib/schema";
+import type { Unit } from "@/lib/units";
 import { CUSTOM_MAX, CUSTOM_MIN, QUICK_CREATE, homeDesigns, initials, matchesQuery, parseCustomSize, type DesignCard } from "@/lib/home";
 import { TEMPLATES, TEMPLATE_CATEGORIES, type Template, type TemplateCategory } from "@/lib/templates";
 import { ScaledPage } from "../editor/PageView";
@@ -109,34 +112,26 @@ function RailButton({ label, icon: Icon, active, onClick }: { label: string; ico
 }
 
 function CustomSizeForm({ onDone }: { onDone: () => void }) {
-  const [w, setW] = useState("1080");
-  const [h, setH] = useState("1080");
-  const size = parseCustomSize(w, h);
+  // Batch 27: whole px held as committed numbers; DimensionInput keeps the typed draft and clamps on blur / Enter only.
+  const [size, setSize] = useState({ width: 1080, height: 1080 });
+  const [unit, setUnit] = useState<Unit>("px");
   return (
     <form
       aria-label="Custom size"
       className="grid gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!size) return;
+        const ok = parseCustomSize(size.width, size.height);
+        if (!ok) return;
         onDone();
-        void createDesign(size);
+        void createDesign(ok);
       }}
     >
-      <div className="flex items-end gap-2">
-        <label className="grid gap-1 text-xs text-neutral-600">
-          Width
-          <input aria-label="Custom width" inputMode="numeric" value={w} onChange={(e) => setW(e.target.value)} className="h-9 w-24 rounded-md border border-neutral-300 px-2 text-sm text-neutral-900 outline-none focus:border-violet-500" />
-        </label>
-        <span className="pb-2 text-neutral-400">×</span>
-        <label className="grid gap-1 text-xs text-neutral-600">
-          Height
-          <input aria-label="Custom height" inputMode="numeric" value={h} onChange={(e) => setH(e.target.value)} className="h-9 w-24 rounded-md border border-neutral-300 px-2 text-sm text-neutral-900 outline-none focus:border-violet-500" />
-        </label>
-        <span className="pb-2 text-xs text-neutral-500">px</span>
-      </div>
-      {!size && <p className="text-xs text-red-600">Use whole pixels from {CUSTOM_MIN} to {CUSTOM_MAX}.</p>}
-      <button type="submit" disabled={!size} className="h-9 rounded-md bg-violet-600 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
+      <SizeFields width={size.width} height={size.height} onChange={setSize} unit={unit} onUnit={setUnit} min={CUSTOM_MIN} max={CUSTOM_MAX} widthLabel="Custom width" heightLabel="Custom height" />
+      <p className="text-xs text-neutral-500">
+        {size.width} × {size.height} px · {CUSTOM_MIN}–{CUSTOM_MAX} px
+      </p>
+      <button type="submit" className="h-9 rounded-md bg-violet-600 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
         Create new design
       </button>
     </form>
@@ -202,7 +197,7 @@ function DesignCardView({ c, busy, onOpen }: { c: DesignCard; busy: boolean; onO
           {busy ? (
             <Loader2 size={20} className="animate-spin text-neutral-400" />
           ) : local ? (
-            <ScaledPage page={doc.pages[0]} width={doc.size.width} height={doc.size.height} boxWidth={Math.min(220, (132 * doc.size.width) / doc.size.height)} />
+            <ScaledPage page={doc.pages[0]} width={getPageSize(doc, doc.pages[0]).width} height={getPageSize(doc, doc.pages[0]).height} boxWidth={Math.min(220, (132 * getPageSize(doc, doc.pages[0]).width) / getPageSize(doc, doc.pages[0]).height)} />
           ) : (
             <DriveThumb file={thumbFile} className="h-full w-full" />
           )}

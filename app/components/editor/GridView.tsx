@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Copy, Plus, Trash2 } from "lucide-react";
+import { getPageSize } from "@/lib/schema";
 import { useEditor } from "@/store/editor";
 import { ScaledPage } from "./PageView";
 import { cx } from "./ui";
@@ -14,6 +15,12 @@ const PAGE_DND = "application/x-easel-grid-page";
  * add / duplicate / delete / move. Double-click or Enter opens a page in the
  * editor. Each page operation is one undo step (store page actions).
  */
+/** Batch 27: a page with its own size fits the tile box the document size defines (portrait pages stay narrower). */
+function gridTileWidth(doc: { width: number; height: number }, page: { width: number; height: number }) {
+  const boxH = (TILE_W * doc.height) / doc.width;
+  return Math.max(24, Math.round(Math.min(TILE_W, (boxH * page.width) / page.height)));
+}
+
 export function GridView() {
   const pages = useEditor((s) => s.doc.pages);
   const size = useEditor((s) => s.doc.size);
@@ -132,7 +139,7 @@ export function GridView() {
                   p.id === activeId ? "ring-[3px] ring-violet-600 ring-offset-2" : "ring-1 ring-neutral-300 hover:ring-neutral-500",
                 )}
               >
-                <ScaledPage page={p} width={size.width} height={size.height} boxWidth={TILE_W} />
+                <ScaledPage page={p} {...getPageSize({ size }, p)} boxWidth={gridTileWidth(size, getPageSize({ size }, p))} />
               </button>
               <div className="mt-1.5 flex items-center gap-1.5 text-xs text-neutral-600">
                 <span className="font-medium">{i + 1}</span>

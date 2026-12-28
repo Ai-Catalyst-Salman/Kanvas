@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import type { Page } from "@/lib/schema";
+import { isElementVisible, type Page } from "@/lib/schema";
 import { ElementView } from "./ElementView";
 
 interface Props {
@@ -26,7 +26,8 @@ export const PageView = memo(function PageView({ page, width, height, interactiv
       className="relative overflow-hidden"
       style={{ width, height, background: page.background }}
     >
-      {page.elements.map((el) => (
+      {/* Batch 27: hidden layers (visible === false) are not drawn anywhere: canvas, thumbnails, viewer, exports. */}
+      {page.elements.filter(isElementVisible).map((el) => (
         <ElementView key={el.id} el={el} interactive={interactive} editing={editingId === el.id} animTarget={animTargets} />
       ))}
     </div>

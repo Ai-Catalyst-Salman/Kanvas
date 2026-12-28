@@ -1,6 +1,6 @@
 "use client";
 
-import { useActivePage, useEditor } from "@/store/editor";
+import { useActivePage, useActivePageSize, useEditor } from "@/store/editor";
 import type { ImageElement } from "@/lib/schema";
 import { imageCssFilter, type Rect } from "@/lib/imageFilters";
 import { DuotoneDefs } from "./DuotoneFilter";
@@ -51,7 +51,7 @@ function ImageLayer({ el, frame, zoom }: { el: ImageElement; frame: Rect; zoom: 
 export function CropOverlay({ zoom }: { zoom: number }) {
   const crop = useEditor((s) => s.crop);
   const page = useActivePage();
-  const size = useEditor((s) => s.doc.size);
+  const size = useActivePageSize();
   const el = crop ? page.elements.find((e) => e.id === crop.id) : undefined;
   if (!crop || !el || el.type !== "image") return null;
   const { frame, box } = crop;

@@ -2288,12 +2288,14 @@ await page.keyboard.press("Escape");
 const nSearch = nPanel.getByRole("searchbox", { name: "Search elements" });
 await nBack();
 await nSearch.fill("arrow");
-// Batch 6B: the 6 built-in arrows lead, library arrows fill the 8-tile preview once the manifest is in.
+// Batch 6B: the 6 built-in arrows lead. Batch 27: the All view previews at most 6 per section, with "See all"
+// for the rest (the library arrows are checked in the Graphics pill below).
 const n6legacy = ["bold-arrow", "curved-arrow", "sketch-arrow", "cycle-arrows", "double-arrow", "chevrons"];
-await gWait(async () => (await nRegion("Graphics").locator("[data-graphic]").count()) === 8, 8000);
+await gWait(async () => (await nRegion("Graphics").locator("[data-graphic]").count()) === 6, 8000);
 const n6all = await nRegion("Graphics").locator("[data-graphic]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-graphic")));
-check("N6 searching shows result tabs; arrow graphics found instantly (built-in + library)",
-  (await nPanel.getByRole("tablist", { name: "Result type" }).count()) === 1 && n6all.length === 8 && n6legacy.every((id) => n6all.includes(id)), n6all.join(","));
+check("N6 searching shows result tabs; arrow graphics found instantly (6 built-in lead the 6-tile preview + See all)",
+  (await nPanel.getByRole("tablist", { name: "Result type" }).count()) === 1 && n6all.length === 6 && n6legacy.every((id) => n6all.includes(id)) &&
+    (await nPanel.getByRole("button", { name: "See all graphics", exact: true }).count()) === 1, n6all.join(","));
 await nPill("Graphics").click();
 await gWait(async () => (await nRegion("Graphics library").locator("[data-graphic]").count()) >= 24, 8000);
 const n6lib = await nRegion("Graphics library").locator("[data-graphic]").evaluateAll((ns) => ns.map((n) => n.getAttribute("aria-label")));
@@ -7037,6 +7039,290 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await ctx.close();
   }
   check("B26-5 0 console / page errors and 0 CSP violations across the 404, native-file and refresh flows", err26.length === 0, err26.slice(0, 3).join(" | "));
+}
+
+// ================= Batch 27: custom size per page, unified Elements search, Layers =================
+{
+  const drive27 = createFakeDrive();
+  const err27 = [];
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // Hermetic: every non-loopback host is answered locally (registered first, so the Google / Drive fakes win).
+  await ctx.route((u) => u.hostname !== "127.0.0.1" && u.hostname !== "localhost", (route) => {
+    const url = route.request().url();
+    if (/openverse/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"result_count":0,"page_count":0,"results":[]}' });
+    if (/iconify/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: "{}" });
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" });
+  });
+  await ctx.route((u) => u.pathname.startsWith("/api/stock/"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: '{"total":0,"totalHits":0,"hits":[]}' }));
+  await routeFakeGoogle(ctx, () => drive27);
+  await configureFakeGoogle(ctx);
+  await ctx.addInitScript(() => {
+    window.__csp27 = [];
+    window.__unhandled27 = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__csp27.push(`${e.violatedDirective} ${e.blockedURI}`));
+    window.addEventListener("unhandledrejection", (e) => window.__unhandled27.push(String(e.reason)));
+  });
+  const p = await ctx.newPage();
+  p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err27.push(m.text().slice(0, 200)));
+  p.on("pageerror", (e) => err27.push(String(e).slice(0, 200)));
+  const saved27 = async () => {
+    await p.waitForTimeout(900);
+    return p.evaluate(() => JSON.parse(localStorage.getItem("easel:document:v1")));
+  };
+  // Real keystrokes one at a time; returns the field's value after each one.
+  const typeEach = async (loc, text) => {
+    await loc.click();
+    await p.keyboard.press("Control+A");
+    await p.keyboard.press("Backspace");
+    const seen = [];
+    for (const ch of text) {
+      await p.keyboard.type(ch);
+      seen.push(await loc.inputValue());
+    }
+    return seen.join();
+  };
+  const ratio27 = (b) => (b ? Math.round((b.width / b.height) * 100) / 100 : 0);
+  const overflow27 = () => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const els27 = () => p.locator("[data-element-id]");
+  const addShape27 = (i = 0) => p.locator('#elements-results section[aria-label="Shapes"] button[aria-label^="Add"]').nth(i).click();
+  const tb27 = p.getByRole("toolbar", { name: "Selection toolbar" });
+
+  // B27-1. The px=16 bug: Home Custom size, TopBar Resize, New page ▾ Custom and Inspector W / H keep every keystroke.
+  await p.goto(`${BASE}/`);
+  await signInThroughLogin(p);
+  await p.locator("[data-home]").waitFor({ timeout: 20000 });
+  await p.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: "Create a design" }).click();
+  const cm = p.getByRole("dialog", { name: "Create a design" });
+  const t = {};
+  t.homeW = await typeEach(cm.getByRole("textbox", { name: "Custom width" }), "1920");
+  t.homeH = await typeEach(cm.getByRole("textbox", { name: "Custom height" }), "1080");
+  await cm.getByRole("button", { name: "Create new design" }).click();
+  await p.locator("#canvas").waitFor({ timeout: 20000 });
+  await p.getByRole("button", { name: "Fit to screen" }).click();
+  const d0 = await saved27();
+  await p.getByRole("menuitem", { name: "Resize" }).click();
+  const rz = p.getByRole("region", { name: "Resize options" });
+  await rz.getByRole("button", { name: /^Custom size/ }).click();
+  t.rzW = await typeEach(rz.getByRole("spinbutton", { name: "Width" }), "1080");
+  t.rzH = await typeEach(rz.getByRole("spinbutton", { name: "Height" }), "1920");
+  // Out of range: the field keeps the draft while typing, shows the bounds and clamps on Enter; Escape reverts.
+  t.over = await typeEach(rz.getByRole("spinbutton", { name: "Width" }), "99999");
+  t.hint = (await rz.getByRole("status").allInnerTexts()).join("|");
+  await p.keyboard.press("Enter");
+  t.clamped = await rz.getByRole("spinbutton", { name: "Width" }).inputValue();
+  await typeEach(rz.getByRole("spinbutton", { name: "Width" }), "1");
+  await p.keyboard.press("Escape");
+  t.reverted = await rz.getByRole("spinbutton", { name: "Width" }).inputValue();
+  await typeEach(rz.getByRole("spinbutton", { name: "Width" }), "1080");
+  await p.keyboard.press("Enter");
+  await rz.getByRole("button", { name: "Resize", exact: true }).click();
+  const d1 = await saved27();
+  await p.keyboard.press("Control+z");
+  const d1u = await saved27();
+  check(
+    "B27-1 px=16 fix: Home Custom size and TopBar Resize keep 1 → 19 → 192 → 1920 (no snap to 16); out of range shows the bounds, clamps on Enter, Escape reverts; Resize is one undo step",
+    t.homeW === "1,19,192,1920" && t.homeH === "1,10,108,1080" && d0.size.width === 1920 && d0.size.height === 1080 &&
+      t.rzW === "1,10,108,1080" && t.rzH === "1,19,192,1920" && t.over === "9,99,999,9999,99999" && /16 px – 10000 px/.test(t.hint) && t.clamped === "10000" && t.reverted === "10000" &&
+      d1.size.width === 1080 && d1.size.height === 1920 && d1u.size.width === 1920 && d1u.size.height === 1080,
+    JSON.stringify({ ...t, d1: d1.size, undo: d1u.size }),
+  );
+
+  // B27-2. Per-page size: ▾ → Custom 1080 × 1920 beside a 1920 × 1080 Page 1 on the stage, the thumbnails and /view.
+  await p.getByRole("button", { name: "Custom size for a new page" }).click();
+  const np = p.getByRole("dialog", { name: "New page size" });
+  await np.waitFor();
+  const npBox = await np.boundingBox();
+  const npItems = await np.getByRole("button").allInnerTexts();
+  await np.getByRole("button", { name: /^Custom size/ }).click();
+  const npW = await typeEach(np.getByRole("textbox", { name: "New page width" }), "1080");
+  const npH = await typeEach(np.getByRole("textbox", { name: "New page height" }), "1920");
+  await np.getByRole("button", { name: "Add custom page" }).click();
+  await p.getByRole("button", { name: "Fit to screen" }).click();
+  await p.waitForTimeout(300);
+  const d2 = await saved27();
+  const stage2 = ratio27(await p.locator('#canvas [role="group"][aria-label^="Page "]').first().boundingBox());
+  const th1 = ratio27(await p.getByRole("button", { name: "Page 1", exact: true }).boundingBox());
+  const th2 = ratio27(await p.getByRole("button", { name: "Page 2", exact: true }).boundingBox());
+  await p.keyboard.press("Control+z");
+  const d2u = await saved27();
+  await p.keyboard.press("Control+y");
+  const d2r = await saved27();
+  // Poll with evaluate (waitForFunction's rAF polling did not settle in this context): saved to Drive, ?file=<id>.
+  for (let i = 0; i < 80; i++) {
+    if (await p.evaluate(() => !!new URLSearchParams(location.search).get("file") && document.querySelector("[data-sync]")?.getAttribute("data-sync") === "saved")) break;
+    await p.waitForTimeout(250);
+  }
+  const fileId27 = new URLSearchParams(new URL(p.url()).search).get("file");
+  const v = await ctx.newPage();
+  v.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err27.push(`view ${m.text().slice(0, 200)}`));
+  await v.goto(`${BASE}/view/${fileId27}`);
+  // The editor's session cookie (Batch 26) usually signs /view in directly; otherwise sign in on the card.
+  let viewState = "";
+  for (let i = 0; i < 80 && !viewState; i++) {
+    viewState = await v.evaluate(() =>
+      document.querySelector("[data-viewer-artboard]") ? "open" : [...document.querySelectorAll("button")].some((b) => /Sign in with Google/.test(b.textContent ?? "") && !b.disabled) ? "card" : "",
+    );
+    if (!viewState) await v.waitForTimeout(250);
+  }
+  if (viewState === "card") await v.getByRole("button", { name: "Sign in with Google" }).click();
+  await v.locator("[data-viewer-artboard]").waitFor({ timeout: 20000 });
+  await v.waitForTimeout(400);
+  const a1 = ratio27(await v.locator("[data-viewer-artboard]").boundingBox());
+  await v.keyboard.press("ArrowRight");
+  await v.waitForTimeout(500);
+  const a2 = ratio27(await v.locator("[data-viewer-artboard]").boundingBox());
+  err27.push(...(await v.evaluate(() => window.__csp27).catch(() => [])));
+  await v.close();
+  check(
+    "B27-2 per-page size: New page ▾ (viewport-clamped, Same as current + 6 presets + Custom) adds a 1080 × 1920 Page 2 beside 1920 × 1080 Page 1; stage, thumbnails and /view use each page's own size; undo / redo",
+    npItems.length === 8 && npBox && npBox.y >= 0 && npBox.x >= 0 && npBox.x + npBox.width <= 1440 && npW === "1,10,108,1080" && npH === "1,19,192,1920" &&
+      d2.pages.length === 2 && d2.pages[1].width === 1080 && d2.pages[1].height === 1920 && d2.pages[0].width === undefined && d2.size.width === 1920 &&
+      Math.abs(stage2 - 0.56) < 0.03 && Math.abs(th1 - 1.78) < 0.1 && Math.abs(th2 - 0.56) < 0.06 && d2u.pages.length === 1 && d2r.pages[1]?.height === 1920 &&
+      Math.abs(a1 - 1.78) < 0.05 && Math.abs(a2 - 0.56) < 0.03,
+    JSON.stringify({ npItems: npItems.length, npW, npH, stage2, th1, th2, a1, a2 }),
+  );
+
+  // B27-3. Unified Elements search from the top box: several categories at once, ≤ 6 per section, See all, insert.
+  await p.getByRole("button", { name: "Page 1", exact: true }).click();
+  if ((await p.getByRole("tab", { name: "Elements" }).getAttribute("aria-selected")) !== "true") await p.getByRole("tab", { name: "Elements" }).click();
+  const s27 = p.getByRole("searchbox", { name: "Search elements" });
+  const L = {};
+  for (const q of ["circle", "frame", "wedding"]) {
+    await s27.fill("");
+    await s27.pressSequentially(q, { delay: 30 });
+    await p.locator("#elements-results section[aria-label]").first().waitFor({ timeout: 4000 });
+    await p.waitForTimeout(400);
+    L[q] = await p.locator("#elements-results section[aria-label]").evaluateAll((n) => {
+      const secs = n.filter((x) => x.getAttribute("aria-label") !== "Matching categories");
+      return { names: [...new Set(secs.map((x) => x.getAttribute("aria-label")))], maxTiles: Math.max(0, ...secs.map((x) => x.querySelectorAll("[data-graphic], [data-shape], [data-frame]").length)) };
+    });
+  }
+  await s27.fill("circle");
+  await p.waitForLoadState("networkidle");
+  await p.waitForTimeout(1000);
+  await p.locator("#elements-results").getByRole("button", { name: "See all graphics", exact: true }).click();
+  const pill27 = await p.getByRole("tablist", { name: "Result type" }).getByRole("tab", { selected: true }).innerText();
+  await p.getByRole("tablist", { name: "Result type" }).getByRole("tab", { name: "All", exact: true }).click();
+  const c3 = await els27().count();
+  await addShape27(0);
+  await p.waitForTimeout(300);
+  const c3b = await els27().count();
+  await s27.fill("zzqxw");
+  const empty27 = await p.locator("[data-empty-suggestions]").count();
+  check(
+    "B27-3 unified search: circle / frame / wedding hit several categories with no sub-category open (≤ 6 per section), See all opens that category, a result inserts, no-hit shows suggested tags",
+    L.circle.names.length >= 3 && L.frame.names.includes("Frames") && L.wedding.names.length >= 2 && Object.values(L).every((x) => x.maxTiles <= 6) && pill27 === "Graphics" && c3b === c3 + 1 && empty27 >= 1,
+    JSON.stringify({ L, pill27, inserted: c3b - c3, empty27 }),
+  );
+
+  // B27-4. Selection toolbar › Layers: tabs, arrange, drag reorder, hide (off canvas + export), lock (no move / delete), undo.
+  await p.keyboard.press("Escape");
+  await p.getByRole("button", { name: "Add page", exact: true }).click();
+  await s27.fill("square");
+  await p.waitForTimeout(300);
+  for (let i = 0; i < 3; i++) await addShape27(i);
+  await p.waitForTimeout(300);
+  const n3 = await els27().count();
+  const bottomId = await els27().first().getAttribute("data-element-id");
+  await els27().last().click({ force: true });
+  await tb27.getByRole("button", { name: "Layers" }).click();
+  const lp = p.locator("[data-layers-panel]");
+  await lp.waitFor();
+  const tabs27 = await lp.getByRole("tab").allInnerTexts();
+  const ids = () => lp.locator("[data-layer-id]").evaluateAll((n) => n.map((x) => x.getAttribute("data-layer-id")));
+  const before = await ids();
+  await lp.locator(`[data-layer-id="${bottomId}"]`).getByRole("button", { name: /^Select layer / }).click();
+  const fwdOff0 = await lp.getByRole("button", { name: "Backward", exact: true }).isDisabled();
+  await lp.getByRole("button", { name: "To front", exact: true }).click();
+  const afterFront = await ids();
+  const rows = lp.locator("[data-layer-id]");
+  await rows.first().dragTo(rows.last(), { targetPosition: { x: 20, y: 30 } });
+  await p.waitForTimeout(200);
+  const afterDrag = await ids();
+  const hideId = afterDrag[1];
+  await lp.locator(`[data-layer-id="${hideId}"]`).getByRole("button", { name: /^Hide / }).click();
+  const shown = await els27().count();
+  const lockId = afterDrag[0];
+  await lp.locator(`[data-layer-id="${lockId}"]`).getByRole("button", { name: /^Lock / }).click();
+  await lp.locator(`[data-layer-id="${lockId}"]`).getByRole("button", { name: /^Select layer / }).click();
+  const lockedEl = p.locator(`[data-element-id="${lockId}"]`);
+  const b0 = await lockedEl.boundingBox();
+  await p.mouse.move(b0.x + b0.width / 2, b0.y + b0.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(b0.x + b0.width / 2 + 80, b0.y + b0.height / 2 + 60, { steps: 6 });
+  await p.mouse.up();
+  const b1 = await lockedEl.boundingBox();
+  await p.keyboard.press("Delete");
+  const kept = await lockedEl.count();
+  const delOff = await lp.locator(`[data-layer-id="${lockId}"]`).getByRole("button", { name: /^Delete / }).isDisabled();
+  const d4 = await saved27();
+  const pg4 = d4.pages.find((x) => x.elements.some((e) => e.id === hideId));
+  await lp.locator(`[data-layer-id="${lockId}"]`).getByRole("button", { name: /^Unlock / }).click();
+  await lp.locator(`[data-layer-id="${lockId}"]`).getByRole("button", { name: /^Delete / }).click();
+  const gone = await lockedEl.count();
+  await p.keyboard.press("Control+z");
+  await p.waitForTimeout(200);
+  const back = await lockedEl.count();
+  check(
+    "B27-4 Layers from the selection toolbar: All (3) / Overlapping tabs, Backward off at the bottom, To front, drag reorder, Hide (visible:false, off the stage), Lock blocks drag + Delete, Unlock → Delete, Ctrl+Z restores",
+    n3 === 3 && tabs27[0] === "All (3)" && /^Overlapping \(\d\)$/.test(tabs27[1]) && fwdOff0 && before.at(-1) === bottomId && afterFront[0] === bottomId && afterDrag.at(-1) === afterFront[0] &&
+      shown === 2 && pg4.elements.find((e) => e.id === hideId).visible === false && Math.abs(b1.x - b0.x) < 1 && Math.abs(b1.y - b0.y) < 1 && kept === 1 && delOff && gone === 0 && back === 1,
+    JSON.stringify({ n3, tabs27, fwdOff0, shown, moved: [Math.round(b1.x - b0.x), Math.round(b1.y - b0.y)], kept, delOff, gone, back }),
+  );
+
+  // B27-5. Position popover (Inspector W / H) stays inside the viewport: focusing a field never scrolls the editor sideways.
+  // Geometry that used to overflow: Elements panel open, one square selected, so Position sits at the toolbar's right end.
+  await p.getByRole("button", { name: "Add page", exact: true }).click();
+  await p.getByRole("tab", { name: "Elements" }).click();
+  await p.getByRole("searchbox", { name: "Search elements" }).fill("square");
+  await p.waitForTimeout(300);
+  await addShape27(0);
+  await tb27.getByRole("button", { name: "Position" }).click();
+  const trig27 = await tb27.getByRole("button", { name: "Position" }).boundingBox();
+  await p.getByRole("textbox", { name: "Element height" }).click();
+  const pos27 = await p.evaluate(() => {
+    const d = document.querySelector('[role="dialog"][aria-label="Position"]').getBoundingClientRect();
+    const scrolled = [...document.querySelectorAll("*")].filter((n) => n.scrollLeft > 0).length;
+    return { left: Math.round(d.left), right: Math.round(d.right), iw: document.documentElement.clientWidth, scrolled };
+  });
+  pos27.trigger = Math.round(trig27.x + trig27.width / 2);
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Escape");
+  check("B27-5 Position popover with W / H stays inside the viewport; focusing Element height scrolls nothing sideways", pos27.trigger + 144 > pos27.iw - 8 && pos27.left >= 8 && pos27.right <= pos27.iw - 8 && pos27.scrolled === 0, JSON.stringify(pos27));
+
+  // B27-6. 375 / 768 / 1024 / 1440: 0 px horizontal overflow with New page ▾, unified search and Layers open.
+  const vp27 = [];
+  for (const [w, h] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.waitForTimeout(400);
+    await p.keyboard.press("Escape");
+    if (w < 768 && (await p.locator("#rail-panel").count())) await p.getByRole("button", { name: "Collapse" }).click();
+    await p.getByRole("button", { name: "Custom size for a new page" }).click();
+    const menu = await p.getByRole("dialog", { name: "New page size" }).boundingBox();
+    const ofMenu = await overflow27();
+    await p.keyboard.press("Escape");
+    const tab = p.getByRole("tab", { name: "Elements" });
+    if ((await p.locator("#rail-panel").count()) === 0 || (await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+    await p.getByRole("searchbox", { name: "Search elements" }).fill("circle");
+    await p.waitForTimeout(400);
+    const ofSearch = await overflow27();
+    const panel = await p.locator("#rail-panel").boundingBox();
+    if (w < 768) await p.getByRole("button", { name: "Collapse" }).click();
+    await els27().first().click({ force: true });
+    const bar = await tb27.boundingBox();
+    await tb27.getByRole("button", { name: "Layers" }).click();
+    await p.locator("[data-layers-panel]").waitFor();
+    const ofLayers = await overflow27();
+    const layers = await p.locator("#rail-panel").boundingBox();
+    const inside = (b) => !!b && b.x >= -0.5 && b.x + b.width <= w + 0.5;
+    vp27.push({ w, ofMenu, ofSearch, ofLayers, inside: [menu, panel, bar, layers].map(inside).join("") });
+  }
+  check("B27-6 375 / 768 / 1024 / 1440: 0 px horizontal overflow and New page ▾, search panel, selection toolbar and Layers inside the viewport",
+    vp27.every((x) => x.ofMenu <= 0 && x.ofSearch <= 0 && x.ofLayers <= 0 && x.inside === "truetruetruetrue"), JSON.stringify(vp27));
+
+  const h27 = await p.evaluate(() => ({ csp: window.__csp27, unhandled: window.__unhandled27 }));
+  check("B27-7 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 27 flows", err27.length === 0 && h27.csp.length === 0 && h27.unhandled.length === 0, JSON.stringify({ err: err27.slice(0, 3), ...h27 }));
+  await ctx.close();
 }
 
 {

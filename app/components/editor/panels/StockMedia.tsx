@@ -8,6 +8,7 @@ import { svgPalette } from "@/lib/svgPalette";
 import { clearStockCooldown, creditLine, fetchIconSvg, isAbortError, resolveStockPhoto, searchIcons, searchPhotos, snapshotImage, supersededReason, tileSources, type StockIcon, type StockPhoto, type StockStatus } from "@/lib/stock";
 import { DND_MIME, type InsertPayload } from "../Stage";
 import { SectionTitle } from "../ui";
+import { STOCK_DEBOUNCE_MS } from "@/lib/elementsSearch";
 import { insertAtCenter, placeMedia } from "./insert";
 
 /**
@@ -58,7 +59,7 @@ function runStock<T>(start: (signal: AbortSignal) => Promise<T>, done: (r: T) =>
 
 /** Debounced, cancellable photo search; page 1 for an empty query is the curated set (instant). */
 export function usePhotoSearch(query: string | null): PhotoSearch {
-  const q = useDebounced(query?.trim() ?? null, 350);
+  const q = useDebounced(query?.trim() ?? null, STOCK_DEBOUNCE_MS);
   const key = q ?? "";
   const [state, setState] = useState<{ key: string; items: StockPhoto[]; status: StockStatus; hasMore: boolean; page: number; attempt: number }>({ key: "\u0000", items: [], status: "ok", hasMore: false, page: 0, attempt: 0 });
   const [paging, setPaging] = useState({ key: "", page: 1 });
@@ -290,7 +291,7 @@ const iconPayload = (icon: StockIcon, markup: string, tint?: string | null): Ins
  */
 export function StockIconResults({ query, limit, tint, prefixes, title = "More icons (Iconify)", region = "More icons" }: { query: string; limit?: number; tint?: string | null; prefixes?: readonly string[]; title?: string; region?: string }) {
   const prefixKey = prefixes?.join(",") ?? "";
-  const q = useDebounced(query.trim(), 350);
+  const q = useDebounced(query.trim(), STOCK_DEBOUNCE_MS);
   const [res, setRes] = useState<{ q: string; attempt: number; items: StockIcon[]; status: StockStatus } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);

@@ -22,6 +22,7 @@ import { CategoryIcon } from "./elements/CategoryIcons";
 import { CategoryDrillDown } from "./elements/DrillDown";
 import { ElementInfoPopover } from "./elements/InfoTile";
 import { ElementsSearchBar } from "./elements/SearchFilter";
+import { EMPTY_SUGGESTIONS, SECTION_PREVIEW, sectionOf, unifiedSearch } from "@/lib/elementsSearch";
 import { FramesGrid, LinesGrid, NoMatch, PillBar, Section, ShapesGrid, SubHeader, Titled } from "./elements/tiles";
 
 export { ShapeThumb } from "./elements/tiles";
@@ -47,7 +48,17 @@ export const ELEMENT_PILLS = [
   { id: "stickers", label: "Stickers" },
 ] as const;
 
-type Pill = (typeof ELEMENT_PILLS)[number]["id"];
+/** Batch 27: unified search adds a pill per further category that has matches (after the 9 fixed pills). */
+export const EXTRA_PILLS = [
+  { id: "3d", label: "3D" },
+  { id: "animations", label: "Animations" },
+  { id: "tables", label: "Tables" },
+  { id: "sheets", label: "Sheets" },
+  { id: "forms", label: "Forms" },
+] as const;
+
+type Pill = (typeof ELEMENT_PILLS)[number]["id"] | (typeof EXTRA_PILLS)[number]["id"];
+const PREVIEW = SECTION_PREVIEW;
 type View = { kind: "root" } | { kind: "icons" };
 
 const byRef = <T extends { id: string }>(list: T[], refs: string[]) => {
@@ -58,7 +69,7 @@ const byRef = <T extends { id: string }>(list: T[], refs: string[]) => {
 export function ElementsPanel() {
   const [view, setView] = useState<View>({ kind: "root" });
   const [query, setQuery] = useState("");
-  const [pill, setPillState] = useState<Pill>("all");
+  const [pillState, setPillState] = useState<Pill>("all");
   const rootRef = useRef<HTMLDivElement>(null);
   const nav = useElements((s) => s.nav);
   const filters = useElements((s) => s.filters);
@@ -97,8 +108,12 @@ export function ElementsPanel() {
     void lib;
     void lib3d;
     void libMods;
-    return searching ? searchCatalog({ query, filters }) : [];
+    if (!searching) return [];
+    // Batch 27: one unified search over every local catalogue (exact words first, synonyms only when nothing matches).
+    return query.trim() ? unifiedSearch(query, { filters }).groups.flatMap((g) => g.items) : searchCatalog({ query, filters });
   }, [searching, query, filters, lib, lib3d, libMods]);
+  const animationHits = useMemo(() => hits.filter((h) => h.kind === "animation"), [hits]);
+  const sectionHits = useCallback((id: string) => hits.filter((h) => sectionOf(h) === id), [hits]);
   const moduleHits = useMemo(() => (["tables", "sheets", "forms"] as const).map((c) => ({ c, items: hits.filter((h) => h.category === c && (h.kind === "sheet" || h.kind === "form" || (h.kind === "table" && h.chip !== "basic"))) })).filter((g) => g.items.length), [hits]);
   const threeDHits = useMemo(() => hits.filter((h) => h.kind === "model3d"), [hits]);
   const allGraphicHits = useMemo(() => hits.filter((h) => h.kind === "graphic" || h.kind === "libgraphic"), [hits]);
@@ -113,6 +128,18 @@ export function ElementsPanel() {
     return FRAME_MASKS.filter((f) => want.has(f.mask));
   }, [refsOf]);
   const categoryJumps = useMemo(() => matchingCategories(query), [query]);
+  const pills = useMemo(() => {
+    const has: Record<(typeof EXTRA_PILLS)[number]["id"], boolean> = {
+      "3d": threeDHits.length > 0,
+      animations: animationHits.length > 0,
+      tables: hits.some((h) => sectionOf(h) === "tables"),
+      sheets: hits.some((h) => sectionOf(h) === "sheets"),
+      forms: hits.some((h) => sectionOf(h) === "forms"),
+    };
+    return [...ELEMENT_PILLS, ...EXTRA_PILLS.filter((p) => has[p.id])];
+  }, [hits, threeDHits, animationHits]);
+  // A category pill whose matches vanished with the new words falls back to All.
+  const pill: Pill = pills.some((p) => p.id === pillState) ? pillState : "all";
 
   // Network sources (icons, photos) load lazily, only where shown; filters do not apply to them yet.
   const inDrill = nav.category !== null && view.kind === "root";
@@ -151,7 +178,7 @@ export function ElementsPanel() {
   const header = (
     <div className="sticky top-0 z-[1] -mx-4 space-y-2 bg-white px-4 pb-2 pt-0.5">
       <ElementsSearchBar label="Search elements" value={query} onChange={onQuery} suggestions />
-      {searching && <PillBar items={ELEMENT_PILLS} value={pill} onChange={setPill} label="Result type" />}
+      {searching && <PillBar items={pills} value={pill} onChange={setPill} label="Result type" />}
     </div>
   );
 
@@ -201,16 +228,25 @@ export function ElementsPanel() {
             {allGraphicHits.length > 0 && (
               <Titled title="Graphics" onSeeAll={() => setPill("graphics")} seeAllLabel="See all graphics">
                 <div className="grid grid-cols-4 gap-2">
-                  {allGraphicHits.slice(0, 8).map((i) => (
+                  {allGraphicHits.slice(0, PREVIEW).map((i) => (
                     <CatalogTile key={i.key} item={i} />
                   ))}
                 </div>
               </Titled>
             )}
             {threeDHits.length > 0 && (
-              <Titled title="3D" onSeeAll={() => openCategory("3d", { query })} seeAllLabel="See all 3D">
+              <Titled title="3D" onSeeAll={() => setPill("3d")} seeAllLabel="See all 3D">
                 <div className="grid grid-cols-4 gap-2" data-3d-results={threeDHits.length}>
                   {threeDHits.slice(0, 4).map((i) => (
+                    <CatalogTile key={i.key} item={i} />
+                  ))}
+                </div>
+              </Titled>
+            )}
+            {animationHits.length > 0 && (
+              <Titled title="Animations" onSeeAll={() => setPill("animations")} seeAllLabel="See all animations">
+                <div className="grid grid-cols-3 gap-2" data-animation-results={animationHits.length}>
+                  {animationHits.slice(0, PREVIEW).map((i) => (
                     <CatalogTile key={i.key} item={i} />
                   ))}
                 </div>
@@ -227,21 +263,21 @@ export function ElementsPanel() {
               </Titled>
             )}
             {shapeHits.length > 0 && (
-              <Titled title="Shapes" onSeeAll={shapeHits.length > 9 ? () => setPill("shapes") : undefined} seeAllLabel="See all shapes">
-                <ShapesGrid items={shapeHits} limit={9} />
+              <Titled title="Shapes" onSeeAll={shapeHits.length > PREVIEW ? () => setPill("shapes") : undefined} seeAllLabel="See all shapes">
+                <ShapesGrid items={shapeHits} limit={PREVIEW} />
               </Titled>
             )}
             {lineHits.length > 0 && <Section title="Lines" items={lineHits} limit={4} onSeeAll={() => setPill("lines")} />}
-            {iconCount > 0 && iconsBlock(12)}
+            {iconCount > 0 && iconsBlock(PREVIEW)}
             {frameHits.length > 0 && (
               <Titled title="Frames" onSeeAll={() => setPill("frames")} seeAllLabel="See all frames">
                 <FramesGrid items={frameHits.slice(0, 4)} />
               </Titled>
             )}
-            <GridsSection query={query} keep={keep} />
-            <TablesSection query={query} keep={keep} />
+            <GridsSection query={query} keep={keep} limit={PREVIEW} onSeeAll={() => setPill("grids")} />
+            <TablesSection query={query} keep={keep} limit={PREVIEW} onSeeAll={() => setPill("tables")} />
             {moduleHits.map(({ c, items }) => (
-              <Titled key={c} title={categoryById(c)!.label} onSeeAll={() => openCategory(c, { query })} seeAllLabel={`See all ${categoryById(c)!.label}`}>
+              <Titled key={c} title={categoryById(c)!.label} onSeeAll={() => setPill(c)} seeAllLabel={`See all ${categoryById(c)!.label}`}>
                 <div className="grid grid-cols-3 gap-2" data-module-results={c}>
                   {items.slice(0, 3).map((i) => (
                     <div key={i.key} className={c === "forms" ? "aspect-[3/4]" : "aspect-[4/3]"}>
@@ -256,7 +292,20 @@ export function ElementsPanel() {
                 <ChartResults query={query} limit={6} keep={keep} />
               </Titled>
             )}
-            {total === 0 && !iconSearch.loading && <NoMatch what="elements" query={what} />}
+            {total === 0 && !iconSearch.loading && (
+              <>
+                <NoMatch what="elements" query={what} />
+                {query.trim() && (
+                  <div role="group" aria-label="Try searching for" className="flex flex-wrap gap-1.5" data-empty-suggestions="">
+                    {EMPTY_SUGGESTIONS.map((t) => (
+                      <button key={t} type="button" onClick={() => setQuery(t)} className="h-7 rounded-full border border-neutral-200 px-3 text-xs text-neutral-700 hover:bg-neutral-100">
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </>
         );
         break;
@@ -307,6 +356,27 @@ export function ElementsPanel() {
       case "stickers":
         body = stickerHits.length ? <StickerGrid items={stickerHits} /> : <NoMatch what="stickers" query={what} />;
         break;
+      // Batch 27: the further categories open their full result list in place (tiles reuse each category's insert).
+      case "3d":
+      case "animations":
+      case "sheets":
+      case "forms": {
+        const list = sectionHits(pill);
+        const label = pills.find((p) => p.id === pill)?.label ?? pill;
+        body = list.length ? <CatalogGrid key={`${pill}|${query}`} items={list} label={`${label} results`} aspect={pill === "forms" ? "aspect-[3/4]" : pill === "sheets" ? "aspect-[4/3]" : undefined} /> : <NoMatch what={label.toLowerCase()} query={what} />;
+        break;
+      }
+      case "tables": {
+        const rich = sectionHits("tables").filter((h) => h.kind !== "table" || h.chip !== "basic");
+        body = (
+          <>
+            <TablesSection query={query} keep={keep} />
+            {rich.length > 0 && <CatalogGrid key={`tables|${query}`} items={rich} label="Tables results" aspect="aspect-[4/3]" />}
+            {!rich.length && !tableHits(query).length && <NoMatch what="tables" query={what} />}
+          </>
+        );
+        break;
+      }
     }
   }
 
@@ -315,7 +385,7 @@ export function ElementsPanel() {
       {header}
       <div
         id="elements-results"
-        aria-label={searching ? `${ELEMENT_PILLS.find((p) => p.id === pill)!.label} elements` : "Browse elements"}
+        aria-label={searching ? `${(pills.find((p) => p.id === pill) ?? ELEMENT_PILLS[0]).label} elements` : "Browse elements"}
         role="group"
         className={cx("space-y-5")}
       >

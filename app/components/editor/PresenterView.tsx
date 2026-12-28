@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, RotateCcw, Tv, X } from "lucide-react";
-import type { Page } from "@/lib/schema";
+import { getPageSize, type Page } from "@/lib/schema";
 import { NOTES_MAX, formatClock } from "@/lib/presenter";
 import { useEditor } from "@/store/editor";
 import { SlidePlayer } from "./SlidePlayer";
@@ -96,8 +96,11 @@ export function PresenterView({
   const nextPage = pages[index + 1] ?? null;
   const last = pages.length - 1;
 
-  const scale = slideBox.w && slideBox.h ? Math.min(slideBox.w / size.width, slideBox.h / size.height) : 0;
-  const nextW = nextBox.w ? Math.min(nextBox.w, (nextBox.h || nextBox.w) * (size.width / size.height)) : 0;
+  // Batch 27: the current and next slides scale by their own page sizes.
+  const ps = getPageSize({ size }, page);
+  const ns = getPageSize({ size }, nextPage);
+  const scale = slideBox.w && slideBox.h ? Math.min(slideBox.w / ps.width, slideBox.h / ps.height) : 0;
+  const nextW = nextBox.w ? Math.min(nextBox.w, (nextBox.h || nextBox.w) * (ns.width / ns.height)) : 0;
   const btn = "flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium text-white hover:bg-white/15 disabled:opacity-30";
   const iconBtn = "flex h-8 w-8 items-center justify-center rounded-md text-neutral-300 hover:bg-white/15 hover:text-white disabled:opacity-30";
 
@@ -158,8 +161,8 @@ export function PresenterView({
             }}
           >
             {scale > 0 && (
-              <div className="overflow-hidden rounded-md ring-1 ring-white/15" style={{ width: size.width * scale, height: size.height * scale }}>
-                <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width: size.width, height: size.height }}>
+              <div className="overflow-hidden rounded-md ring-1 ring-white/15" style={{ width: ps.width * scale, height: ps.height * scale }}>
+                <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width: ps.width, height: ps.height }}>
                   <SlidePlayer pages={pages} index={index} width={size.width} height={size.height} />
                 </div>
               </div>
@@ -174,7 +177,7 @@ export function PresenterView({
               {nextPage ? (
                 nextW > 0 && (
                   <button type="button" aria-label={`Go to slide ${index + 2}`} onClick={() => onGo(index + 1)} className="overflow-hidden rounded-md opacity-90 ring-1 ring-white/15 hover:opacity-100">
-                    <ScaledPage page={nextPage} width={size.width} height={size.height} boxWidth={nextW} />
+                    <ScaledPage page={nextPage} width={ns.width} height={ns.height} boxWidth={nextW} />
                   </button>
                 )
               ) : (

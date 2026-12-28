@@ -22,7 +22,8 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { EditorElement, FrameElement, ImageElement } from "@/lib/schema";
-import { useEditor } from "@/store/editor";
+import { getSelectedElements, useEditor } from "@/store/editor";
+import { DimensionInput } from "@/components/ui/DimensionInput";
 import { sliderGesture } from "./actions";
 import { alignToPage, enterPan, exitPan, flip, pickAndReplace, removeFrameImage, setFrameZoom, startCrop, type AlignTarget } from "./imageActions";
 import { ColorButton, Divider, IconButton, Popover, SliderField, cx } from "./ui";
@@ -189,10 +190,52 @@ const ALIGNS: { id: AlignTarget; label: string; Icon: React.ComponentType<{ size
   { id: "bottom", label: "Align bottom", Icon: AlignEndHorizontal },
 ];
 
+/** Element size bounds for the W / H inspector (whole px, committed on blur / Enter only). */
+export const ELEMENT_MIN = 1;
+export const ELEMENT_MAX = 10000;
+
+/**
+ * Batch 27: W / H of a single selected element, built on DimensionInput (no
+ * clamping while typing). With the element's aspect lock on, the other side
+ * follows. Locked elements show the size read-only. One undo step per commit.
+ */
+export function ElementSizeFields() {
+  const ids = useEditor((st) => st.selectedIds);
+  const el = useEditor((st) => (st.selectedIds.length === 1 ? (st.doc.pages.find((p) => p.id === st.activePageId) ?? st.doc.pages[0]).elements.find((e) => e.id === st.selectedIds[0]) : undefined));
+  if (!el || ids.length !== 1) return null;
+  const commit = (axis: "width" | "height", px: number) => {
+    const cur = getSelectedElements()[0];
+    if (!cur || cur.locked) return;
+    const ratio = cur.height / Math.max(1, cur.width);
+    const patch =
+      axis === "width"
+        ? { width: px, ...(cur.lockAspect ? { height: Math.max(ELEMENT_MIN, Math.round(px * ratio * 100) / 100) } : {}) }
+        : { height: px, ...(cur.lockAspect ? { width: Math.max(ELEMENT_MIN, Math.round((px / ratio) * 100) / 100) } : {}) };
+    useEditor.getState().updateElements([cur.id], patch as Partial<EditorElement>);
+  };
+  const field = "h-8 w-full rounded-md border border-neutral-300 px-2 text-sm text-neutral-900 outline-none focus:border-violet-500 disabled:bg-neutral-50 disabled:text-neutral-400";
+  return (
+    <div className="mb-3" data-element-size="">
+      <p className="mb-1.5 text-xs font-semibold text-neutral-700">Size</p>
+      <fieldset disabled={el.locked} className="grid grid-cols-2 gap-2" title={el.locked ? "Unlock the element to resize it" : undefined}>
+        <label className="flex items-center gap-1.5 text-xs text-neutral-500">
+          W
+          <DimensionInput label="Element width" valuePx={Math.round(el.width)} min={ELEMENT_MIN} max={ELEMENT_MAX} inputClassName={field} onCommit={(px) => commit("width", px)} />
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-neutral-500">
+          H
+          <DimensionInput label="Element height" valuePx={Math.round(el.height)} min={ELEMENT_MIN} max={ELEMENT_MAX} inputClassName={field} onCommit={(px) => commit("height", px)} />
+        </label>
+      </fieldset>
+    </div>
+  );
+}
+
 export function PositionControl() {
   const s = useEditor.getState;
   return (
     <Popover label="Position" align="center" panelClassName="w-72" trigger={<span className="text-sm">Position</span>}>
+      <ElementSizeFields />
       <p className="mb-1.5 text-xs font-semibold text-neutral-700">Layer</p>
       <div className="mb-3 grid grid-cols-2 gap-1.5">
         {(

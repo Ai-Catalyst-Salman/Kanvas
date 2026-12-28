@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import type { Page } from "@/lib/schema";
+import { getPageSize, type Page } from "@/lib/schema";
 import { SlidePlayer } from "@/components/editor/SlidePlayer";
 
 const IDLE_MS = 2500;
@@ -78,7 +78,9 @@ export function CinemaPresent({ pages, size, startIndex, onExit }: { pages: Page
     return () => window.removeEventListener("keydown", onKey, true);
   }, [next, prev, exit, last, wake]);
 
-  const scale = vw.w ? Math.min(vw.w / size.width, vw.h / size.height) : 0;
+  // Batch 27: scale by the current page's own size.
+  const ps = getPageSize({ size }, pages[index]);
+  const scale = vw.w ? Math.min(vw.w / ps.width, vw.h / ps.height) : 0;
   const hudBtn = "flex h-9 items-center gap-1 rounded-full px-3 text-sm font-medium text-white hover:bg-white/15 disabled:opacity-30";
   return (
     <div
@@ -97,8 +99,8 @@ export function CinemaPresent({ pages, size, startIndex, onExit }: { pages: Page
       className={`kv-cinema fixed inset-0 z-[100] flex items-center justify-center outline-none ${idle ? "cursor-none" : ""}`}
     >
       {scale > 0 && (
-        <div className="kv-cinema-slide shrink-0 overflow-hidden bg-white" style={{ width: size.width * scale, height: size.height * scale }}>
-          <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width: size.width, height: size.height }}>
+        <div className="kv-cinema-slide shrink-0 overflow-hidden bg-white" style={{ width: ps.width * scale, height: ps.height * scale }}>
+          <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width: ps.width, height: ps.height }}>
             <SlidePlayer pages={pages} index={index} width={size.width} height={size.height} />
           </div>
         </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { fillSlot } from "./dataActions";
-import { getActivePage, getSelectedElements, useEditor } from "@/store/editor";
+import { getActivePage, getActivePageSize, getSelectedElements, useEditor } from "@/store/editor";
 import type { EditorElement, FrameElement, ImageAdjust, ImageElement, ImageFill } from "@/lib/schema";
 import { DEFAULT_ADJUST, FULL_CROP, autoEnhanceAdjust, findPreset, scaledPresetAdjust, statsFromPixels } from "@/lib/imageFilters";
 import { DEFAULT_CUSTOM_DUOTONE, presetDuotone } from "@/lib/duotone";
@@ -267,7 +267,7 @@ export function alignToPage(to: AlignTarget) {
   const s = useEditor.getState();
   const sel = getSelectedElements().filter((e) => !e.locked);
   if (!sel.length) return;
-  const { width: W, height: H } = s.doc.size;
+  const { width: W, height: H } = getActivePageSize();
   const boxes = new Map(sel.map((e) => [e.id, aabb(e)]));
   s.updateElements(
     sel.map((e) => e.id),

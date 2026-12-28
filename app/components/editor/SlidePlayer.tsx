@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Page, PageTransition } from "@/lib/schema";
+import { getPageSize, type Page, type PageTransition } from "@/lib/schema";
 import { transitionBetween, transitionMotion } from "@/lib/animation";
 import { PageView } from "./PageView";
 import { cancelAll, layerFinder, playMatchMove, playPhase, prefersReducedMotion, settled } from "./animationPlayer";
@@ -18,6 +18,8 @@ interface View {
 /**
  * Batch 4C slide player (parity spec §4), shared by Present mode and the
  * /view client viewer. Renders the page at logical size (callers scale it).
+ * Batch 27: `width` / `height` are the document size; a page with its own size
+ * renders at that size (getPageSize), so callers scale by the current page's size.
  * Moving to a neighbouring page plays: exit animations on the old page → the
  * transition stored between the two pages (both layered, new on top) → enter
  * animations on the new page, which start with the transition but wait for
@@ -127,7 +129,7 @@ export function SlidePlayer({ pages, index, width, height, animate = true }: { p
   const shownPages = (view.from !== null ? [view.from, view.to] : [view.to]).filter((i) => pages[i]);
   const showBand = view.mode === "transition" && view.transition?.kind === "color-wipe";
   return (
-    <div data-slide-player="" data-slide-mode={view.mode} className="relative overflow-hidden" style={{ width, height }}>
+    <div data-slide-player="" data-slide-mode={view.mode} className="relative overflow-hidden" style={getPageSize({ size: { width, height } }, pages[view.to])}>
       {shownPages.map((i) => (
         <div
           key={pages[i].id}
@@ -139,7 +141,7 @@ export function SlidePlayer({ pages, index, width, height, animate = true }: { p
           className="absolute inset-0"
           style={{ zIndex: i === view.to ? 2 : 1 }}
         >
-          <PageView page={pages[i]} width={width} height={height} animTargets />
+          <PageView page={pages[i]} {...getPageSize({ size: { width, height } }, pages[i])} animTargets />
         </div>
       ))}
       {showBand && <div ref={band} data-slide-band="" aria-hidden className="absolute inset-0" style={{ zIndex: 3, background: view.transition!.color, clipPath: "inset(0% 0% 0% 100%)" }} />}

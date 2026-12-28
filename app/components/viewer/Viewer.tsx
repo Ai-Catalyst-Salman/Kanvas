@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Check, ChevronLeft, ChevronRight, Download, Grid2x2, House, Link2, Loader2, Maximize, Minus, PanelBottom, Play, Plus, TriangleAlert, X } from "lucide-react";
-import type { EditorDocument } from "@/lib/schema";
+import { getPageSize, type EditorDocument } from "@/lib/schema";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { syncCustomFonts } from "@/lib/customFonts";
 import { viewSourceFor, type ViewSource } from "@/lib/viewSource";
@@ -88,7 +88,9 @@ export default function Viewer({ driveFileId, source, actions, role = "view", ho
   useEffect(() => () => clearTimeout(copyTimer.current), []);
 
   const count = doc?.pages.length ?? 0;
-  const fitScale = doc && box.w ? Math.max(0.05, Math.min((box.w - 48) / doc.size.width, (box.h - 48) / doc.size.height)) : 0;
+  // Batch 27: fit the current page by its own size.
+  const cur = doc ? getPageSize(doc, doc.pages[Math.min(index, Math.max(0, (doc.pages.length ?? 1) - 1))]) : null;
+  const fitScale = cur && box.w ? Math.max(0.05, Math.min((box.w - 48) / cur.width, (box.h - 48) / cur.height)) : 0;
   const scale = zoom === "fit" ? fitScale : zoom;
   const go = useCallback((i: number) => setIndex(Math.max(0, Math.min(count - 1, i))), [count]);
   const zoomIn = useCallback(() => setZoom((z) => ZOOMS.find((v) => v > (z === "fit" ? fitScale : z) + 0.001) ?? ZOOMS[ZOOMS.length - 1]), [fitScale]);
@@ -125,11 +127,10 @@ export default function Viewer({ driveFileId, source, actions, role = "view", ho
     );
   if (!doc) return <ViewerSkeleton />;
 
-  const { width, height } = doc.size;
   const page = doc.pages[Math.min(index, count - 1)];
+  const { width, height } = getPageSize(doc, page);
   const multi = count > 1;
   const pct = Math.round(scale * 100);
-  const thumbW = Math.round((THUMB_H * width) / height);
   const title = doc.title || "Untitled design";
 
   const downloadPdf = async () => {
@@ -216,7 +217,7 @@ export default function Viewer({ driveFileId, source, actions, role = "view", ho
                 aria-label={`Page ${index + 1}${page.title ? `: ${page.title}` : ""}`}
               >
                 <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width, height }}>
-                  <SlidePlayer pages={doc.pages} index={Math.min(index, count - 1)} width={width} height={height} />
+                  <SlidePlayer pages={doc.pages} index={Math.min(index, count - 1)} width={doc.size.width} height={doc.size.height} />
                 </div>
               </div>
             </div>
@@ -253,8 +254,8 @@ export default function Viewer({ driveFileId, source, actions, role = "view", ho
                     onClick={() => pick(i)}
                     className={`block w-full overflow-hidden rounded-md border-2 bg-white text-left shadow-[0_2px_12px_rgba(0,0,0,0.08)] ${i === index ? "border-violet-600" : "border-transparent ring-1 ring-neutral-200 hover:ring-neutral-400"}`}
                   >
-                    <span className="block" style={{ aspectRatio: `${width} / ${height}` }}>
-                      <GridThumb page={p} width={width} height={height} />
+                    <span className="block" style={{ aspectRatio: `${getPageSize(doc, p).width} / ${getPageSize(doc, p).height}` }}>
+                      <GridThumb page={p} {...getPageSize(doc, p)} />
                     </span>
                   </button>
                   <span className="mt-1.5 block truncate text-xs text-neutral-600">
@@ -281,7 +282,7 @@ export default function Viewer({ driveFileId, source, actions, role = "view", ho
                   onClick={() => go(i)}
                   className={`block overflow-hidden rounded-md border-2 bg-white ${i === index ? "border-violet-600" : "border-transparent ring-1 ring-neutral-200 hover:ring-neutral-400"}`}
                 >
-                  <ScaledPage page={p} width={width} height={height} boxWidth={thumbW} />
+                  <ScaledPage page={p} {...getPageSize(doc, p)} boxWidth={Math.round((THUMB_H * getPageSize(doc, p).width) / getPageSize(doc, p).height)} />
                 </button>
                 <span aria-hidden="true" className="absolute bottom-1 left-1.5 rounded bg-black/55 px-1 text-[10px] text-white">
                   {i + 1}

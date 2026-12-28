@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { useEditor, getActivePage } from "@/store/editor";
+import { useEditor, getActivePage, getActivePageSize } from "@/store/editor";
 import { gridGuides } from "@/lib/presenter";
 import { newId } from "@/lib/factory";
 
@@ -24,7 +24,7 @@ export function AddGuidesDialog({ onClose }: { onClose: () => void }) {
   }, []);
   const add = () => {
     const st = useEditor.getState();
-    const { width, height } = st.doc.size;
+    const { width, height } = getActivePageSize();
     st.addRulerGuides(gridGuides(width, height, cols, rows, gap, () => newId("gd")));
     if (!st.view.rulers) st.setView({ rulers: true });
     onClose();

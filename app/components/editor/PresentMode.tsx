@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, MonitorPlay, StickyNote, X } from "lucide-react";
-import type { Page } from "@/lib/schema";
+import { getPageSize, type Page } from "@/lib/schema";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { useEditor } from "@/store/editor";
 import { SlidePlayer } from "./SlidePlayer";
@@ -134,7 +134,9 @@ export function Presentation({
     );
   const notesOpen = notes && showNotes;
   const availH = notesOpen ? vw.h * 0.72 : vw.h;
-  const scale = vw.w ? Math.min(vw.w / size.width, availH / size.height) : 0;
+  // Batch 27: scale to the current page's own size (pages can differ).
+  const ps = getPageSize({ size }, page);
+  const scale = vw.w ? Math.min(vw.w / ps.width, availH / ps.height) : 0;
   const btn = "flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/20 disabled:opacity-30";
 
   return (
@@ -153,8 +155,8 @@ export function Presentation({
         else next();
       }}
     >
-      <div style={{ width: size.width * scale, height: size.height * scale }}>
-        <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width: size.width, height: size.height }}>
+      <div style={{ width: ps.width * scale, height: ps.height * scale }}>
+        <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width: ps.width, height: ps.height }}>
           <SlidePlayer pages={pages} index={Math.min(index, last)} width={size.width} height={size.height} />
         </div>
       </div>

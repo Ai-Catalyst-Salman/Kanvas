@@ -6,7 +6,7 @@ import { useDrive, isSignedIn } from "@/store/drive";
 import { newId } from "@/lib/factory";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
-import type { EditorDocument, Page } from "@/lib/schema";
+import { getPageSize, type EditorDocument, type Page } from "@/lib/schema";
 import { OWNER_ONLY_MESSAGE, VIEW_ONLY_SAVE_MESSAGE, activeRoleOf, resolveFileAccessRole, type FileRole } from "@/lib/drive/rbac";
 import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, kanvasViewLink, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
 import { classifyDesignType, designTypeOfFile, nativeFileFor, type DesignType, type NativeFile } from "@/lib/designType";
@@ -619,7 +619,7 @@ const THUMB_MAX_BYTES = 1_500_000;
 export const thumbnails = {
   async render(doc: EditorDocument): Promise<Uint8Array | null> {
     const { renderPageToCanvas, canvasToBytes } = await import("@/lib/render");
-    const { width, height } = doc.size;
+    const { width, height } = getPageSize(doc, doc.pages[0]);
     const canvas = await renderPageToCanvas(doc.pages[0], width, height, { scale: Math.min(THUMB_LONG_SIDE / Math.max(width, height), 4), matte: "#ffffff" });
     for (const q of [0.85, 0.7, 0.5]) {
       const bytes = await canvasToBytes(canvas, "image/jpeg", q);

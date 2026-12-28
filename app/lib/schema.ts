@@ -136,6 +136,8 @@ const BaseElement = z.object({
   rotation: z.number().default(0),
   opacity: z.number().min(0).max(1).default(1),
   locked: z.boolean().default(false),
+  /** Batch 27 (optional; missing = shown): false hides the layer on the canvas, in the viewer and in every export. */
+  visible: z.boolean().optional(),
   lockAspect: z.boolean().default(false),
   shadow: ElementShadowSchema.default({ ...NO_SHADOW }),
   // Batch 4C (optional)
@@ -838,6 +840,9 @@ export const PageSchema = z.object({
   // Batch 4C (optional: missing = none)
   animation: PageAnimationSchema.optional(),
   transition: PageTransitionSchema.optional(),
+  /** Batch 27 (optional): a page's own size; missing = the document size (read through getPageSize). */
+  width: z.number().min(16).max(10000).optional(),
+  height: z.number().min(16).max(10000).optional(),
 });
 
 /** Batch 4E-2: largest uploaded font file (bytes) and how many a document may carry. */
@@ -938,3 +943,17 @@ export type EditorDocument = z.infer<typeof DocumentSchema>;
 export function makeEffect(kind: TextEffectKind, partial: Record<string, unknown> = {}): TextEffect {
   return TextEffectSchema.parse({ ...partial, kind });
 }
+
+// ---------------------------------------------------------------- Batch 27: per-page size
+
+/**
+ * The size a page renders, exports and presents at: its own width / height
+ * when set, else the document size. Older documents (no per-page size) resolve
+ * to doc.size exactly as before.
+ */
+export function getPageSize(doc: Pick<EditorDocument, "size">, page: Pick<Page, "width" | "height"> | undefined | null): { width: number; height: number } {
+  return { width: page?.width ?? doc.size.width, height: page?.height ?? doc.size.height };
+}
+
+/** Whether an element is drawn (Batch 27 Layers: visible === false hides it). */
+export const isElementVisible = (el: { visible?: boolean }) => el.visible !== false;

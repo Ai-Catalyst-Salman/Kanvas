@@ -21,8 +21,9 @@ import { ChartPanel } from "./panels/ChartPanel";
 import { AnimatePanel } from "./panels/AnimatePanel";
 import { TransitionsPanel } from "./panels/TransitionsPanel";
 import { ProjectsPanel } from "./panels/ProjectsPanel";
+import { LayersPanel } from "./panels/LayersPanel";
 
-const SIDE_TITLES = { effects: "Effects", font: "Font", image: "Edit image", crop: "Crop", notes: "Notes", shadow: "Shadows", chart: "Chart", animate: "Animate", transition: "Transitions", table: "Table design", form: "Form builder" } as const;
+const SIDE_TITLES = { effects: "Effects", font: "Font", image: "Edit image", crop: "Crop", notes: "Notes", shadow: "Shadows", chart: "Chart", animate: "Animate", transition: "Transitions", table: "Table design", form: "Form builder", layers: "Layers" } as const;
 
 // Batch 10: the Table / Sheet design panel and the form builder are their own chunks.
 const TableDesignPanel = dynamic(() => import("./panels/TableDesignPanel"), { ssr: false, loading: () => <div className="h-40" aria-busy /> });
@@ -179,7 +180,7 @@ export function LeftRail() {
           // Width switches in one step (never animated: animating width reflows the
           // stage every frame). The scrolling body below carries the containment;
           // the frame itself must not, or the Collapse tab loses its z-order over the stage.
-          className={cx("relative flex flex-col", wide ? "w-[560px]" : mid || sidePanel === "image" || sidePanel === "crop" || sidePanel === "chart" || sidePanel === "animate" || sidePanel === "transition" || sidePanel === "table" || sidePanel === "form" ? "w-[340px]" : "w-[300px]")}
+          className={cx("relative flex flex-col", wide ? "w-[560px]" : mid || sidePanel === "image" || sidePanel === "crop" || sidePanel === "chart" || sidePanel === "animate" || sidePanel === "transition" || sidePanel === "table" || sidePanel === "form" || sidePanel === "layers" ? "w-[340px]" : "w-[300px]")}
         >
           <DrawerContent>
           <div className="flex h-12 shrink-0 items-center gap-2 px-4">
@@ -218,6 +219,8 @@ export function LeftRail() {
               <TableDesignPanel />
             ) : sidePanel === "form" ? (
               <FormPanel />
+            ) : sidePanel === "layers" ? (
+              <LayersPanel />
             ) : (
               <PanelBody tab={railTab} />
             )}

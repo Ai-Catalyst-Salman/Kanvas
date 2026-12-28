@@ -56,25 +56,95 @@ function scaleGuide(g: RulerGuide, s: number, ox: number, oy: number): RulerGuid
   return { ...g, pos: r2((g.axis === "x" ? ox : oy) + g.pos * s) };
 }
 
+/** Scale a page's content from (ow, oh) to (nw, nh): uniform by min ratio, centred. */
+function scalePageContent(p: Page, ow: number, oh: number, nw: number, nh: number): Page {
+  const s = Math.min(nw / ow, nh / oh);
+  const ox = (nw - ow * s) / 2;
+  const oy = (nh - oh * s) / 2;
+  return {
+    ...p,
+    elements: p.elements.map((e) => scaleElement(e, s, ox, oy)),
+    guides: (p.guides ?? []).map((g) => scaleGuide(g, s, ox, oy)),
+  };
+}
+
+/** Drop a page's own size (it then follows the document size). */
+function withoutOwnSize(p: Page): Page {
+  if (p.width === undefined && p.height === undefined) return p;
+  const { width: _w, height: _h, ...rest } = p;
+  void _w;
+  void _h;
+  return rest as Page;
+}
+
 /**
- * Magic resize: change the page size and (optionally) scale all content
- * uniformly by min(nw/ow, nh/oh), centred in the new page. Pure; the store
- * commits the result as one undo step.
+ * Magic resize (all pages): change the document size and (optionally) scale
+ * each page's content uniformly by min(nw/ow, nh/oh) from that page's own
+ * size, centred in the new page. Batch 27: pages with their own size join the
+ * new document size. Pure; the store commits the result as one undo step.
  */
 export function resizeDocument(doc: EditorDocument, width: number, height: number, scaleContent = true): EditorDocument {
   const nw = clampPage(width);
   const nh = clampPage(height);
   const { width: ow, height: oh } = doc.size;
-  if (nw === ow && nh === oh) return doc;
+  const anyOwn = doc.pages.some((p) => p.width !== undefined || p.height !== undefined);
+  if (nw === ow && nh === oh && !anyOwn) return doc;
   const size = { width: nw, height: nh };
-  if (!scaleContent) return { ...doc, size };
-  const s = Math.min(nw / ow, nh / oh);
-  const ox = (nw - ow * s) / 2;
-  const oy = (nh - oh * s) / 2;
-  const pages: Page[] = doc.pages.map((p) => ({
-    ...p,
-    elements: p.elements.map((e) => scaleElement(e, s, ox, oy)),
-    guides: (p.guides ?? []).map((g) => scaleGuide(g, s, ox, oy)),
-  }));
+  const pages: Page[] = doc.pages.map((p) => {
+    const pw = p.width ?? ow;
+    const ph = p.height ?? oh;
+    const base = withoutOwnSize(p);
+    return scaleContent && (pw !== nw || ph !== nh) ? scalePageContent(base, pw, ph, nw, nh) : base;
+  });
   return { ...doc, size, pages };
 }
+
+/**
+ * Batch 27: resize one page only. The page keeps its own width / height (or
+ * drops them when the new size equals the document size). Pure.
+ */
+export function resizePageInDocument(doc: EditorDocument, pageId: string, width: number, height: number, scaleContent = true): EditorDocument {
+  const idx = doc.pages.findIndex((p) => p.id === pageId);
+  if (idx < 0) return doc;
+  const nw = clampPage(width);
+  const nh = clampPage(height);
+  const page = doc.pages[idx];
+  const pw = page.width ?? doc.size.width;
+  const ph = page.height ?? doc.size.height;
+  if (pw === nw && ph === nh) return doc;
+  let next = withoutOwnSize(page);
+  if (nw !== doc.size.width || nh !== doc.size.height) next = { ...next, width: nw, height: nh };
+  if (scaleContent) next = scalePageContent(next, pw, ph, nw, nh);
+  const pages = [...doc.pages];
+  pages[idx] = next;
+  return { ...doc, pages };
+}
+
+/**
+ * Batch 27: a page with its own size, fitted (uniform scale, centred) into the
+ * document size, for formats with one frame size per file (PPTX slides, GIF frames).
+ * Pages without their own size are returned unchanged.
+ */
+export function fitPageToDocument(doc: Pick<EditorDocument, "size">, page: Page): Page {
+  if (page.width === undefined && page.height === undefined) return page;
+  const pw = page.width ?? doc.size.width;
+  const ph = page.height ?? doc.size.height;
+  const base = withoutOwnSize(page);
+  return pw === doc.size.width && ph === doc.size.height ? base : scalePageContent(base, pw, ph, doc.size.width, doc.size.height);
+}
+
+/** Batch 27: a copy of the document without hidden layers (every export starts from this). */
+export function withoutHiddenLayers(doc: EditorDocument): EditorDocument {
+  if (!doc.pages.some((p) => p.elements.some((e) => e.visible === false))) return doc;
+  return { ...doc, pages: doc.pages.map((p) => (p.elements.some((e) => e.visible === false) ? { ...p, elements: p.elements.filter((e) => e.visible !== false) } : p)) };
+}
+
+/** Batch 27: preset sizes offered by the page strip's "Add page with custom size" (▾) menu. */
+export const NEW_PAGE_PRESETS = [
+  { id: "presentation", label: "Presentation 16:9", width: 1920, height: 1080 },
+  { id: "instagram-post", label: "Instagram Post", width: 1080, height: 1080 },
+  { id: "story", label: "Story / Reel", width: 1080, height: 1920 },
+  { id: "a4-portrait", label: "A4 Portrait", width: 794, height: 1123 },
+  { id: "poster", label: "Poster", width: 1414, height: 2000 },
+  { id: "flyer", label: "Flyer", width: 1080, height: 1350 },
+] as const;

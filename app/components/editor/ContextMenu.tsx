@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useEditor, getActivePage } from "@/store/editor";
 import { useApp, showToast } from "@/store/app";
-import type { EditorElement, ImageElement } from "@/lib/schema";
+import { getPageSize, type EditorElement, type ImageElement } from "@/lib/schema";
 import { CLIPBOARD_TEXT_PREFIX } from "@/lib/io";
 import { renderElementToCanvas, renderSelectionToCanvas } from "@/lib/render";
 import { exportFilename } from "@/lib/security";
@@ -100,7 +100,7 @@ export async function runContextAction(id: CtxActionId, openDialog: (d: DialogKi
       useEditor.getState().setAnimateTab("element");
       return;
     case "asBackground":
-      if (one?.type === "image") s.editPage(pageId, (p) => imageAsBackground(p, one.id, s.doc.size));
+      if (one?.type === "image") s.editPage(pageId, (p) => imageAsBackground(p, one.id, getPageSize(s.doc, p)));
       return;
     case "applyColours": {
       if (one?.type !== "image") return;

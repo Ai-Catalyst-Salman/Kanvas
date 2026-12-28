@@ -39,6 +39,7 @@ import { FrameToolbar, ImageToolbar, PositionControl, TransparencyControl } from
 import { LineToolbar, ShapeToolbar } from "./ShapeToolbar";
 import { ChartToolbar, GridToolbar, TableToolbar } from "./DataToolbars";
 import { AnimateButton, CommentButton, CopyStyleButton, ShadowsButton } from "./ProButtons";
+import { LayersButton } from "./panels/LayersPanel";
 
 function NumberField({ label, short, value, min, max, step = 1, onChange, suffix }: { label: string; short?: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; suffix?: string }) {
   return (
@@ -113,6 +114,7 @@ export function ContextToolbar() {
         <PositionControl />
         <ShadowsButton />
         <AnimateButton />
+        <LayersButton />
         <IconButton label={locked ? "Unlock" : "Lock"} active={locked} onClick={() => update({ locked: !locked })}>
           {locked ? <Lock size={16} /> : <Unlock size={16} />}
         </IconButton>
@@ -135,6 +137,7 @@ export function ContextToolbar() {
         <ShadowsButton />
         <CopyStyleButton />
         <AnimateButton />
+        <LayersButton />
         <IconButton label={locked ? "Unlock" : "Lock"} active={locked} onClick={() => update({ locked: !locked })}>
           {locked ? <Lock size={16} /> : <Unlock size={16} />}
         </IconButton>
@@ -165,6 +168,7 @@ export function ContextToolbar() {
             </IconButton>
           </>
         )}
+        <LayersButton />
         <IconButton label={locked ? "Unlock" : "Lock"} active={locked} onClick={() => update({ locked: !locked })}>
           {locked ? <Lock size={16} /> : <Unlock size={16} />}
         </IconButton>
@@ -238,6 +242,7 @@ export function ContextToolbar() {
       <IconButton label="Bring to front" onClick={() => s().reorderSelected("front")}><BringToFront size={16} /></IconButton>
       <IconButton label="Send to back" onClick={() => s().reorderSelected("back")}><SendToBack size={16} /></IconButton>
       <Divider />
+      <LayersButton />
       <IconButton label={locked ? "Unlock" : "Lock"} active={locked} onClick={() => update({ locked: !locked })}>
         {locked ? <Lock size={16} /> : <Unlock size={16} />}
       </IconButton>

@@ -3,7 +3,7 @@
 import { isPixabayUrl, resolvePixabayUrls } from "@/lib/pixabay";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useActivePage, useEditor, getActivePage } from "@/store/editor";
+import { useActivePage, useEditor, getActivePage, getActivePageSize, useActivePageSize } from "@/store/editor";
 import { openElementMenu } from "./ContextMenu";
 import { PageView } from "./PageView";
 import { SelectionOverlay } from "./SelectionOverlay";
@@ -93,7 +93,8 @@ function svgImagePayload(markup: string, aspect = 1, name?: string): Extract<Ins
  * and auto-height measure use the real metrics.
  */
 export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: number, opts: { drop?: boolean } = {}): Promise<void> {
-  const { doc, addElement, addElements } = useEditor.getState();
+  const { addElement, addElements } = useEditor.getState();
+  const pageSize = getActivePageSize();
   switch (payload.kind) {
     case "shape": {
       // Batch 16: drop payloads can come from another tab (cross-origin drag data): `props` may not
@@ -139,31 +140,31 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
     case "table": {
       const preset = TABLE_PRESETS.find((p) => p.id === payload.preset);
       if (preset) {
-        addElement(createTable(preset, cx, cy, doc.size.width, doc.size.height));
+        addElement(createTable(preset, cx, cy, pageSize.width, pageSize.height));
         return;
       }
       // Batch 10: the rich table catalogue (lazy chunk; usually already loaded by the panel).
       const mp = await loadModulePresets();
       const rich = mp.richTable(payload.preset);
-      if (rich) useEditor.getState().addElement(mp.createRichTable(rich, cx, cy, doc.size.width, doc.size.height));
+      if (rich) useEditor.getState().addElement(mp.createRichTable(rich, cx, cy, pageSize.width, pageSize.height));
       return;
     }
     case "sheet": {
       const mp = await loadModulePresets();
       const p = mp.sheetPreset(payload.preset);
-      if (p) useEditor.getState().addElement(mp.createSheet(p, cx, cy, doc.size.width, doc.size.height));
+      if (p) useEditor.getState().addElement(mp.createSheet(p, cx, cy, pageSize.width, pageSize.height));
       return;
     }
     case "form": {
       const mp = await loadModulePresets();
       const p = mp.formPreset(payload.preset);
-      if (p) useEditor.getState().addElement(mp.createForm(p, cx, cy, doc.size.width, doc.size.height));
+      if (p) useEditor.getState().addElement(mp.createForm(p, cx, cy, pageSize.width, pageSize.height));
       return;
     }
     case "grid": {
       // A new grid fills the page, as observed (parity §2). Batch 11: lazy layout pack as fallback.
       const layout = gridLayout(payload.layout) ?? (await gridLayoutsPack.load().catch(() => null))?.packGridLayout(payload.layout);
-      if (layout) addElement(createGrid(layout, { x: 0, y: 0, width: doc.size.width, height: doc.size.height }));
+      if (layout) addElement(createGrid(layout, { x: 0, y: 0, width: pageSize.width, height: pageSize.height }));
       return;
     }
     case "chart": {
@@ -206,7 +207,7 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
         useEditor.getState().select([frame.id]);
         return;
       }
-      const img = createImage(payload.src, payload.width, payload.height, cx, cy, doc.size.width, doc.size.height);
+      const img = createImage(payload.src, payload.width, payload.height, cx, cy, pageSize.width, pageSize.height);
       addElement({ ...img, ...(payload.name ? { name: payload.name.slice(0, 200) } : {}), ...(credit ? { credit } : {}) });
       return;
     }
@@ -235,7 +236,7 @@ export async function insertPayloadAt(payload: InsertPayload, cx: number, cy: nu
 
 export function Stage() {
   const page = useActivePage();
-  const size = useEditor((s) => s.doc.size);
+  const size = useActivePageSize();
   const zoom = useEditor((s) => s.zoom);
   const editingId = useEditor((s) => s.editingId);
   const drawing = useEditor((s) => s.drawing);
@@ -261,7 +262,7 @@ export function Stage() {
   const fit = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const { width, height } = useEditor.getState().doc.size;
+    const { width, height } = getActivePageSize();
     const z = Math.min((el.clientWidth - PAD * 2) / width, (el.clientHeight - PAD * 2) / height);
     useEditor.getState().setZoom(Math.max(0.05, Math.floor(z * 100) / 100));
   }, []);
@@ -347,7 +348,7 @@ export function Stage() {
       const el = scrollRef.current;
       if (!el || !pageRef.current) return null;
       const r = el.getBoundingClientRect();
-      const { width, height } = useEditor.getState().doc.size;
+      const { width, height } = getActivePageSize();
       const [x, y] = toPage(r.left + r.width / 2, r.top + r.height / 2);
       return [Math.min(width, Math.max(0, x)), Math.min(height, Math.max(0, y))];
     };
@@ -402,6 +403,7 @@ export function Stage() {
         setMarquee(box);
         const hits = getActivePage()
           .elements.filter((el) => {
+            if (el.visible === false) return false; // Batch 27: hidden layers are not selectable on the canvas
             const b = aabb(el);
             return b.minX < box.maxX && b.maxX > box.minX && b.minY < box.maxY && b.maxY > box.minY;
           })
@@ -470,8 +472,8 @@ export function Stage() {
     if (!moving.length) return;
     const starts = new Map(moving.map((el) => [el.id, { x: el.x, y: el.y }]));
     const startBox = unionAABB(moving.map(aabb))!;
-    const targets = pageNow.elements.filter((el) => !selIds.has(el.id)).map(aabb);
-    const { width, height } = useEditor.getState().doc.size;
+    const targets = pageNow.elements.filter((el) => !selIds.has(el.id) && el.visible !== false).map(aabb);
+    const { width, height } = getActivePageSize();
     const rulerGuides = useEditor.getState().view.rulers ? (pageNow.guides ?? []) : [];
     const extra = { x: rulerGuides.filter((g) => g.axis === "x").map((g) => g.pos), y: rulerGuides.filter((g) => g.axis === "y").map((g) => g.pos) };
     let started = false;

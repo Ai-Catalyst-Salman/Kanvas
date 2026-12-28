@@ -3457,6 +3457,18 @@
           "typecheck 0; eslint 0/0; vitest 1082 (batch10 3D flake alone 42/42); build: 0 served maps, 0 secrets, 0 nodemailer / AUTH_SESSION_SECRET / aes-256-gcm in client chunks; JS / 580.0, /login 573.3, /view 571.2 KB",
           "live 12/12 (fake Google, 127.0.0.1:3101); jitter 261 STABLE, CLS 0; smoke 612/612 (607 + B26-1..5); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
         ]
+    },
+    "B27-CUSTOM-SIZE-PER-PAGE-UNIFIED-SEARCH-LAYERS": {
+        "title": "Batch 27: px=16 fix + one DimensionInput (free typing, commit on blur / Enter, units, aspect lock) on Home, Resize, New page and Inspector W / H; true per-page sizes (optional page.width / height, getPageSize) across stage, thumbnails, grid, /view, present and every export; split + | ▾ New page menu (6 presets + Custom); unified Elements search (all categories, ≤ 6 per section, See all, 280 ms debounced + aborted stock); Layers manager from the selection toolbar (tabs, arrange, drag reorder, rename, lock / hide / duplicate / delete, undo); Popover panels kept inside the viewport",
+        "completed": "2026-12-28",
+        "spec": "specs/parity/batch27-custom-size-search-layers.md",
+        "verification": [
+            "root cause: ResizePopover clamped to MIN_PAGE 16 inside onChange; every dimension field now keeps a draft and clamps only on commit",
+            "new: components/ui/DimensionInput.tsx, components/editor/NewPageMenu.tsx, components/editor/panels/LayersPanel.tsx, lib/elementsSearch.ts, lib/layers.ts, tests/batch27-custom-size-search-layers.test.ts (17 tests; 4 mutants caught: clamp in onChange, getPageSize ignoring the page, single-section search, locked delete guard)",
+            "modified: lib/{schema,resize,units,export}.ts, store/editor.ts, hooks/useShortcuts.ts, components/editor/{ResizePopover,PageStrip,Stage,PageView,GridView,SlidePlayer,PresentMode,PresenterView,CanvasOverlays,AddGuidesDialog,CropOverlay,ContextMenu,ContextToolbar,ImageToolbar,LeftRail,imageActions,ui}.tsx|ts, components/editor/drive/driveRuntime.ts, components/editor/panels/{ElementsPanel,DataElements,StockMedia,insert}, components/viewer/{Viewer,CinemaPresent}.tsx, components/home/HomeDashboard.tsx, scripts/smoke.mjs (N6 6-tile cap, B27-1..7)",
+            "typecheck 0; eslint 0/0; vitest 1098/1099 (batch10 3D flake alone 42/42); build: 0 served maps, 0 secrets in client chunks; JS / 580.0, /login 573.3, /view 571.2 KB (unchanged); package.json untouched",
+            "live 9/9 (fake Google, 127.0.0.1:3101); jitter 261 STABLE, CLS 0 (one earlier run: 0.003 once on the Templates switch, clean on rerun); smoke 619/619 (612 + B27-1..7; one earlier run hit the known B19-7 Back race and a transient fonts.googleapis.com connection close, clean on rerun); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+        ]
     }
   }
 }

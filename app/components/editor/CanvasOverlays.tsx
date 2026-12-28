@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { MessageSquare } from "lucide-react";
-import { useActivePage, useEditor } from "@/store/editor";
+import { getActivePageSize, useActivePage, useEditor } from "@/store/editor";
 import type { RulerGuide } from "@/lib/schema";
 import { aabb } from "@/lib/geometry";
 import { rulerLabel, rulerStep, UNITS, type Unit } from "@/lib/units";
@@ -23,7 +23,7 @@ export function startGuideDrag(e: React.PointerEvent, axis: "x" | "y", toPage: T
   e.preventDefault();
   e.stopPropagation();
   const st = useEditor.getState;
-  const { width, height } = st().doc.size;
+  const { width, height } = getActivePageSize();
   const extent = axis === "x" ? width : height;
   const target = e.currentTarget as HTMLElement;
   target.setPointerCapture(e.pointerId);

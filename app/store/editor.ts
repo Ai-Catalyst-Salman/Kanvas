@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { temporal } from "zundo";
 import { useStore } from "zustand";
-import type { EditorDocument, EditorElement, Page } from "@/lib/schema";
+import { getPageSize, type EditorDocument, type EditorElement, type Page } from "@/lib/schema";
 import { clonePage, cloneElement, createDocument, createPage } from "@/lib/factory";
 import type { Guide } from "@/lib/geometry";
 import { DEFAULT_BRUSHES, type Brush, type BrushSettings } from "@/lib/draw";
@@ -11,7 +11,7 @@ import type { Rect } from "@/lib/imageFilters";
 import type { MediaAsset } from "@/lib/media";
 import type { RulerGuide } from "@/lib/schema";
 import type { Unit } from "@/lib/units";
-import { resizeDocument } from "@/lib/resize";
+import { resizeDocument, resizePageInDocument } from "@/lib/resize";
 import { extractStyle, stylePatch, type CopiedStyle } from "@/lib/copyStyle";
 import { DEFAULT_TIMER_MS, type TimerState } from "@/lib/presenter";
 import { CUSTOM_FONTS_MAX } from "@/lib/schema";
@@ -36,7 +36,8 @@ export type SaveState = "saved" | "saving" | "error";
 /** Contextual panels that take over the drawer slot (parity spec §0, batch 3 §2-3). */
 /** Batch 4C adds "animate" (element / page animations) and "transition" (page transitions). */
 /** Batch 10: "table" = Table / Sheet design, "form" = form builder. */
-export type SidePanel = "effects" | "font" | "image" | "crop" | "notes" | "shadow" | "chart" | "animate" | "transition" | "table" | "form" | null;
+/** Batch 27: "layers" = the Layers manager opened from the selection toolbar. */
+export type SidePanel = "effects" | "font" | "image" | "crop" | "notes" | "shadow" | "chart" | "animate" | "transition" | "table" | "form" | "layers" | null;
 
 /** Batch 4B: table cell selection / editing and grid slot selection (UI only). */
 export interface CellSel {
@@ -157,6 +158,18 @@ export interface EditorState {
   setPageSize: (width: number, height: number) => void;
   /** Magic resize: page size + optional uniform content scaling, one history step. */
   resizeDesign: (width: number, height: number, scaleContent: boolean) => void;
+  /** Batch 27: resize one page only (it keeps its own size); one undo step. */
+  resizePage: (pageId: string, width: number, height: number, scaleContent: boolean) => void;
+  /** Batch 27: add a blank page of a given size after a page (or the active page) and switch to it. */
+  addPageWithSize: (width: number, height: number, afterId?: string) => void;
+  /** Batch 27 Layers: move the element at stack index `from` to `to` (0 = bottom), active page. */
+  reorderLayer: (fromIndex: number, toIndex: number) => void;
+  arrangeLayer: (id: string, dir: "forward" | "backward" | "front" | "back") => void;
+  toggleLayerVisibility: (id: string) => void;
+  toggleLayerLock: (id: string) => void;
+  renameLayer: (id: string, name: string) => void;
+  duplicateElement: (id: string) => void;
+  deleteElement: (id: string) => void;
   /** Replace one page through a pure mapper as one history step (comments, guides). */
   editPage: (pageId: string, fn: (p: Page) => Page, opts?: { silent?: boolean }) => void;
   /** Replace every page through a pure mapper as one history step (apply to all pages). */
@@ -325,6 +338,24 @@ export const useEditor = create<EditorState>()(
           const next = resizeDocument(get().doc, width, height, scaleContent);
           if (next !== get().doc) set({ doc: touch(next), crop: null, panId: null });
         },
+        resizePage: (pageId, width, height, scaleContent) => {
+          const next = resizePageInDocument(get().doc, pageId, width, height, scaleContent);
+          if (next !== get().doc) set({ doc: touch(next), crop: null, panId: null });
+        },
+        addPageWithSize: (width, height, afterId) => {
+          const { doc } = get();
+          const w = Math.round(width);
+          const h = Math.round(height);
+          const own = w !== doc.size.width || h !== doc.size.height;
+          const page = createPage(own ? { width: w, height: h } : {});
+          set((s) => {
+            const after = afterId ?? s.activePageId;
+            const idx = s.doc.pages.findIndex((p) => p.id === after);
+            const pages = [...s.doc.pages];
+            pages.splice((idx < 0 ? pages.length - 1 : idx) + 1, 0, page);
+            return { doc: touch({ ...s.doc, pages }), activePageId: page.id, selectedIds: [], editingId: null };
+          });
+        },
         editPage: (pageId, fn, opts) => mapPage(pageId, fn, opts?.silent),
         editPages: (fn, opts) => {
           const run = () => set((s) => ({ doc: touch({ ...s.doc, pages: s.doc.pages.map((p, i, all) => fn(p, i, all)) }) }));
@@ -444,9 +475,66 @@ export const useEditor = create<EditorState>()(
             return { ...p, elements: els };
           });
         },
+        reorderLayer: (fromIndex, toIndex) => {
+          const page = activePage();
+          const n = page.elements.length;
+          if (fromIndex < 0 || fromIndex >= n) return;
+          const to = Math.max(0, Math.min(n - 1, toIndex));
+          if (to === fromIndex) return;
+          mapPage(page.id, (p) => {
+            const els = [...p.elements];
+            const [el] = els.splice(fromIndex, 1);
+            els.splice(to, 0, el);
+            return { ...p, elements: els };
+          });
+        },
+        arrangeLayer: (id, dir) => {
+          const page = activePage();
+          const i = page.elements.findIndex((e) => e.id === id);
+          if (i < 0) return;
+          const last = page.elements.length - 1;
+          const to = dir === "front" ? last : dir === "back" ? 0 : dir === "forward" ? i + 1 : i - 1;
+          get().reorderLayer(i, to);
+        },
+        toggleLayerVisibility: (id) => {
+          const el = activePage().elements.find((e) => e.id === id);
+          if (!el) return;
+          const hide = el.visible !== false;
+          get().updateElements([id], hide ? { visible: false } : { visible: undefined });
+          // A hidden layer cannot stay selected or in text editing on the canvas.
+          if (hide) set((s) => ({ selectedIds: s.selectedIds.filter((x) => x !== id), editingId: s.editingId === id ? null : s.editingId }));
+        },
+        toggleLayerLock: (id) => {
+          const el = activePage().elements.find((e) => e.id === id);
+          if (!el) return;
+          get().updateElements([id], { locked: !el.locked });
+          if (!el.locked && get().editingId === id) set({ editingId: null });
+        },
+        renameLayer: (id, name) => {
+          const el = activePage().elements.find((e) => e.id === id);
+          const next = name.trim().slice(0, 200);
+          if (!el || (el.name ?? "") === next) return;
+          get().updateElements([id], { name: next || undefined });
+        },
+        duplicateElement: (id) => {
+          const el = activePage().elements.find((e) => e.id === id);
+          if (!el) return;
+          const copy = { ...cloneElement(el, 24, 24), locked: false };
+          const page = activePage();
+          // The copy sits directly above its source in the stack.
+          mapPage(page.id, (p) => {
+            const els = [...p.elements];
+            els.splice(els.findIndex((e) => e.id === id) + 1, 0, copy);
+            return { ...p, elements: els };
+          });
+          set({ selectedIds: [copy.id], editingId: null });
+        },
+        deleteElement: (id) => get().deleteElements([id]),
 
         addPage: (afterId) => {
-          const page = createPage();
+          // Batch 27: "+" adds a page the size of the page it follows (custom-sized pages included).
+          const src = get().doc.pages.find((p) => p.id === afterId) ?? get().doc.pages[get().doc.pages.length - 1];
+          const page = createPage(src?.width !== undefined && src?.height !== undefined ? { width: src.width, height: src.height } : {});
           set((s) => {
             const idx = afterId ? s.doc.pages.findIndex((p) => p.id === afterId) : s.doc.pages.length - 1;
             const pages = [...s.doc.pages];
@@ -690,4 +778,17 @@ export function getSelectedElements(): EditorElement[] {
   const s = useEditor.getState();
   const ids = new Set(s.selectedIds);
   return getActivePage().elements.filter((e) => ids.has(e.id));
+}
+
+/** Batch 27: the active page's size (its own width / height, else the document size). */
+export function getActivePageSize(): { width: number; height: number } {
+  const s = useEditor.getState();
+  return getPageSize(s.doc, getActivePage());
+}
+
+/** Batch 27: subscribe to the active page's size (two primitive selectors: no new object per render). */
+export function useActivePageSize(): { width: number; height: number } {
+  const width = useEditor((s) => (s.doc.pages.find((p) => p.id === s.activePageId) ?? s.doc.pages[0]).width ?? s.doc.size.width);
+  const height = useEditor((s) => (s.doc.pages.find((p) => p.id === s.activePageId) ?? s.doc.pages[0]).height ?? s.doc.size.height);
+  return { width, height };
 }

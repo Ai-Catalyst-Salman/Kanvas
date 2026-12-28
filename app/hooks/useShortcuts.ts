@@ -165,7 +165,7 @@ export function useShortcuts() {
       }
       if (mod && key === "a") {
         e.preventDefault();
-        s.select(getActivePage().elements.map((el) => el.id));
+        s.select(getActivePage().elements.filter((el) => el.visible !== false).map((el) => el.id)); // Batch 27: hidden layers stay unselected
         return;
       }
       if (mod && (e.key === "]" || e.key === "[")) {

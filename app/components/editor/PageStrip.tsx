@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { ArrowRightLeft, Copy, Plus, Trash2 } from "lucide-react";
 import { useEditor } from "@/store/editor";
+import { getPageSize } from "@/lib/schema";
 import { ScaledPage } from "./PageView";
+import { NewPageMenuButton } from "./NewPageMenu";
 import { cx } from "./ui";
 
 const THUMB_H = 72;
@@ -37,10 +39,16 @@ function TransitionMarker({ pageId, n, set, open }: { pageId: string; n: number;
 export function PageStrip() {
   const pages = useEditor((s) => s.doc.pages);
   const size = useEditor((s) => s.doc.size);
+  const activeSize = useEditor((s) => getPageSize(s.doc, s.doc.pages.find((p) => p.id === s.activePageId)).width / getPageSize(s.doc, s.doc.pages.find((p) => p.id === s.activePageId)).height);
   const activePageId = useEditor((s) => s.activePageId);
   const editingTransition = useEditor((s) => (s.sidePanel === "transition" ? s.transitionPageId : null));
   const [dropIndex, setDropIndex] = useState<number | null>(null);
-  const thumbW = Math.round((THUMB_H * size.width) / size.height);
+  // Batch 27: every thumbnail keeps its own page proportions (pages can have their own size).
+  const thumbOf = (p: { width?: number; height?: number }) => {
+    const ps = getPageSize({ size }, p);
+    return Math.round((THUMB_H * ps.width) / ps.height);
+  };
+  const addW = Math.max(28, Math.min(160, Math.round(THUMB_H * activeSize)));
 
   return (
     <nav aria-label="Page" className="shrink-0 border-t border-neutral-200 bg-white">
@@ -84,7 +92,7 @@ export function PageStrip() {
                   p.id === activePageId ? "border-violet-600" : "border-transparent ring-1 ring-neutral-200 hover:ring-neutral-400",
                 )}
               >
-                <ScaledPage page={p} width={size.width} height={size.height} boxWidth={thumbW} />
+                <ScaledPage page={p} width={getPageSize({ size }, p).width} height={getPageSize({ size }, p).height} boxWidth={thumbOf(p)} />
               </button>
               <span className="absolute bottom-1 left-1.5 rounded bg-black/55 px-1 text-[10px] text-white">{i + 1}</span>
               <div className="absolute right-1 top-1 hidden gap-0.5 group-focus-within:flex group-hover:flex">
@@ -101,16 +109,20 @@ export function PageStrip() {
             </li>
           ))}
         </ol>
-        <button
-          type="button"
-          aria-label="Add page"
-          title="Add page"
-          onClick={() => useEditor.getState().addPage(activePageId)}
-          className="flex shrink-0 items-center justify-center rounded-md border-2 border-dashed border-neutral-300 text-neutral-500 hover:border-violet-500 hover:text-violet-600"
-          style={{ width: thumbW, height: THUMB_H + 4 }}
-        >
-          <Plus size={20} />
-        </button>
+        {/* Batch 27: split button. "+" adds a page the size of the active page; "▾" picks a preset or custom size. */}
+        <div role="group" aria-label="New page" className="flex shrink-0 items-stretch">
+          <button
+            type="button"
+            aria-label="Add page"
+            title="Add page (same size)"
+            onClick={() => useEditor.getState().addPage(activePageId)}
+            className="flex shrink-0 items-center justify-center rounded-l-md border-2 border-dashed border-neutral-300 text-neutral-500 hover:border-violet-500 hover:text-violet-600"
+            style={{ width: addW, height: THUMB_H + 4 }}
+          >
+            <Plus size={20} />
+          </button>
+          <NewPageMenuButton height={THUMB_H + 4} />
+        </div>
       </div>
     </nav>
   );

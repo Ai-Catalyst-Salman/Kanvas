@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronDown, Lock, LockOpen } from "lucide-react";
-import { useEditor } from "@/store/editor";
-import { RESIZE_PRESETS, clampPage, orientationOf, withOrientation, type Orientation } from "@/lib/resize";
-import { UNITS, formatUnit, toPx, type Unit } from "@/lib/units";
+import { ArrowLeft, ChevronDown } from "lucide-react";
+import { useActivePageSize, useEditor } from "@/store/editor";
+import { MAX_PAGE, MIN_PAGE, RESIZE_PRESETS, orientationOf, withOrientation, type Orientation } from "@/lib/resize";
+import type { Unit } from "@/lib/units";
+import { SizeFields } from "@/components/ui/DimensionInput";
 import { cx } from "./ui";
 
 /**
@@ -44,51 +45,43 @@ export function ResizePopover() {
 }
 
 function ResizePanel({ onDone }: { onDone: () => void }) {
-  const size = useEditor((s) => s.doc.size);
+  const docSize = useEditor((s) => s.doc.size);
+  const pageCount = useEditor((s) => s.doc.pages.length);
+  const pageSize = useActivePageSize();
   const [query, setQuery] = useState("");
   const [custom, setCustom] = useState(false);
-  const [w, setW] = useState<number>(size.width);
-  const [h, setH] = useState<number>(size.height);
+  // Batch 27: resize every page (the document size) or the current page only.
+  const [scope, setScope] = useState<"all" | "page">("all");
+  const size = scope === "page" ? pageSize : docSize;
+  const [w, setW] = useState<number>(pageSize.width);
+  const [h, setH] = useState<number>(pageSize.height);
   const [unit, setUnit] = useState<Unit>("px");
-  const [locked, setLocked] = useState(false);
   const [scale, setScale] = useState(true);
   const q = query.trim().toLowerCase();
   const presets = RESIZE_PRESETS.filter((p) => !q || p.label.toLowerCase().includes(q) || `${p.width}x${p.height}`.includes(q.replace("×", "x")));
   const orientation = orientationOf(w, h);
 
   const apply = (width: number, height: number) => {
-    useEditor.getState().resizeDesign(width, height, scale);
+    const st = useEditor.getState();
+    if (scope === "page") st.resizePage(st.activePageId, width, height, scale);
+    else st.resizeDesign(width, height, scale);
     onDone();
   };
-  const setWidthPx = (px: number) => {
-    const nw = clampPage(px);
-    if (locked && w > 0) setH(clampPage((nw * h) / w));
-    setW(nw);
-  };
-  const setHeightPx = (px: number) => {
-    const nh = clampPage(px);
-    if (locked && h > 0) setW(clampPage((nh * w) / h));
-    setH(nh);
-  };
-  const field = (label: "Width" | "Height", px: number, set: (px: number) => void) => (
-    <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-neutral-600">
-      {label}
-      <input
-        type="number"
-        role="spinbutton"
-        aria-label={label}
-        min={formatUnit(16, unit)}
-        max={formatUnit(10000, unit)}
-        step={unit === "px" ? 1 : 0.01}
-        value={formatUnit(px, unit)}
-        onChange={(e) => {
-          const v = Number(e.target.value);
-          if (Number.isFinite(v) && v > 0) set(toPx(v, unit));
-        }}
-        onKeyDown={(e) => e.stopPropagation()}
-        className="h-9 w-full rounded-md border border-neutral-300 px-2 text-sm text-neutral-900 outline-none focus:border-violet-500"
-      />
-    </label>
+  // Batch 27: values are committed by DimensionInput on blur / Enter only (never clamped while typing).
+  const fields = (
+    <SizeFields
+      width={w}
+      height={h}
+      onChange={(n) => {
+        setW(n.width);
+        setH(n.height);
+      }}
+      unit={unit}
+      onUnit={setUnit}
+      min={MIN_PAGE}
+      max={MAX_PAGE}
+      role="spinbutton"
+    />
   );
 
   return (
@@ -113,36 +106,7 @@ function ResizePanel({ onDone }: { onDone: () => void }) {
             </button>
             <h3 className="text-sm font-semibold">Custom size</h3>
           </div>
-          <div className="flex items-end gap-2">
-            {field("Width", w, setWidthPx)}
-            {field("Height", h, setHeightPx)}
-            <label className="flex flex-col gap-1 text-xs text-neutral-600">
-              Units
-              <select
-                aria-label="Units"
-                title="Changing the unit converts the values"
-                value={unit}
-                onChange={(e) => setUnit(e.target.value as Unit)}
-                className="h-9 rounded-md border border-neutral-300 px-1 text-sm text-neutral-900"
-              >
-                {UNITS.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              aria-label="Lock the aspect ratio"
-              aria-pressed={locked}
-              title="Lock the aspect ratio"
-              onClick={() => setLocked((l) => !l)}
-              className={cx("mb-0.5 flex h-8 w-8 items-center justify-center rounded-md", locked ? "bg-violet-100 text-violet-700" : "text-neutral-600 hover:bg-neutral-100")}
-            >
-              {locked ? <Lock size={15} /> : <LockOpen size={15} />}
-            </button>
-          </div>
+          {fields}
           <div role="group" aria-label="Orientation" className="flex gap-1.5 rounded-lg bg-neutral-100 p-1">
             {(["square", "portrait", "landscape"] as Orientation[]).map((o) => (
               <button
@@ -191,6 +155,27 @@ function ResizePanel({ onDone }: { onDone: () => void }) {
         </ul>
       )}
       <div className="mt-3 space-y-2 border-t border-neutral-200 pt-3">
+        {pageCount > 1 && (
+          <div role="radiogroup" aria-label="Apply resize to" className="flex gap-1.5 rounded-lg bg-neutral-100 p-1">
+            {(
+              [
+                ["all", "All pages"],
+                ["page", "Current page only"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={scope === id}
+                onClick={() => setScope(id)}
+                className={cx("flex-1 rounded-md py-1.5 text-xs", scope === id ? "bg-white font-medium text-violet-800 shadow-sm" : "text-neutral-600 hover:bg-white/70")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={scale} onChange={(e) => setScale(e.target.checked)} className="accent-violet-600" />
           Scale content to fit
@@ -198,7 +183,6 @@ function ResizePanel({ onDone }: { onDone: () => void }) {
         {custom && (
           <button
             type="button"
-            disabled={w === size.width && h === size.height}
             onClick={() => apply(w, h)}
             className="h-9 w-full rounded-lg bg-violet-600 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40"
           >

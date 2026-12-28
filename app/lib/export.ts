@@ -1,6 +1,7 @@
 "use client";
 
-import type { EditorDocument } from "./schema";
+import { getPageSize, type EditorDocument } from "./schema";
+import { fitPageToDocument, withoutHiddenLayers } from "./resize";
 import { reduceColors, type PngQuality } from "./imageQuality";
 import { safeFilename, serializeDocument } from "./io";
 import { base64FromBytes, buildPdf, buildPptx, buildZip, type EncodedPage } from "./exportFormats";
@@ -68,16 +69,22 @@ function abortIf(signal?: AbortSignal) {
 const pad2 = (n: number, total: number) => String(n).padStart(Math.max(2, String(total).length), "0");
 
 export async function exportDesign(
-  doc: EditorDocument,
+  source: EditorDocument,
   opts: ExportOptions,
   { onProgress, signal }: { onProgress?: (p: ExportProgress) => void; signal?: AbortSignal } = {},
 ): Promise<ExportResult> {
+  // Batch 27: hidden layers never export; JSON keeps them (it is the editable document).
+  const doc = opts.format === "json" ? source : withoutHiddenLayers(source);
   const base = safeFilename(doc.title);
   const pages = [...new Set(opts.pages)].filter((i) => i >= 0 && i < doc.pages.length).sort((a, b) => a - b);
   if (opts.format === "json") return { filename: `${base}.json`, blob: new Blob([serializeDocument(doc)], { type: MIME.json }) };
   if (!pages.length) throw new Error("Select at least one page.");
-  const { width, height } = doc.size;
   const total = pages.length;
+  // Batch 27: each page renders at its own size (getPageSize); PPTX / GIF have one frame size, so
+  // pages with their own size are fitted into the document size there.
+  const sizeOf = (idx: number) => getPageSize(doc, doc.pages[idx]);
+  const fitted: EditorDocument = { ...doc, pages: doc.pages.map((p) => fitPageToDocument(doc, p)) };
+  const { width, height } = doc.size;
   const progress = (done: number, label: string) => onProgress?.({ done, total, label });
 
   if (opts.format === "png" || opts.format === "jpg") {
@@ -86,7 +93,8 @@ export async function exportDesign(
     for (const [i, idx] of pages.entries()) {
       abortIf(signal);
       progress(i, `Rendering page ${i + 1} of ${total}…`);
-      const canvas = await renderPageToCanvas(doc.pages[idx], width, height, {
+      const ps = sizeOf(idx);
+      const canvas = await renderPageToCanvas(doc.pages[idx], ps.width, ps.height, {
         scale: opts.scale ?? 1,
         transparent: png && !!opts.transparent,
         matte: png ? undefined : "#ffffff",
@@ -118,7 +126,8 @@ export async function exportDesign(
     for (const [i, idx] of pages.entries()) {
       abortIf(signal);
       progress(i, `Converting page ${i + 1} of ${total} to SVG…`);
-      const { svg } = await pageToVectorSvg(doc.pages[idx], width, height, { transparent: !!opts.transparent, scale: opts.scale ?? 1 });
+      const ps = sizeOf(idx);
+      const { svg } = await pageToVectorSvg(doc.pages[idx], ps.width, ps.height, { transparent: !!opts.transparent, scale: opts.scale ?? 1 });
       files.push({ name: `${base}-${pad2(idx + 1, doc.pages.length)}.svg`, bytes: new TextEncoder().encode(svg) });
     }
     abortIf(signal);
@@ -132,7 +141,7 @@ export async function exportDesign(
 
   if (opts.format === "gif") {
     const bytes = await renderGif(
-      pages.map((i) => doc.pages[i]),
+      pages.map((i) => fitted.pages[i]),
       doc.size,
       { ...DEFAULT_GIF, ...opts.gif },
       (done, all, label) => onProgress?.({ done, total: all, label }),
@@ -147,8 +156,9 @@ export async function exportDesign(
     for (const [i, idx] of pages.entries()) {
       abortIf(signal);
       progress(i, `Rendering page ${i + 1} of ${total}…`);
-      const canvas = await renderPageToCanvas(doc.pages[idx], width, height, { scale: preset.scale, matte: "#ffffff" });
-      encoded.push({ bytes: await canvasToBytes(canvas, "image/jpeg", preset.quality), kind: "jpg", width, height });
+      const ps = sizeOf(idx);
+      const canvas = await renderPageToCanvas(doc.pages[idx], ps.width, ps.height, { scale: preset.scale, matte: "#ffffff" });
+      encoded.push({ bytes: await canvasToBytes(canvas, "image/jpeg", preset.quality), kind: "jpg", width: ps.width, height: ps.height });
     }
     abortIf(signal);
     progress(total, "Building PDF…");
@@ -160,7 +170,7 @@ export async function exportDesign(
   let done = 0;
   progress(0, `Building slide 1 of ${total}…`);
   const bytes = await buildPptx(
-    doc,
+    fitted,
     pages,
     {
       element: async (el, pad) => {

@@ -1,4 +1,4 @@
-import { getSelectedElements, useEditor } from "@/store/editor";
+import { getActivePageSize, getSelectedElements, useEditor } from "@/store/editor";
 import type { MediaAsset } from "@/lib/media";
 import { fillFrame } from "../imageActions";
 import { fillSlot } from "../dataActions";
@@ -7,7 +7,7 @@ import { insertPayloadAt, DND_MIME, type InsertPayload } from "../Stage";
 
 /** Insert at the visible centre of the page (click-to-add). */
 export function insertAtCenter(payload: InsertPayload, recent?: { key: string; label: string }) {
-  const { width, height } = useEditor.getState().doc.size;
+  const { width, height } = getActivePageSize();
   const [cx, cy] = stageApi.visibleCenter() ?? [width / 2, height / 2];
   if (recent) useEditor.getState().pushRecent({ ...recent, payload });
   return insertPayloadAt(payload, cx, cy);

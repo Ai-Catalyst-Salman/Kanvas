@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -154,6 +154,18 @@ export function Popover({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Batch 27: keep the panel inside the viewport (8 px margin). A panel past the edge let a focused field
+  // scroll the overflow-hidden app root sideways, shifting the whole editor until the popover closed.
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = panelRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const max = document.documentElement.clientWidth - 8;
+    setShift(r.right > max ? Math.max(8 - r.left, max - r.right) : r.left < 8 ? 8 - r.left : 0);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => {
@@ -176,7 +188,10 @@ export function Popover({
         aria-expanded={open}
         aria-haspopup="dialog"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setShift(0); // measured afresh at each opening
+          setOpen((o) => !o);
+        }}
         className={cx(
           "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-1.5 text-sm",
           open || active ? "bg-violet-100 text-violet-700" : "text-neutral-700 hover:bg-neutral-100",
@@ -187,8 +202,10 @@ export function Popover({
       </button>
       {open && (
         <div
+          ref={panelRef}
           role="dialog"
           aria-label={label}
+          style={shift ? { marginLeft: shift } : undefined}
           className={cx(
             "absolute top-full z-50 mt-1 rounded-xl border border-neutral-200 bg-white p-3 shadow-xl",
             panelClassName ?? "w-64",

@@ -5,6 +5,7 @@ import { GRID_LAYOUTS, gridLabel, type GridLayout } from "@/lib/grid";
 import { SectionTitle, cx } from "../ui";
 import { dragProps, insertAtCenter } from "./insert";
 import { InfoTile } from "./elements/InfoTile";
+import { SeeAll } from "./GraphicsLibrary";
 
 /** Elements › Tables, Grids and Charts sections (batch 4B parity §1–3). */
 
@@ -81,14 +82,16 @@ export function GridTile({ l, fill }: { l: GridLayout; fill?: boolean }) {
   );
 }
 
-export function TablesSection({ query, keep }: { query?: string; keep?: (key: string) => boolean } = {}) {
+export function TablesSection({ query, keep, limit, onSeeAll }: { query?: string; keep?: (key: string) => boolean; limit?: number; onSeeAll?: () => void } = {}) {
   const items = tableHits(query).filter((p) => !keep || keep(`table:${p.id}`));
   if (!items.length) return null;
+  // Batch 27: the unified search's All view shows a capped preview with "See all".
+  const shown = limit ? items.slice(0, limit) : items;
   return (
     <section aria-label="Tables">
-      <SectionTitle>Tables</SectionTitle>
+      <SectionTitle action={onSeeAll && items.length > shown.length ? <SeeAll onClick={onSeeAll} label="See all tables" /> : undefined}>Tables</SectionTitle>
       <div className="grid grid-cols-3 gap-1">
-        {items.map((p) => (
+        {shown.map((p) => (
           <TableTile key={p.id} p={p} />
         ))}
       </div>
@@ -96,14 +99,16 @@ export function TablesSection({ query, keep }: { query?: string; keep?: (key: st
   );
 }
 
-export function GridsSection({ query, keep }: { query?: string; keep?: (key: string) => boolean } = {}) {
+export function GridsSection({ query, keep, limit, onSeeAll }: { query?: string; keep?: (key: string) => boolean; limit?: number; onSeeAll?: () => void } = {}) {
   const items = gridHits(query).filter((l) => !keep || keep(`grid:${l.id}`));
   if (!items.length) return null;
+  // Batch 27: the unified search's All view shows a capped preview with "See all".
+  const shown = limit ? items.slice(0, limit) : items;
   return (
     <section aria-label="Grids">
-      <SectionTitle>Grids</SectionTitle>
+      <SectionTitle action={onSeeAll && items.length > shown.length ? <SeeAll onClick={onSeeAll} label="See all grids" /> : undefined}>Grids</SectionTitle>
       <div className="grid grid-cols-3 gap-1">
-        {items.map((l) => (
+        {shown.map((l) => (
           <GridTile key={l.id} l={l} />
         ))}
       </div>
