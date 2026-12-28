@@ -3,6 +3,9 @@
 import { getActivePage, useEditor } from "@/store/editor";
 import type { EditorElement, ImageElement, TextElement } from "@/lib/schema";
 import { replaceInList, splitLayers } from "@/lib/imageTools/geometry";
+import { newId } from "@/lib/factory";
+import { FULL_CROP } from "@/lib/imageFilters";
+import type { GrabLayout } from "@/lib/image/magicGrab";
 import type { EncodedImage } from "@/lib/imageTools/raster";
 
 /**
@@ -44,4 +47,37 @@ export function commitGrabText(id: string, fromSrc: string, cleaned: EncodedImag
   useEditor.getState().editPage(getActivePage().id, (p) => ({ ...p, elements: replaceInList(p.elements, id, [img, ...texts] as EditorElement[]) }));
   useEditor.setState({ selectedIds: texts.map((t) => t.id), editingId: null });
   return true;
+}
+
+/**
+ * Batch 29: two-layer Magic Grab. The image keeps its id, frame and look and gets the cleaned background;
+ * the tight-cropped subject ("Grabbed subject") goes directly above it at `layout` (page units, the
+ * image's rotation and flips; full crop, "fill", so its pixels land exactly on their old spot). One
+ * store update = ONE undo step; the subject is selected so it can be dragged at once.
+ */
+export function commitMagicGrabLayers(id: string, fromSrc: string, bg: EncodedImage, subject: EncodedImage, layout: GrabLayout): string | null {
+  const el = findImage(id);
+  if (!el || el.src !== fromSrc) return null;
+  const bgEl: ImageElement = { ...el, src: bg.src, naturalWidth: bg.width, naturalHeight: bg.height, originalSrc: undefined, bgRemoved: undefined };
+  const subjectEl: ImageElement = {
+    ...el,
+    id: newId("el"),
+    name: "Grabbed subject",
+    src: subject.src,
+    naturalWidth: subject.width,
+    naturalHeight: subject.height,
+    x: layout.x,
+    y: layout.y,
+    width: layout.width,
+    height: layout.height,
+    rotation: layout.rotation,
+    crop: { ...FULL_CROP },
+    fit: "fill",
+    borderWidth: 0,
+    originalSrc: undefined,
+    bgRemoved: true,
+  };
+  useEditor.getState().editPage(getActivePage().id, (p) => ({ ...p, elements: replaceInList(p.elements, id, [bgEl, subjectEl] as EditorElement[]) }));
+  useEditor.setState({ selectedIds: [subjectEl.id], editingId: null });
+  return subjectEl.id;
 }

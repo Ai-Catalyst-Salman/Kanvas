@@ -31,7 +31,8 @@ export interface OcrResult {
   fromSrc: string;
   natW: number;
   natH: number;
-  lines: (OcrLine & { on: boolean })[];
+  /** Batch 29: `align` from the paragraph layout; `text` is editable before converting. */
+  lines: (OcrLine & { on: boolean; align?: "left" | "center" | "right" })[];
 }
 
 interface ImageToolsState {
@@ -52,6 +53,7 @@ interface ImageToolsState {
   setOcr: (r: OcrResult | null) => void;
   toggleLine: (i: number) => void;
   setAllLines: (on: boolean) => void;
+  setLineText: (i: number, text: string) => void;
   reset: () => void;
 }
 
@@ -77,6 +79,7 @@ export const useImageTools = create<ImageToolsState>((set) => ({
   setOcr: (ocr) => set({ ocr }),
   toggleLine: (i) => set((st) => (st.ocr ? { ocr: { ...st.ocr, lines: st.ocr.lines.map((l, j) => (j === i ? { ...l, on: !l.on } : l)) } } : {})),
   setAllLines: (on) => set((st) => (st.ocr ? { ocr: { ...st.ocr, lines: st.ocr.lines.map((l) => ({ ...l, on })) } } : {})),
+  setLineText: (i, text) => set((st) => (st.ocr ? { ocr: { ...st.ocr, lines: st.ocr.lines.map((l, j) => (j === i ? { ...l, text: text.slice(0, 500) } : l)) } } : {})),
   reset: () => set({ view: "root", targetId: null, strokes: [], ocr: null }),
 }));
 

@@ -1,19 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Eraser, Loader2, RotateCcw, ScanText, SplitSquareHorizontal, Sparkles, Trash2, Undo2, Wand2, X } from "lucide-react";
+import { ArrowLeft, Eraser, Loader2, ScanText, SplitSquareHorizontal, Sparkles, Undo2, Wand2, X } from "lucide-react";
 import type { ImageElement } from "@/lib/schema";
 import { useImageTools, type Tier2Id, type ToolView } from "@/store/imageTools";
-import { applyMaskAlpha, planUpscale, resizeMask, type AutoFocusOptions, type FocusMode, type RetouchOptions, type Rgba } from "@/lib/imageTools/core";
-import { boxesToMask, planGrabText, strokesToMask, subjectMaskProblem } from "@/lib/imageTools/geometry";
-import { encodeRgba, loadRgba, rgbaToCanvas, sourceSize, toolErrorMessage } from "@/lib/imageTools/raster";
+import { planUpscale, resizeMask, type AutoFocusOptions, type FocusMode, type RetouchOptions, type Rgba } from "@/lib/imageTools/core";
+import { encodeRgba, encodeRgbaLossless, loadRgba, rgbaToCanvas, sourceSize, toolErrorMessage } from "@/lib/imageTools/raster";
 import { runImageOp } from "@/lib/imageTools/runner";
 import { runInpaint } from "@/lib/imageInpaint";
 import { getSubjectMask } from "@/lib/imageMaskCache";
+import { subjectMaskProblem } from "@/lib/imageTools/geometry";
 import { markConfidence, recognizeLines } from "@/lib/ocr";
 import { applyCutout, restoreOriginal } from "../../BgRemoverButton";
-import { commitGrabText, commitImagePixels, commitMagicGrab } from "../../tools/toolActions";
-import { BgRefineStudio, DEFAULT_DENOISE, DEFAULT_DETAIL, PixelEraserStudio, PortionBlurStudio, UpscaleCompareStudio } from "../../tools/studioViews";
+import { commitGrabText, commitImagePixels, commitMagicGrabLayers } from "../../tools/toolActions";
+import { runMagicGrab } from "@/lib/image/magicGrabRun";
+import { buildTextRemovalMask, mergeOcrBlocks, planGrabTextLayers, prepareOcrImage } from "@/lib/image/grabText";
+import { BgRefineStudio, DEFAULT_DENOISE, DEFAULT_DETAIL, GrabRefineStudio, MagicRemoverStudio, PixelEraserStudio, PortionBlurStudio, UpscaleCompareStudio } from "../../tools/studioViews";
 import { SliderField, cx } from "../../ui";
 
 /**
@@ -439,61 +441,32 @@ function RetouchView({ el }: { el: ImageElement }) {
 // ---------------------------------------------------------------- Magic Eraser
 
 function EraserView({ el }: { el: ImageElement }) {
-  const { brushPx, brushMode, strokes, setBrush, setBrushMode, undoStroke, clearStrokes } = useImageTools();
-  const job = useJob();
-  const painted = strokes.some((s) => s.mode === "erase");
-  const apply = () =>
-    job.run("Erasing on this device…", async (signal, status) => {
-      const from = el.src;
-      const full = await loadRgba(from, { signal });
-      const mask = strokesToMask(el, full.width, full.height, useImageTools.getState().strokes);
-      if (!mask.some((v) => v)) return "Paint over what you want to remove first.";
-      const out = await runInpaint(full, mask, { signal, dilate: Math.max(2, Math.round(Math.max(full.width, full.height) / 600)) });
-      status("Saving…");
-      if (!commitImagePixels(el.id, from, encodeRgba(out))) return "The image changed meanwhile; nothing was applied.";
-      clearStrokes();
-      return "Erased. Press Ctrl+Z to undo.";
-    });
+  // Batch 29: the Magic Eraser (Magic Remover) runs in the studio workspace and opens at once.
+  const [open, setOpen] = useState(true);
+  const [note, setNote] = useState<string | null>(null);
   return (
     <div className="flex min-h-full flex-col" data-tool-view="eraser">
       <ToolHeader title="Magic Eraser" subtitle="Brush over anything to remove it (on this device)" onBack={back} />
       <div className="flex-1 space-y-3">
-        <SliderField label="Brush size" min={5} max={120} value={brushPx} onChange={setBrush} />
-        <div role="radiogroup" aria-label="Brush mode" className="grid grid-cols-2 gap-1.5">
-          {(
-            [
-              ["erase", "Erase", Eraser],
-              ["restore", "Restore mask", RotateCcw],
-            ] as const
-          ).map(([m, label, Icon]) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={brushMode === m}
-              onClick={() => setBrushMode(m)}
-              className={cx("flex items-center justify-center gap-1.5 rounded-md border py-1.5 text-xs font-medium", brushMode === m ? "border-violet-500 bg-violet-50 text-violet-700" : "border-neutral-300 hover:bg-neutral-50")}
-            >
-              <Icon size={14} aria-hidden /> {label}
-            </button>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button type="button" disabled={!strokes.length} onClick={undoStroke} className="flex items-center justify-center gap-1.5 rounded-md border border-neutral-300 py-1.5 text-xs font-medium hover:bg-neutral-50 disabled:opacity-40">
-            <Undo2 size={14} aria-hidden /> Undo stroke
-          </button>
-          <button type="button" disabled={!strokes.length} onClick={clearStrokes} className="flex items-center justify-center gap-1.5 rounded-md border border-neutral-300 py-1.5 text-xs font-medium hover:bg-neutral-50 disabled:opacity-40">
-            <Trash2 size={14} aria-hidden /> Clear mask
-          </button>
-        </div>
-        <p className="text-xs text-neutral-500" data-eraser-strokes={strokes.length}>
-          {painted ? `${strokes.length} stroke${strokes.length === 1 ? "" : "s"} painted. Apply Erase fills them from their surroundings.` : "Paint on the image on the canvas."}
-        </p>
-        {job.busy && <Busy label={job.busy} onCancel={job.cancel} />}
-        {job.error && <ErrorNote message={job.error} onRetry={apply} />}
-        {job.note && <p role="status" data-tool-done className="text-xs text-emerald-700">{job.note}</p>}
+        <button
+          type="button"
+          disabled={el.locked}
+          onClick={() => {
+            setNote(null);
+            setOpen(true);
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40"
+        >
+          <Eraser size={15} aria-hidden /> Open Magic Eraser
+        </button>
+        {note && (
+          <p role="status" data-tool-done className="text-xs text-emerald-700">
+            {note}
+          </p>
+        )}
+        <p className="text-xs text-neutral-500">Paint what to remove, preview the result as often as you like, then Apply: everything lands as one undo step. Pixels outside the brushed area never change.</p>
       </div>
-      <ApplyBar onCancel={back} onApply={apply} applyLabel="Apply Erase" disabled={!painted} busy={!!job.busy} />
+      {open && !el.locked && <MagicRemoverStudio el={el} onClose={() => setOpen(false)} onApplied={() => setNote("Removed. Press Ctrl+Z to undo.")} />}
     </div>
   );
 }
@@ -502,81 +475,90 @@ function EraserView({ el }: { el: ImageElement }) {
 
 function MagicGrabView({ el }: { el: ImageElement }) {
   const job = useJob();
+  const [refine, setRefine] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const grab = () =>
-    job.run("Finding the subject (on this device)…", async (signal, status) => {
+    job.run("Finding subject…", async (signal, status) => {
+      setDone(null);
       const from = el.src;
-      const m = await getSubjectMask(from, { signal, onProgress: (s) => status(s === "loading_model" ? "Loading the subject model…" : "Finding the subject…") });
-      const problem = subjectMaskProblem(m.alpha);
-      if (problem) throw new Error(problem);
-      status("Separating the subject…");
-      const full = await loadRgba(from, { signal });
-      const maskFull = resizeMask(m.alpha, m.width, m.height, full.width, full.height);
-      const subject = applyMaskAlpha(full, maskFull);
-      const hole = new Uint8Array(maskFull.length);
-      for (let i = 0; i < hole.length; i++) hole[i] = maskFull[i] > 0.35 ? 1 : 0;
-      status("Filling the background…");
-      const bg = await runInpaint(full, hole, { signal, dilate: Math.max(3, Math.round(Math.max(full.width, full.height) * 0.006)) });
-      status("Saving…");
-      const encBg = encodeRgba(bg);
-      const encSubject = encodeRgba(subject);
-      if (!commitMagicGrab(el.id, from, encBg, encSubject)) return "The image changed meanwhile; nothing was applied.";
-      return "Subject grabbed: it's now its own layer. Press Ctrl+Z to undo.";
+      const res = await runMagicGrab(el, { signal, onStage: (stage, f) => status(`${stage} ${Math.round(f * 100)}%`) });
+      if (signal.aborted) return;
+      status("Separating layers…");
+      if (!commitMagicGrabLayers(el.id, from, res.bg, res.subject, res.layout)) return "The image changed meanwhile; nothing was applied.";
+      return "Subject grabbed onto its own layer (selected: drag it anywhere). Press Ctrl+Z to undo.";
     });
   return (
     <div className="flex min-h-full flex-col" data-tool-view="grab">
       <ToolHeader title="Magic Grab" subtitle="Lift the subject onto its own layer" onBack={back} />
       <div className="flex-1 space-y-3">
-        <p className="text-sm text-neutral-700">Kanvas finds the main subject, puts it on a new layer in exactly the same place, and fills the gap it leaves in the background. Move, resize or restyle the subject on its own afterwards.</p>
-        <button type="button" disabled={!!job.busy} onClick={grab} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
+        <p className="text-sm text-neutral-700">Kanvas finds the main subject, lifts it onto a tightly cropped layer in exactly the same place, and rebuilds the background behind it. Move, resize or restyle the subject on its own afterwards.</p>
+        <button type="button" disabled={!!job.busy || el.locked} onClick={grab} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
           <Sparkles size={15} aria-hidden /> Grab subject
+        </button>
+        <button type="button" disabled={!!job.busy || el.locked} onClick={() => setRefine(true)} className="flex w-full items-center justify-center gap-2 rounded-lg border border-violet-300 py-2 text-sm font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-40">
+          <Wand2 size={15} aria-hidden /> Refine grab
         </button>
         {job.busy && <Busy label={job.busy} onCancel={job.cancel} />}
         {job.error && <ErrorNote message={job.error} onRetry={grab} />}
-        {job.note && <p role="status" data-tool-done className="text-xs text-emerald-700">{job.note}</p>}
+        {(job.note || done) && (
+          <p role="status" data-tool-done className="text-xs text-emerald-700">
+            {job.note ?? done}
+          </p>
+        )}
       </div>
+      {refine && !el.locked && <GrabRefineStudio el={el} onClose={() => setRefine(false)} onDone={setDone} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Grab Text
 
+export const NO_TEXT_FOUND = "No readable text found in this image";
+
 function GrabTextView({ el }: { el: ImageElement }) {
   const job = useJob();
-  const { ocr, setOcr, toggleLine, setAllLines } = useImageTools();
+  const { ocr, setOcr, toggleLine, setAllLines, setLineText } = useImageTools();
   const res = ocr && ocr.targetId === el.id && ocr.fromSrc === el.src ? ocr : null;
   const find = () =>
     job.run("Loading text recognition…", async (signal, status) => {
       const from = el.src;
       const img = await loadRgba(from, { maxEdge: 2400, signal });
-      const canvas = rgbaToCanvas(img);
-      const lines = await recognizeLines(canvas, { signal, onProgress: (st, p) => status(st === "recognizing" ? `Reading text… ${Math.round(p * 100)}%` : "Loading text recognition…") });
+      // Batch 29: contrast normalisation + 2× upsampling of small images; boxes map back by 1 / scale.
+      const prep = prepareOcrImage(img);
+      const canvas = rgbaToCanvas(prep.img);
+      const raw = await recognizeLines(canvas, { signal, onProgress: (st, p) => status(st === "recognizing" ? `Reading text… ${Math.round(p * 100)}%` : "Loading text recognition…") });
       if (signal.aborted) return;
-      const clean = lines.filter((l) => l.text.trim() && l.bbox.x1 > l.bbox.x0 && l.bbox.y1 > l.bbox.y0);
+      const k = 1 / prep.scale;
+      const mapped = raw.map((l) => ({ ...l, bbox: { x0: l.bbox.x0 * k, y0: l.bbox.y0 * k, x1: l.bbox.x1 * k, y1: l.bbox.y1 * k } }));
+      // Batch 29: words → lines / paragraphs, confidence < 35 % and empty text dropped, alignment kept.
+      const clean = mergeOcrBlocks(mapped);
       // Batch 10: low-confidence / unreadable lines are kept (visible) but unchecked.
       setOcr({ targetId: el.id, fromSrc: from, natW: img.width, natH: img.height, lines: markConfidence(clean) });
-      if (!clean.length) return "No text found in this image.";
+      if (!clean.length) return NO_TEXT_FOUND;
     });
   const convert = () =>
     job.run("Converting to editable text…", async (signal, status) => {
       const r = useImageTools.getState().ocr;
       if (!r) return;
       const chosen = r.lines.filter((l) => l.on);
-      if (!chosen.length) return "Select at least one line.";
-      const full = await loadRgba(r.fromSrc, { signal });
+      if (!chosen.some((l) => l.text.trim())) return "Select at least one line.";
+      const full = await loadRgba(r.fromSrc, { maxEdge: 4096, signal });
       const k = full.width / r.natW;
       const scaled = chosen.map((l) => ({ ...l, bbox: { x0: l.bbox.x0 * k, y0: l.bbox.y0 * k, x1: l.bbox.x1 * k, y1: l.bbox.y1 * k } }));
-      const plan = planGrabText(el, full.width, full.height, full, scaled);
+      const plan = planGrabTextLayers(el, full, scaled);
       if (!plan.texts.length) return "Nothing to convert.";
       status("Removing the original text…");
-      const cleaned = await runInpaint(full, boxesToMask(full.width, full.height, plan.holes), { signal, dilate: 2 });
+      const mask = buildTextRemovalMask(full, plan.boxes, 3);
+      const cleaned = await runInpaint(full, mask, { signal, dilate: 0, quality: "high", onProgress: (f) => status(`Removing the original text… ${Math.round(f * 100)}%`) });
       status("Saving…");
-      if (!commitGrabText(el.id, r.fromSrc, encodeRgba(cleaned), plan.texts)) return "The image changed meanwhile; nothing was applied.";
+      if (!commitGrabText(el.id, r.fromSrc, encodeRgbaLossless(cleaned), plan.texts)) return "The image changed meanwhile; nothing was applied.";
       setOcr(null);
       return `${plan.texts.length} text layer${plan.texts.length === 1 ? "" : "s"} created. Press Ctrl+Z to undo.`;
     });
   const on = res?.lines.filter((l) => l.on).length ?? 0;
   const lowCount = res?.lines.filter((l) => l.lowConfidence).length ?? 0;
   const [hideLow, setHideLow] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
   return (
     <div className="flex min-h-full flex-col" data-tool-view="grabtext">
       <ToolHeader title="Grab Text" subtitle="Turn text in a photo into editable text" onBack={back} />
@@ -590,7 +572,7 @@ function GrabTextView({ el }: { el: ImageElement }) {
           <>
             <div className="flex items-center justify-between text-xs text-neutral-600">
               <span data-grabtext-count={res.lines.length}>
-                {res.lines.length} line{res.lines.length === 1 ? "" : "s"} found · {on} selected
+                {res.lines.length} block{res.lines.length === 1 ? "" : "s"} found · {on} selected
               </span>
               <button type="button" onClick={() => setAllLines(on !== res.lines.length)} className="font-medium text-violet-700 hover:underline">
                 {on === res.lines.length ? "Select none" : "Select all"}
@@ -607,12 +589,36 @@ function GrabTextView({ el }: { el: ImageElement }) {
             <ul aria-label="Detected text" className="max-h-56 space-y-1 overflow-y-auto">
               {res.lines.map((l, i) =>
                 hideLow && l.lowConfidence ? null : (
-                  <li key={i} data-low-confidence={l.lowConfidence ? "" : undefined}>
-                    <label className="flex items-start gap-2 rounded-md px-1 py-1 text-sm hover:bg-neutral-50">
-                      <input type="checkbox" checked={l.on} onChange={() => toggleLine(i)} className="mt-0.5 h-4 w-4 accent-violet-600" />
-                      <span className={cx("min-w-0 flex-1 break-words", l.lowConfidence && "text-neutral-500")}>{l.text.trim()}</span>
-                      {l.lowConfidence && <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800">Low confidence</span>}
-                    </label>
+                  <li key={i} data-low-confidence={l.lowConfidence ? "" : undefined} data-align={l.align ?? "left"} className="flex items-start gap-2 rounded-md px-1 py-1 text-sm hover:bg-neutral-50">
+                    <input type="checkbox" aria-label={`Use text block ${i + 1}`} checked={l.on} onChange={() => toggleLine(i)} className="mt-1.5 h-4 w-4 shrink-0 accent-violet-600" />
+                    {editing === i ? (
+                      <textarea
+                        aria-label={`Text block ${i + 1}`}
+                        value={l.text}
+                        autoFocus
+                        rows={Math.min(3, Math.max(1, Math.ceil(l.text.length / 28)))}
+                        onChange={(e) => setLineText(i, e.target.value)}
+                        onBlur={() => setEditing(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditing(null);
+                          }
+                        }}
+                        className="min-w-0 flex-1 resize-none rounded border border-violet-400 bg-white px-1 py-0.5 text-sm focus:outline-none"
+                      />
+                    ) : (
+                      <span className={cx("min-w-0 flex-1 break-words py-0.5", l.lowConfidence && "text-neutral-500")} style={{ textAlign: l.align ?? "left" }}>
+                        {l.text.trim()}
+                      </span>
+                    )}
+                    {editing !== i && (
+                      <button type="button" aria-label={`Edit text block ${i + 1}`} onClick={() => setEditing(i)} className="mt-0.5 shrink-0 rounded px-1 text-[11px] font-medium text-violet-700 hover:bg-violet-50">
+                        Edit
+                      </button>
+                    )}
+                    {l.lowConfidence && <span className="mt-1 shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800">Low confidence</span>}
                   </li>
                 ),
               )}
@@ -624,8 +630,12 @@ function GrabTextView({ el }: { el: ImageElement }) {
         )}
         {job.busy && <Busy label={job.busy} onCancel={job.cancel} />}
         {job.error && <ErrorNote message={job.error} onRetry={res ? convert : find} />}
-        {job.note && <p role="status" data-tool-done className="text-xs text-neutral-700">{job.note}</p>}
-        <p className="text-xs text-neutral-500">Text recognition runs on this device; the English model loads from Kanvas on first use.</p>
+        {job.note && (
+          <p role="status" data-tool-done className="text-xs text-neutral-700">
+            {job.note}
+          </p>
+        )}
+        <p className="text-xs text-neutral-500">Text recognition runs on this device; the English model loads from Kanvas on first use. Edit any block before converting; colour, weight, size and alignment are matched to the photo.</p>
       </div>
     </div>
   );

@@ -147,6 +147,17 @@ export function encodeRgba(img: Rgba): EncodedImage {
 }
 
 /**
+ * Batch 29: lossless encode for the pixel-preserving tools (Magic Eraser, Magic Grab background,
+ * Grab Text clean-up): PNG keeps every pixel outside the edited area byte for byte. Only a PNG over
+ * the document size cap falls back to `encodeRgba` (high-quality JPEG / WebP).
+ */
+export function encodeRgbaLossless(img: Rgba): EncodedImage {
+  const src = rgbaToCanvas(img).toDataURL("image/png");
+  if (src.startsWith("data:image/png") && src.length <= MAX_OUTPUT_CHARS) return { src, width: img.width, height: img.height, mime: "image/png" };
+  return encodeRgba(img);
+}
+
+/**
  * Progressive high-quality upscale: each step at most doubles the size, with
  * `imageSmoothingQuality = "high"`; the final step lands on the exact plan size.
  *

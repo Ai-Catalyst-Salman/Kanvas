@@ -3481,6 +3481,22 @@
             "typecheck 0; eslint 0/0; vitest 1130/1131 (batch10 3D flake alone 42/42); build: 0 served maps, 0 secrets; JS / 580.0, /login 573.3, /view 571.2 KB (unchanged); package.json untouched",
             "live 6/6 (fake Google preload from the first run, 127.0.0.1:3101, 0 non-loopback requests); jitter 261 STABLE, CLS 0; smoke 625/625 (619 + B28-1..6), 0 console / CSP errors, 0 unhandled rejections; Google calls answered by the preload only; our server stopped; D:\\rea-tmp emptied; 0 mojibake"
         ]
+    },
+    "B29-MASTER-IMAGE-STUDIO-PART2-MAGIC-REMOVER-GRAB-TEXT": {
+        "title": "Batch 29: Image Studio part 2: multi-scale PatchMatch inpainting engine (diffusion start, coarse-to-fine exemplar fill, 3 px seam collar, outside pixels byte-identical, lossless commit), Magic Eraser studio (violet remove mask, Fast / High Quality, iterative Remove selection, Stop), two-layer Magic Grab (decontaminated tight-cropped 'Grabbed subject' at its exact rotated place + 4–6 px hole inpainted, Refine grab) and Grab Text (contrast prep + 2× upsample, line merge with alignment, Otsu colour / weight, calibrated size, glyph-aware removal, editable blocks), each ONE undo step",
+        "completed": "2026-12-29",
+        "spec": "specs/parity/batch29-image-studio-part2.md",
+        "verification": [
+            "forensics: Telea onion-peel average on a ≤ 1024 px copy (smear, bilinear blur, no progress); Magic Eraser brushed on the stage and committed JPEG (outside pixels changed); Magic Grab subject = whole image with alpha (no crop / decontamination, ghost outline); Grab Text top-25 % colour, lh/1.15 size, left-only, whole-box removal mask",
+            "new: lib/image/{inpaintEngine,magicGrab,magicGrabRun,grabText}.ts, tests/batch29-image-studio-part2.test.ts (19 tests; 6 mutants killed: outside preservation, rotation mapping, ink-class sampler, atomic grouping, low-confidence merge guard, glyph dilation)",
+            "modified: lib/imageInpaint.ts (inpaintPro engine), lib/imageTools/{ops,raster}.ts (inpaintPro op + validation, encodeRgbaLossless), components/editor/tools/{studioViews.tsx (MagicRemoverStudio, GrabRefineStudio), toolActions.ts (commitMagicGrabLayers), ImageToolOverlay.tsx (stage brush removed)}, components/editor/Stage.tsx, components/editor/panels/tools/ToolViews.tsx, store/imageTools.ts (setLineText, align), scripts/smoke.mjs (B9-8 / B9-9 / B14-3 rewritten for the studio and tight crop with the same pixel / frame / one-undo assertions, B29-1..5); Batch 28 tools untouched",
+            "typecheck 0; lint 0 errors / 0 warnings; vitest 1149/1150 (only the known batch10 3D flake; batch10 standalone 42/42)",
+            "build: 0 source maps under .next/static (/_next/*.map 404), 0 secrets, package.json untouched; startup JS / 580.0 KB, /login 573.3 KB, /view 571.2 KB (unchanged vs Batch 28)",
+            "engine timing: 600×400 r40 HQ 226 ms; 1600×1200 r120 HQ 2.1 s / Fast 0.5 s; 4000×3000 r1100 HQ 3.6 s / Fast 1.6 s (in the worker with progress); Stop terminates the worker (8–9 ms in smoke)",
+            "live Chromium audit (127.0.0.1:3101 with the fake-Google preload) 4/4: red dot on a blue gradient removed with 0 pixels changed outside the brushed area (PNG), 1 Ctrl+Z; Magic Grab 2 layers, tight subject selected at the mapped box (±3 px), drags alone, 1 Ctrl+Z; KAHANI EVENTS read by local tesseract, editable block, white bold text layer, 0 glyph pixels left, 1 Ctrl+Z; 375 / 768 / 1024 / 1440 0 px overflow, 0 console / CSP / unhandled; Google Fonts CSS answered locally",
+            "drawer jitter 261 STABLE, CLS 0",
+            "smoke 629/630 (625 + B29-1..5): every Batch 9 / 10 / 14 / 28 / 29 check passes; the one failure is the global 'no console/page errors' check, hit by a real fonts.googleapis.com stylesheet closed by the network (ERR_CONNECTION_CLOSED, a different family each run; passed in an earlier full run); 0 unhandled rejections; 35 server-side www.googleapis.com fetches answered by the preload (0 leaked); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+        ]
     }
   }
 }

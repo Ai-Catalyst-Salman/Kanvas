@@ -4,6 +4,7 @@ import { gaussianBlurReflect, portionBlur, type PortionBlurOptions } from "../im
 import { matteCutout, type MatteOptions } from "../image/bgMatting";
 import { applyPixelEraser } from "../image/pixelEraser";
 import type { StrokeRec } from "../image/studioCore";
+import { inpaintImage } from "../image/inpaintEngine";
 
 /**
  * Batch 9: the operations the image-tools worker runs. One pure dispatcher is
@@ -21,12 +22,13 @@ export type ImageOp =
   | { op: "portionBlur"; img: Rgba; options: PortionBlurOptions; srcW: number; srcH: number }
   | { op: "blur"; img: Rgba; sigma: number }
   | { op: "matte"; img: Rgba; alpha: Float32Array; options: Omit<MatteOptions, "keep" | "drop">; keep?: Uint8ClampedArray | null; drop?: Uint8ClampedArray | null }
-  | { op: "pixelErase"; img: Rgba; strokes: StrokeRec[]; srcW: number; srcH: number };
+  | { op: "pixelErase"; img: Rgba; strokes: StrokeRec[]; srcW: number; srcH: number }
+  | { op: "inpaintPro"; img: Rgba; mask: Uint8Array; quality?: "fast" | "high"; dilate?: number; maxWork?: number };
 
 /** Batch 16: largest image an op accepts (the tools work on <= 4096 px sources; 4096 x 4096 RGBA = 64 MB). */
 export const MAX_OP_PIXELS = 4096 * 4096;
 
-const OPS = ["autoFocus", "retouch", "sharpen", "inpaint", "upscale", "portionBlur", "blur", "matte", "pixelErase"];
+const OPS = ["autoFocus", "retouch", "sharpen", "inpaint", "upscale", "portionBlur", "blur", "matte", "pixelErase", "inpaintPro"];
 /** Batch 28: bounds on vector inputs (strokes / shapes) so a malformed message cannot allocate without limit. */
 export const MAX_STROKES = 2000;
 export const MAX_STROKE_POINTS = 20000;
@@ -57,7 +59,8 @@ export function assertImageOp(job: ImageOp): void {
   const h = img?.height;
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w * h > MAX_OP_PIXELS) throw new Error("Unsupported image size.");
   if (!(img.data instanceof Uint8ClampedArray) || img.data.length !== w * h * 4) throw new Error("The image data does not match its size.");
-  if (job.op === "inpaint" && (!(job.mask instanceof Uint8Array) || job.mask.length !== w * h)) throw new Error("The mask does not match the image size.");
+  if ((job.op === "inpaint" || job.op === "inpaintPro") && (!(job.mask instanceof Uint8Array) || job.mask.length !== w * h)) throw new Error("The mask does not match the image size.");
+  if (job.op === "inpaintPro" && ((job.quality !== undefined && job.quality !== "fast" && job.quality !== "high") || (job.dilate !== undefined && !finite(job.dilate, 0, 16)) || (job.maxWork !== undefined && !finite(job.maxWork, 64, 4096)))) throw new Error("Invalid inpainting settings.");
   if (job.op === "autoFocus" && job.subject !== null && !(job.subject instanceof Float32Array)) throw new Error("Invalid subject mask.");
   if (!OPS.includes(job.op)) throw new Error("Unknown image operation.");
   if (job.op === "upscale" && ((job.scale !== 2 && job.scale !== 4) || (job.maxDim !== undefined && !finite(job.maxDim, 16, 4096)))) throw new Error("Invalid upscale settings.");
@@ -96,5 +99,7 @@ export function runImageOpSync(job: ImageOp, onProgress?: (f: number) => void): 
       return matteCutout(job.img, job.alpha, { ...job.options, keep: job.keep, drop: job.drop });
     case "pixelErase":
       return applyPixelEraser(job.img, job.strokes, job.srcW, job.srcH);
+    case "inpaintPro":
+      return inpaintImage(job.img, job.mask, { quality: job.quality, dilate: job.dilate, maxWork: job.maxWork, onProgress });
   }
 }

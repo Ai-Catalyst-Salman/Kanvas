@@ -5475,36 +5475,45 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     check("B28-6 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 28 studio flows", err28.length === 0 && h28.csp.length === 0 && h28.unhandled.length === 0, JSON.stringify({ err: err28.slice(0, 3), ...h28 }));
   }
 
-  // B9-8. Magic Eraser from the toolbar: overlay aligned 1:1 (two zoom levels), stroke / undo stroke, Apply Erase removes the blue square only, ONE undo step.
-  await photo.click({ force: true });
-  await toolbar().getByRole("button", { name: "Eraser", exact: true }).click();
-  const ov = page.locator("[data-eraser-overlay]");
-  await ov.waitFor({ timeout: 10000 });
-  const aligned = [];
-  for (const z of ["60", "100"]) {
-    await page.getByRole("slider", { name: "Zoom" }).fill(z);
-    await settle();
-    const a = await ov.boundingBox();
-    const b = await photo.boundingBox();
-    aligned.push(!!a && !!b && Math.abs(a.x - b.x) < 1.5 && Math.abs(a.y - b.y) < 1.5 && Math.abs(a.width - b.width) < 1.5 && Math.abs(a.height - b.height) < 1.5);
-  }
-  const er = region().locator("[data-tool-view='eraser']");
-  await er.getByRole("slider", { name: "Brush size" }).fill("50");
-  const pb = await photo.boundingBox();
-  const at = (fx, fy) => [pb.x + fx * pb.width, pb.y + fy * pb.height];
-  const strokeAt = async (fx, fy) => {
-    const [sx, sy] = at(fx, fy);
-    await page.mouse.move(sx - 6, sy);
+  // B9-8. Magic Eraser from the toolbar (Batch 29: it opens the studio workspace): brush in image px at two zoom levels,
+  // studio Undo, Remove selection preview, Apply fills the blue square from its surroundings, rest untouched, same frame; ONE undo step.
+  const errs29 = errors.length;
+  const csp29 = await page.evaluate(() => window.__csp?.length ?? 0);
+  const st29 = (tool) => page.locator(`[role="dialog"][data-studio="${tool}"]`);
+  /** Image px → client px inside an open studio (centred fit; zoom % is CSS px per image px). */
+  const map29 = async (tool, iw, ih) => {
+    const box = await st29(tool).locator("[data-studio-canvas]").boundingBox();
+    const z = Number((await st29(tool).locator("[data-studio-zoom]").innerText()).replace("%", "")) / 100;
+    const f = (x, y) => ({ x: box.x + box.width / 2 + (x - iw / 2) * z, y: box.y + box.height / 2 + (y - ih / 2) * z });
+    f.zoom = z;
+    return f;
+  };
+  const drag29 = async (pts) => {
+    await page.mouse.move(pts[0].x, pts[0].y);
     await page.mouse.down();
-    await page.mouse.move(sx + 6, sy, { steps: 4 });
+    for (const q of pts.slice(1)) await page.mouse.move(q.x, q.y, { steps: 6 });
     await page.mouse.up();
   };
-  await strokeAt(0.25, 0.85);
-  const s1 = await er.locator("[data-eraser-strokes]").getAttribute("data-eraser-strokes");
-  await er.getByRole("button", { name: "Undo stroke" }).click();
-  const s0 = await er.locator("[data-eraser-strokes]").getAttribute("data-eraser-strokes");
-  await strokeAt(535 / 600, 345 / 400);
-  await er.getByRole("button", { name: "Apply Erase" }).click();
+  await photo.click({ force: true });
+  await toolbar().getByRole("button", { name: "Eraser", exact: true }).click();
+  const er = st29("magic-remover");
+  await er.waitFor({ timeout: 15000 });
+  const erReady = await bWait(async () => (await er.getAttribute("data-ready")) === "true", 15000);
+  const erStrokes = () => er.locator("[data-remover-strokes]").getAttribute("data-remover-strokes");
+  await er.getByRole("slider", { name: "Brush size" }).fill("50");
+  const zFit = (await map29("magic-remover", 600, 400)).zoom;
+  await er.getByRole("button", { name: "Zoom in" }).click();
+  const mz = await map29("magic-remover", 600, 400);
+  await drag29([mz(140, 330), mz(170, 330)]);
+  const s1 = await erStrokes();
+  await er.getByRole("button", { name: "Undo", exact: true }).click();
+  const s0 = await erStrokes();
+  await er.getByRole("button", { name: "Fit to screen" }).click();
+  const mf = await map29("magic-remover", 600, 400);
+  await drag29([mf(527, 345), mf(543, 345)]);
+  await er.getByRole("button", { name: "Remove selection" }).click();
+  const previewed = await bWait(async () => (await er.locator("[data-remover-passes]").getAttribute("data-remover-passes")) === "1", 30000);
+  await er.getByRole("button", { name: "Apply", exact: true }).click();
   await bWait(async () => (await srcOf(photoId)) !== origSrc, 30000);
   const erSrc = await srcOf(photoId);
   const blueGone = await pixelAt(erSrc, 535 / 600, 345 / 400);
@@ -5515,12 +5524,12 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await pressUndo();
   await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
   check(
-    "B9-8 Magic Eraser (toolbar Eraser): overlay aligned 1:1 at 60 % and 100 % zoom; stroke / Undo stroke; Apply Erase fills the blue square from its surroundings, rest untouched, same frame; ONE undo step",
-    aligned.every(Boolean) && s1 === "1" && s0 === "0" && Math.abs(blueGone[0] - 229) < 20 && Math.abs(blueGone[1] - 231) < 20 && Math.abs(blueGone[2] - 235) < 20 && redKept[0] > 200 && redKept[1] < 60 && sameBox(erBox, origBox, 1) && (await srcOf(photoId)) === origSrc,
-    JSON.stringify({ aligned, s1, s0, blueGone, redKept, erBox, origBox, restored: (await srcOf(photoId)) === origSrc }),
+    "B9-8 Magic Eraser (toolbar Eraser → studio): strokes map to image px at two zoom levels; studio Undo; Remove selection preview; Apply fills the blue square from its surroundings, rest untouched, same frame; ONE undo step",
+    erReady && mz.zoom > zFit && s1 === "1" && s0 === "0" && previewed && Math.abs(blueGone[0] - 229) < 20 && Math.abs(blueGone[1] - 231) < 20 && Math.abs(blueGone[2] - 235) < 20 && redKept[0] > 200 && redKept[1] < 60 && sameBox(erBox, origBox, 1) && (await srcOf(photoId)) === origSrc,
+    JSON.stringify({ erReady, zFit, zoomed: mz.zoom, s1, s0, previewed, blueGone, redKept, erBox, origBox, restored: (await srcOf(photoId)) === origSrc }),
   );
 
-  // B9-9. Magic Grab: subject on its own aligned layer + patched background, ONE undo step.
+  // B9-9. Magic Grab (Batch 29: two layers): tight-cropped subject directly above, at its exact place, selected; background patched; ONE undo step.
   await openTools();
   await back9();
   await tile("Magic Grab").click();
@@ -5530,11 +5539,26 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const subjId = await els().nth(n0).getAttribute("data-element-id").catch(() => null);
   const grabSel = await page.evaluate(() => document.querySelectorAll("[data-element-id]").length);
   const subjBox = subjId ? await boxOf(subjId) : null;
+  const subjNat = subjId ? await natOf(subjId) : null;
   const bgSrc = await srcOf(photoId);
+  /** The selection handles frame the selected element (their union's centre = its centre). */
+  const handlesOn = (id) =>
+    page.evaluate((id) => {
+      const hs = [...document.querySelectorAll("[data-handle]")].map((h) => h.getBoundingClientRect());
+      const e = document.querySelector(`[data-element-id="${id}"]`)?.getBoundingClientRect();
+      if (!hs.length || !e) return false;
+      const x0 = Math.min(...hs.map((r) => r.left));
+      const x1 = Math.max(...hs.map((r) => r.right));
+      return Math.abs((x0 + x1) / 2 - (e.left + e.right) / 2) < 4 && x1 - x0 < e.width + 40;
+    }, id);
+  const subjSelected = subjId ? await handlesOn(subjId) : false;
+  // Tight crop: the subject (mock model: text + circle + square) is smaller than the photo, inside its frame, and its page size is its pixel size × the photo's page scale.
+  const kx = origBox[2] / 600;
+  const tight = !!subjBox && !!subjNat && subjBox[2] < origBox[2] * 0.85 && subjBox[0] >= origBox[0] - 1 && subjBox[0] + subjBox[2] <= origBox[0] + origBox[2] + 1 && subjBox[1] >= origBox[1] - 1 && subjBox[1] + subjBox[3] <= origBox[1] + origBox[3] + 1 && Math.abs(subjBox[2] - subjNat[0] * kx) <= 1.5 && Math.abs(subjBox[3] - subjNat[1] * kx) <= 1.5;
   await page.keyboard.press("Escape");
   await pressUndo();
   await bWait(async () => (await count()) === n0, 5000);
-  check("B9-9 Magic Grab: one new subject layer exactly over the image (same box), background patched, ONE undo step restores", subjId !== photoId && sameBox(subjBox, origBox, 1) && bgSrc !== origSrc && grabSel === n0 + 1 && (await count()) === n0 && (await srcOf(photoId)) === origSrc, JSON.stringify({ subjBox, origBox, n0 }));
+  check("B9-9 Magic Grab: one new tight-cropped subject layer directly above the image at its exact place (page size = pixel size × scale), selected; background patched; ONE undo step restores", subjId !== photoId && tight && subjSelected && bgSrc !== origSrc && grabSel === n0 + 1 && (await count()) === n0 && (await srcOf(photoId)) === origSrc, JSON.stringify({ subjBox, subjNat, origBox, subjSelected, n0 }));
 
   // B9-10. Grab Text: offline -> actionable error + Retry; real on-device OCR (self-hosted tesseract, CSP-clean) finds the text; overlay boxes; Convert = ONE step.
   await openTools();
@@ -5577,6 +5601,30 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     const texts = await page.locator("[data-element-id] .easel-text").allInnerTexts();
     const made = (await count()) - n1;
     const cleaned = (await srcOf(photoId)) !== origSrc;
+    // Batch 29: the new text is styled from the pixels (Otsu ink colour, stroke weight) and the glyphs are gone from the photo.
+    const style29 = await page.evaluate(() => {
+      const e = [...document.querySelectorAll("[data-element-id] .easel-text")].find((n) => /EASEL/i.test(n.innerText));
+      if (!e) return null;
+      const cs = getComputedStyle(e);
+      return { color: cs.color, weight: Number(cs.fontWeight), size: parseFloat(cs.fontSize) };
+    });
+    const ink29 = await page.evaluate(async (s) => {
+      const bmp = await createImageBitmap(await (await fetch(s)).blob());
+      const c = new OffscreenCanvas(bmp.width, bmp.height);
+      const x = c.getContext("2d");
+      x.drawImage(bmp, 0, 0);
+      const k = bmp.width / 600;
+      const d = x.getImageData(Math.round(120 * k), Math.round(40 * k), Math.round(380 * k), Math.round(56 * k)).data;
+      let dark = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 300) dark++;
+      return { dark, mime: s.slice(5, s.indexOf(";")) };
+    }, await srcOf(photoId));
+    const rgb29 = (style29?.color.match(/\d+/g) ?? []).map(Number);
+    check(
+      "B29-3 Grab Text styling: the converted 'EASEL TOOLS' layer takes the sampled ink colour (#111 ± 30) and bold weight from stroke density, a calibrated size (8–240 px); its glyphs are removed from the photo (0 dark pixels left in the text box, lossless PNG)",
+      !!style29 && rgb29.length >= 3 && rgb29.slice(0, 3).every((v) => Math.abs(v - 17) <= 30) && style29.weight >= 600 && style29.size >= 8 && style29.size <= 240 && ink29.dark === 0 && ink29.mime === "image/png",
+      JSON.stringify({ style29, ink29 }),
+    );
     await page.keyboard.press("Escape");
     await pressUndo();
     await bWait(async () => (await count()) === n1, 5000);
@@ -5585,6 +5633,175 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
       JSON.stringify({ made, lines, ticked, rows12, cleaned, texts: texts.slice(-3) }));
   } else check("B9-12 Convert to editable text", false, "no OCR lines");
   await page.keyboard.press("Escape");
+
+  // ---------------------------------------------------------------- Batch 29: Image Studio part 2
+  /** Decode two sources in the page; count changed pixels outside / inside a disc. */
+  const diff29 = (a, b, cx, cy, r) =>
+    page.evaluate(
+      async ({ a, b, cx, cy, r }) => {
+        const dec = async (s) => {
+          const bmp = await createImageBitmap(await (await fetch(s)).blob());
+          const c = new OffscreenCanvas(bmp.width, bmp.height);
+          const x = c.getContext("2d");
+          x.drawImage(bmp, 0, 0);
+          return { w: bmp.width, h: bmp.height, d: x.getImageData(0, 0, bmp.width, bmp.height).data };
+        };
+        const A = await dec(a);
+        const B = await dec(b);
+        let outside = 0;
+        let inside = 0;
+        for (let y = 0; y < A.h; y++)
+          for (let x = 0; x < A.w; x++) {
+            const i = (y * A.w + x) * 4;
+            if (A.d[i] === B.d[i] && A.d[i + 1] === B.d[i + 1] && A.d[i + 2] === B.d[i + 2] && A.d[i + 3] === B.d[i + 3]) continue;
+            if ((x - cx) ** 2 + (y - cy) ** 2 > r * r) outside++;
+            else inside++;
+          }
+        return { outside, inside, same: A.w === B.w && A.h === B.h, mime: b.slice(5, b.indexOf(";")) };
+      },
+      { a, b, cx, cy, r },
+    );
+
+  // B29-1. Magic Eraser studio (Enhance tile): empty-mask guidance, Stop cancels a High Quality removal at once,
+  // Reset, Fast removal + Apply: 0 pixels change outside the brushed area (lossless PNG), ONE undo step.
+  {
+    await openTools();
+    await back9();
+    await tile("Magic Eraser").click();
+    const d = st29("magic-remover");
+    await d.waitFor({ timeout: 15000 });
+    await bWait(async () => (await d.getAttribute("data-ready")) === "true", 15000);
+    const passes = () => d.locator("[data-remover-passes]").getAttribute("data-remover-passes");
+    await d.getByRole("button", { name: "Remove selection" }).click();
+    const empty = await d.locator("[data-remover-notice]").innerText().catch(() => "");
+    await d.getByRole("slider", { name: "Brush size" }).fill("160");
+    await d.getByRole("radio", { name: "High Quality" }).click();
+    let m = await map29("magic-remover", 600, 400);
+    await drag29([m(40, 240), m(120, 300), m(60, 380), m(170, 390)]);
+    await d.getByRole("button", { name: "Remove selection" }).click();
+    const sawBusy = await d.getByRole("button", { name: "Stop processing" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+    const stopMs = sawBusy
+      ? await page.evaluate(
+          () =>
+            new Promise((res) => {
+              const t = performance.now();
+              document.querySelector('[aria-label="Stop processing"]')?.click();
+              const tick = () => (document.querySelector('[aria-label="Stop processing"]') ? requestAnimationFrame(tick) : res(Math.round(performance.now() - t)));
+              requestAnimationFrame(tick);
+            }),
+        )
+      : -1;
+    await page.waitForTimeout(300);
+    const afterStop = await passes();
+    await d.getByRole("button", { name: "Reset" }).click();
+    await d.getByRole("radio", { name: "Fast" }).click();
+    await d.getByRole("slider", { name: "Brush size" }).fill("40");
+    m = await map29("magic-remover", 600, 400);
+    // Over the left edge of the red circle (x 200…): the brushed red is rebuilt from its surroundings (grey, blending into the red that remains).
+    await drag29([m(200, 250), m(220, 250)]);
+    // Footprint: ±10 px stroke + brush radius (20 screen px / zoom) + 2 px dilation + 2.
+    const reach = Math.ceil(10 + 20 / m.zoom + 4);
+    await d.getByRole("button", { name: "Apply", exact: true }).click();
+    await bWait(async () => (await srcOf(photoId)) !== origSrc, 30000);
+    const after = await srcOf(photoId);
+    const df = await diff29(origSrc, after, 210, 250, reach);
+    const edge = await pixelAt(after, 204 / 600, 250 / 400);
+    await page.keyboard.press("Escape");
+    await photo.click({ force: true });
+    await pressUndo();
+    await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+    check(
+      "B29-1 Magic Eraser studio: 'Brush over an area to remove first' on an empty mask; Stop cancels a High Quality removal in < 150 ms (no pass kept); Reset; Fast removal + Apply rebuilds the brushed red edge (no longer red) and changes 0 pixels outside the brushed area (lossless PNG, same size); ONE undo step",
+      /Brush over an area to remove first/.test(empty) && sawBusy && stopMs >= 0 && stopMs < 150 && afterStop === "0" && df.outside === 0 && df.inside > 0 && edge[1] > 90 && edge[2] > 90 && df.same && df.mime === "image/png" && (await srcOf(photoId)) === origSrc,
+      JSON.stringify({ empty, sawBusy, stopMs, afterStop, reach, df, edge }),
+    );
+  }
+
+  // B29-2. Magic Grab › Refine grab: Erase the blue square from the subject, Grab → the subject ends at the text (tighter than B9-9),
+  // selected; ONE undo restores the single image; redo, then the subject drags on its own (background stays).
+  {
+    await openTools();
+    await back9();
+    await tile("Magic Grab").click();
+    const n2 = await count();
+    await region().getByRole("button", { name: "Refine grab" }).click();
+    const d = st29("magic-grab");
+    await d.waitFor({ timeout: 15000 });
+    const ready = await bWait(async () => (await d.getAttribute("data-ready")) === "true", 20000);
+    await d.getByRole("radio", { name: "Erase" }).click();
+    await d.getByRole("slider", { name: "Brush size" }).fill("80");
+    const m = await map29("magic-grab", 600, 400);
+    await drag29([m(518, 345), m(552, 345)]);
+    await d.getByRole("button", { name: "Grab", exact: true }).click();
+    await bWait(async () => (await count()) === n2 + 1, 40000);
+    const sid = await els().nth(n2).getAttribute("data-element-id").catch(() => null);
+    const rb = sid ? await boxOf(sid) : null;
+    const sel = sid ? await handlesOn(sid) : false;
+    const tighter = !!rb && !!subjBox && rb[0] + rb[2] < subjBox[0] + subjBox[2] - 15;
+    await page.keyboard.press("Escape");
+    await pressUndo();
+    await bWait(async () => (await count()) === n2, 5000);
+    const undone = (await count()) === n2 && (await srcOf(photoId)) === origSrc;
+    await page.keyboard.press("Control+Shift+z");
+    await bWait(async () => (await count()) === n2 + 1, 5000);
+    const sid2 = await els().nth(n2).getAttribute("data-element-id").catch(() => null);
+    let moved = false;
+    if (sid2) {
+      const sEl = page.locator(`[data-element-id="${sid2}"]`);
+      await sEl.click({ force: true });
+      const bb = await sEl.boundingBox();
+      const s0b = await boxOf(sid2);
+      const p0 = await boxOf(photoId);
+      await drag29([{ x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }, { x: bb.x + bb.width / 2 + 90, y: bb.y + bb.height / 2 + 30 }]);
+      await settle();
+      const s1b = await boxOf(sid2);
+      moved = s1b[0] - s0b[0] > 20 && sameBox(await boxOf(photoId), p0, 0.5);
+      await page.keyboard.press("Escape");
+      await pressUndo();
+      await pressUndo();
+    }
+    await bWait(async () => (await count()) === n2 && (await srcOf(photoId)) === origSrc, 5000);
+    check(
+      "B29-2 Magic Grab › Refine grab: Erase removes the blue square from the subject (tighter box than the 1-click grab), subject selected; ONE undo restores; redo → the subject drags on its own, the background stays",
+      ready && !!sid && tighter && sel && undone && moved && (await count()) === n2 && (await srcOf(photoId)) === origSrc,
+      JSON.stringify({ ready, rb, unrefined: subjBox, sel, undone, moved }),
+    );
+  }
+
+  // B29-4. 375 / 768 / 1024 / 1440: the Magic Eraser studio and the Grab Text panel fit (0 px horizontal overflow, studio inside the viewport).
+  {
+    const vp0 = page.viewportSize();
+    const rows = [];
+    // Open the Edit image panel at desktop size first (on phones the toolbar's Edit button is collapsed), as B28-5.
+    await openTools();
+    for (const [w, h] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(300);
+      await openTools();
+      await back9();
+      await tile("Magic Eraser").click();
+      const d = st29("magic-remover");
+      await d.waitFor();
+      await page.waitForTimeout(250);
+      const b = await d.boundingBox();
+      const row = { w, studio: { of: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), inside: !!b && b.x >= 0 && b.x + b.width <= w && b.y >= 0 && b.y + b.height <= h } };
+      await d.getByRole("button", { name: "Cancel", exact: true }).click();
+      await d.waitFor({ state: "detached" });
+      await back9();
+      await tile("Grab Text").click();
+      await page.waitForTimeout(200);
+      row.grabText = { of: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), open: (await region().locator("[data-tool-view='grabtext']").count()) === 1 };
+      await back9();
+      rows.push(row);
+    }
+    await page.setViewportSize(vp0);
+    check("B29-4 375 / 768 / 1024 / 1440: Magic Eraser studio inside the viewport and Grab Text panel open, 0 px horizontal overflow", rows.every((r) => r.studio.of <= 0 && r.studio.inside && r.grabText.of <= 0 && r.grabText.open), JSON.stringify(rows));
+  }
+  {
+    const h29 = await page.evaluate((n) => ({ csp: (window.__csp ?? []).slice(n), unhandled: window.__unhandled ?? [] }), csp29);
+    const err29 = errors.slice(errs29);
+    check("B29-5 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 29 Magic Eraser / Magic Grab / Grab Text flows", err29.length === 0 && h29.csp.length === 0 && h29.unhandled.length === 0, JSON.stringify({ err: err29.slice(0, 3), ...h29 }));
+  }
 
   // B9-13. PNG export of the page still matches the image element's bounds (1× exact).
   const ps = await page.evaluate((id) => {
@@ -6161,7 +6378,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const afUndone14 = await bWait14(async () => (await srcOf14(id14)) === orig14, 5000);
   check("B14-2 Auto Focus on the REAL subject mask: Subject mode (no fallback), Apply changes pixels only (same frame), ONE undo step", afSubject14 && afChanged14 && same14(afBox14, box14) && afUndone14, JSON.stringify({ afSubject14, afChanged14, afBox14, afUndone14 }));
 
-  // B14-3. Magic Grab on the real mask: subject layer exactly over the photo, background patched, ONE undo step.
+  // B14-3. Magic Grab on the real mask (Batch 29: tight-cropped subject at its exact place), background patched, ONE undo step.
   await openTools14();
   await tile14("Magic Grab").click();
   const n14 = await els14().count();
@@ -6171,13 +6388,19 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const subjBox14 = subj14 ? await boxOf14(subj14) : null;
   const subjAlpha14 = subj14 ? await alphaAt14(await srcOf14(subj14)) : null;
   const patched14 = (await srcOf14(id14)) !== orig14;
+  // Tight crop: inside the photo's frame, smaller than it, and its page size = its pixel size × the photo's page scale.
+  const nat14 = await p14.locator(`[data-element-id="${id14}"] img`).first().evaluate((n) => [n.naturalWidth, n.naturalHeight]);
+  const k14 = box14[2] / nat14[0];
+  const tight14 =
+    !!subjBox14 && !!subjAlpha14 && subjBox14[2] < box14[2] && subjBox14[0] >= box14[0] - 1 && subjBox14[0] + subjBox14[2] <= box14[0] + box14[2] + 1 && subjBox14[1] >= box14[1] - 1 && subjBox14[1] + subjBox14[3] <= box14[1] + box14[3] + 1 &&
+    Math.abs(subjBox14[2] - subjAlpha14.w * k14) <= 1.5 && Math.abs(subjBox14[3] - subjAlpha14.h * k14) <= 1.5;
   await p14.keyboard.press("Escape");
   await p14.keyboard.press("Control+z");
   const grabUndone14 = await bWait14(async () => (await els14().count()) === n14 && (await srcOf14(id14)) === orig14, 5000);
   check(
-    "B14-3 Magic Grab on the REAL subject mask: one subject layer (transparent corners) exactly over the photo, background patched, ONE undo step restores",
-    grabbed14 && subj14 !== id14 && same14(subjBox14, box14, 1) && subjAlpha14?.corners.every((v) => v === 0) && patched14 && grabUndone14,
-    JSON.stringify({ grabbed14, subjBox14, box14, subjAlpha14, patched14, grabUndone14 }),
+    "B14-3 Magic Grab on the REAL subject mask: one tight-cropped subject layer (transparent corners, opaque centre) at its exact place inside the photo (page size = pixel size × scale), background patched, ONE undo step restores",
+    grabbed14 && subj14 !== id14 && tight14 && subjAlpha14?.corners.every((v) => v === 0) && subjAlpha14?.centre === 255 && patched14 && grabUndone14,
+    JSON.stringify({ grabbed14, subjBox14, box14, nat14, subjAlpha14, patched14, grabUndone14 }),
   );
 
   // B14-4. Busy and error states never widen the toolbar: identical box idle / busy / error, one row at 1280 and 1440 px;

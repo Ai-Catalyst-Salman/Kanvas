@@ -244,7 +244,7 @@ export function Stage() {
   const pageIndex = useEditor((s) => s.doc.pages.findIndex((p) => p.id === s.activePageId));
   const showRulers = useEditor((s) => s.view.rulers);
   const painting = useEditor((s) => s.styleSource !== null);
-  const toolOverlay = useImageTools((s) => s.view === "eraser" || s.view === "grabtext");
+  const toolOverlay = useImageTools((s) => s.view === "grabtext");
   const wrapRef = useRef<HTMLDivElement>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
   const scrollRef = useRef<HTMLDivElement>(null);

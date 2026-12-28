@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { ImageElement } from "@/lib/schema";
 import { downscaleRgba, type Rgba } from "@/lib/imageTools/core";
-import { decodeSource, encodeRgba, loadRgba, rgbaToCanvas, toolErrorMessage } from "@/lib/imageTools/raster";
+import { decodeSource, encodeRgba, encodeRgbaLossless, loadRgba, rgbaToCanvas, toolErrorMessage } from "@/lib/imageTools/raster";
 import { runImageOp } from "@/lib/imageTools/runner";
 import {
   STUDIO_WORK_EDGE,
@@ -27,7 +27,9 @@ import { BLUR_FEATHER_MAX, BLUR_RADIUS_MAX, BLUR_RADIUS_MIN, blurSigma, buildBlu
 import { DEFAULT_DECONTAMINATE } from "@/lib/image/bgMatting";
 import { BG_CUTOUT_EDGE, cutoutMatte } from "@/lib/image/bgCutout";
 import { DEFAULT_DENOISE, DEFAULT_DETAIL, upscalePlanFor } from "@/lib/image/upscaler";
-import { commitImagePixels } from "./toolActions";
+import { runInpaint } from "@/lib/imageInpaint";
+import { loadGrabSource, runMagicGrab } from "@/lib/image/magicGrabRun";
+import { commitImagePixels, commitMagicGrabLayers } from "./toolActions";
 import ImageEditWorkspace from "./ImageEditWorkspace";
 import { SliderField, cx } from "../ui";
 
@@ -841,6 +843,427 @@ export function UpscaleCompareStudio({
       <p className="text-xs text-neutral-500">Drag the divider to compare. The loupe shows the upscaled pixels at 100 %. Detail {detail} %, denoise {denoise} %.</p>
     </ImageEditWorkspace>
   );
+}
+
+// ---------------------------------------------------------------- Batch 29: Magic Eraser (Magic Remover)
+
+/** A committed removal pass: the changed native pixels (hole bounding box), replayable on undo / redo. */
+interface RemovePass {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  data: Uint8ClampedArray;
+}
+interface RemoverDoc {
+  passes: RemovePass[];
+  /** The pending "to remove" brush strokes (native px). */
+  strokes: StrokeRec[];
+}
+export const REMOVER_SIZE_MIN = 8;
+export const REMOVER_SIZE_MAX = 160;
+const VIOLET = [139, 92, 246];
+
+/** The violet "to remove" highlight: out = base blended toward violet by mask (dirty rect or all). */
+function tintMask(base: Rgba, mask: Uint8ClampedArray, out: Rgba, r?: DirtyRect | null) {
+  const W = base.width;
+  const x0 = r ? r.x0 : 0;
+  const y0 = r ? r.y0 : 0;
+  const x1 = r ? r.x1 : base.width - 1;
+  const y1 = r ? r.y1 : base.height - 1;
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++) {
+      const p = y * W + x;
+      const i = p * 4;
+      const a = (mask[p] / 255) * 0.55;
+      for (let c = 0; c < 3; c++) out.data[i + c] = base.data[i + c] * (1 - a) + VIOLET[c] * a;
+      out.data[i + 3] = Math.max(base.data[i + 3], Math.round(mask[p] * 0.8));
+    }
+}
+
+/** The bounding box of a binary mask, padded, as a patch of `img`. */
+function patchOf(img: Rgba, mask: Uint8Array, pad: number): RemovePass | null {
+  const W = img.width;
+  const H = img.height;
+  let x0 = W;
+  let y0 = H;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++)
+      if (mask[y * W + x]) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+  if (x1 < 0) return null;
+  x0 = Math.max(0, x0 - pad);
+  y0 = Math.max(0, y0 - pad);
+  x1 = Math.min(W - 1, x1 + pad);
+  y1 = Math.min(H - 1, y1 + pad);
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) data.set(img.data.subarray(((y0 + y) * W + x0) * 4, ((y0 + y) * W + x0 + w) * 4), y * w * 4);
+  return { x: x0, y: y0, w, h, data };
+}
+
+/** Original + passes, in order. */
+function replayPasses(native: Rgba, passes: RemovePass[]): Rgba {
+  const out = cloneRgba(native);
+  for (const p of passes) for (let y = 0; y < p.h; y++) out.data.set(p.data.subarray(y * p.w * 4, (y + 1) * p.w * 4), ((p.y + y) * native.width + p.x) * 4);
+  return out;
+}
+
+/** The binary native-resolution remove mask of brush strokes. */
+function removeMaskOf(strokes: StrokeRec[], w: number, h: number): Uint8Array | null {
+  const m = new Uint8ClampedArray(w * h);
+  paintStrokes(m, w, h, strokes, 1);
+  const bin = new Uint8Array(w * h);
+  let any = false;
+  for (let i = 0; i < m.length; i++)
+    if (m[i] > 24) {
+      bin[i] = 1;
+      any = true;
+    }
+  return any ? bin : null;
+}
+
+export const EMPTY_REMOVE_MASK = "Brush over an area to remove first";
+
+export function MagicRemoverStudio({ el, onClose, onApplied }: { el: ImageElement; onClose: () => void; onApplied?: () => void }) {
+  const { session, error: loadError } = useSession(el.src, 4096);
+  const [hist, setHist] = useState<History<RemoverDoc>>(() => historyOf({ passes: [], strokes: [] }));
+  const [mode, setMode] = useState<"add" | "erase">("add");
+  const [size, setSize] = useState(40);
+  const [quality, setQuality] = useState<"fast" | "high">("high");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  /** Current native result (original + passes), current working base and the working remove mask. */
+  const cur = useRef<{ src: string; native: Rgba; work: Rgba; mask: Uint8ClampedArray } | null>(null);
+  const live = useRef<{ painter: StrokePainter; stroke: StrokeRec } | null>(null);
+  const job = useStudioJob();
+
+  const state = (s: Session) => {
+    const c = cur.current;
+    if (c && c.src === s.src) return c;
+    const fresh = { src: s.src, native: s.native, work: s.work, mask: new Uint8ClampedArray(s.work.width * s.work.height) };
+    cur.current = fresh;
+    return fresh;
+  };
+  const show = (s: Session, r?: DirtyRect | null) => {
+    const c = state(s);
+    tintMask(c.work, c.mask, s.out, r);
+    blit(s.after, s.out, r);
+    setVersion((v) => v + 1);
+  };
+  /** Rebuild everything from a document (undo / redo / reset / after a pass). */
+  const rebuild = (doc: RemoverDoc) => {
+    if (!session) return;
+    const c = state(session);
+    c.native = doc.passes.length ? replayPasses(session.native, doc.passes) : session.native;
+    c.work = !doc.passes.length ? session.work : session.k < 1 ? downscaleRgba(c.native, session.work.width, session.work.height) : cloneRgba(c.native);
+    c.mask.fill(0);
+    paintStrokes(c.mask, session.work.width, session.work.height, doc.strokes, session.k);
+    show(session);
+  };
+  const pointer =
+    session && !job.busy
+      ? {
+          down: (p: StudioPoint, vp: Viewport) => {
+            setNotice(null);
+            const stroke: StrokeRec = { mode: mode === "add" ? "add" : "sub", radius: size / 2 / vp.scale, hardness: 0.85, strength: 1, points: [p] };
+            live.current = { painter: new StrokePainter(state(session).mask, session.work.width, session.work.height, stroke, session.k), stroke };
+            const d = live.current.painter.add([p]);
+            if (d) show(session, d);
+          },
+          move: (p: StudioPoint, _vp: Viewport, dragging: boolean) => {
+            const l = live.current;
+            if (!dragging || !l) return;
+            l.stroke.points.push(p);
+            const d = l.painter.add([p]);
+            if (d) show(session, d);
+          },
+          up: () => {
+            const l = live.current;
+            live.current = null;
+            if (l) setHist((h) => pushHistory(h, { passes: h.present.passes, strokes: [...h.present.strokes, l.stroke] }));
+          },
+        }
+      : undefined;
+
+  /** One removal pass on the current native pixels → the next document. */
+  const removePass = async (doc: RemoverDoc, signal: AbortSignal, progress: (f: number, l?: string) => void): Promise<RemoverDoc | null> => {
+    if (!session) return null;
+    const c = state(session);
+    const mask = removeMaskOf(doc.strokes, session.native.width, session.native.height);
+    if (!mask) return null;
+    const dilate = Math.max(2, Math.round(Math.max(session.native.width, session.native.height) / 900));
+    const out = await runInpaint(c.native, mask, { signal, quality, dilate, onProgress: (f) => progress(f * 0.95) });
+    const pass = patchOf(out, mask, dilate + 1);
+    return pass ? { passes: [...doc.passes, pass], strokes: [] } : null;
+  };
+  const remove = () => {
+    if (!hist.present.strokes.some((s) => s.mode === "add")) {
+      setNotice(EMPTY_REMOVE_MASK);
+      return;
+    }
+    setNotice(null);
+    void job.run(quality === "high" ? "Removing (High Quality)…" : "Removing…", async (signal, progress) => {
+      const next = await removePass(hist.present, signal, progress);
+      if (signal.aborted) return;
+      if (!next) {
+        setNotice(EMPTY_REMOVE_MASK);
+        return;
+      }
+      setHist((h) => pushHistory(h, next));
+      rebuild(next);
+    });
+  };
+  const apply = () =>
+    job.run("Applying…", async (signal, progress) => {
+      if (!session) return;
+      let doc = hist.present;
+      if (doc.strokes.some((s) => s.mode === "add")) {
+        const next = await removePass(doc, signal, (f) => progress(f * 0.9, "Removing…"));
+        if (signal.aborted) return;
+        if (next) doc = next;
+      }
+      if (!doc.passes.length) {
+        setNotice(EMPTY_REMOVE_MASK);
+        return;
+      }
+      progress(0.95, "Saving…");
+      const from = el.src;
+      const enc = encodeRgbaLossless(replayPasses(session.native, doc.passes));
+      if (signal.aborted) return;
+      if (!commitImagePixels(el.id, from, enc)) throw new Error("The image changed meanwhile; nothing was applied.");
+      onApplied?.();
+      onClose();
+    });
+  const doc = hist.present;
+  return (
+    <ImageEditWorkspace
+      title="Magic Eraser"
+      tool="magic-remover"
+      ready={!!session}
+      iw={session?.native.width ?? el.naturalWidth ?? 1}
+      ih={session?.native.height ?? el.naturalHeight ?? 1}
+      before={session?.before ?? null}
+      after={session?.after ?? null}
+      version={version}
+      brushPx={session ? size : null}
+      pointer={pointer}
+      canUndo={hist.past.length > 0 && !job.busy}
+      canRedo={hist.future.length > 0 && !job.busy}
+      onUndo={() => {
+        const h = undoHistory(hist);
+        setHist(h);
+        rebuild(h.present);
+      }}
+      onRedo={() => {
+        const h = redoHistory(hist);
+        setHist(h);
+        rebuild(h.present);
+      }}
+      onReset={() => {
+        const empty = { passes: [], strokes: [] };
+        setHist((h) => pushHistory(h, empty));
+        rebuild(empty);
+      }}
+      onCancel={onClose}
+      onApply={apply}
+      applyDisabled={!session || (!doc.passes.length && !doc.strokes.length)}
+      busy={job.busy}
+      onCancelBusy={job.cancel}
+      error={job.error}
+    >
+      {!session && <Loading error={loadError} />}
+      <Segmented label="Brush" value={mode} options={[["add", "Add to remove mask"], ["erase", "Erase mask"]]} onChange={setMode} />
+      <SliderField label="Brush size" min={REMOVER_SIZE_MIN} max={REMOVER_SIZE_MAX} value={size} onChange={setSize} />
+      <Segmented label="Quality" value={quality} options={[["fast", "Fast"], ["high", "High Quality"]]} onChange={setQuality} />
+      <button
+        type="button"
+        disabled={!session || !!job.busy}
+        onClick={remove}
+        data-remover-strokes={doc.strokes.length}
+        data-remover-passes={doc.passes.length}
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40"
+      >
+        Remove selection
+      </button>
+      {notice && (
+        <p role="status" data-remover-notice className="rounded-md bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-800">
+          {notice}
+        </p>
+      )}
+      <p className="text-xs text-neutral-500">
+        Brush over anything to remove (violet), then Remove selection: the area is rebuilt from its surroundings. Repeat as often as needed; Apply saves everything as one undo step. Space-drag to pan, wheel to zoom.
+      </p>
+    </ImageEditWorkspace>
+  );
+}
+
+// ---------------------------------------------------------------- Batch 29: Magic Grab › Refine grab
+
+/** Grab preview: subject at full strength, everything else dimmed (effective alpha = base + keep − drop). */
+function paintGrabPreview(work: Rgba, base: Float32Array, keep: Uint8ClampedArray, drop: Uint8ClampedArray, out: Rgba, r?: DirtyRect | null) {
+  const W = work.width;
+  const x0 = r ? r.x0 : 0;
+  const y0 = r ? r.y0 : 0;
+  const x1 = r ? r.x1 : work.width - 1;
+  const y1 = r ? r.y1 : work.height - 1;
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++) {
+      const p = y * W + x;
+      const a = Math.max(0, Math.min(1, base[p] + keep[p] / 255 - drop[p] / 255));
+      const i = p * 4;
+      for (let c = 0; c < 3; c++) out.data[i + c] = work.data[i + c] * (0.25 + 0.75 * a) + 235 * 0.75 * (1 - a);
+      out.data[i + 3] = 255;
+    }
+}
+
+export function GrabRefineStudio({ el, onClose, onDone }: { el: ImageElement; onClose: () => void; onDone: (msg: string) => void }) {
+  const [state, setState] = useState<{ src: string; work?: Rgba; base?: Float32Array; k?: number; before?: HTMLCanvasElement; after?: HTMLCanvasElement; out?: Rgba; source?: { full: Rgba; alpha: Float32Array }; error?: string }>({ src: el.src });
+  const [mode, setMode] = useState<"restore" | "erase">("restore");
+  const [size, setSize] = useState(40);
+  const [hist, setHist] = useState<History<StrokeRec[]>>(() => historyOf([]));
+  const [version, setVersion] = useState(0);
+  const masks = useRef<{ keep: Uint8ClampedArray; drop: Uint8ClampedArray } | null>(null);
+  const live = useRef<{ stroke: StrokeRec; a: StrokePainter; b: StrokePainter } | null>(null);
+  const job = useStudioJob();
+  useEffect(() => {
+    const c = new AbortController();
+    loadGrabSource(el.src, c.signal).then(
+      (source) => {
+        if (c.signal.aborted) return;
+        const d = workDims(source.full.width, source.full.height, 1024);
+        const work = d.k < 1 ? downscaleRgba(source.full, d.width, d.height) : cloneRgba(source.full);
+        const base = d.k < 1 ? resizeAlpha(source.alpha, source.full.width, source.full.height, work.width, work.height) : source.alpha;
+        const out = cloneRgba(work);
+        paintGrabPreview(work, base, new Uint8ClampedArray(base.length), new Uint8ClampedArray(base.length), out);
+        setState({ src: el.src, work, base, k: work.width / source.full.width, before: rgbaToCanvas(work), after: rgbaToCanvas(out), out, source });
+      },
+      (e) => !c.signal.aborted && !isAbort(e) && setState({ src: el.src, error: toolErrorMessage(e) }),
+    );
+    return () => c.abort();
+  }, [el.src]);
+  const s = state.src === el.src && state.work ? state : null;
+  const ensure = () => {
+    if (!s) return null;
+    if (!masks.current || masks.current.keep.length !== s.base!.length) masks.current = { keep: new Uint8ClampedArray(s.base!.length), drop: new Uint8ClampedArray(s.base!.length) };
+    return masks.current;
+  };
+  const redraw = (strokes: StrokeRec[]) => {
+    if (!s) return;
+    const m = overrideMasks(strokes, s.work!.width, s.work!.height, s.k!);
+    masks.current = m;
+    paintGrabPreview(s.work!, s.base!, m.keep, m.drop, s.out!);
+    blit(s.after!, s.out!);
+    setVersion((v) => v + 1);
+  };
+  const paint = (pts: StudioPoint[]) => {
+    const l = live.current;
+    const m = ensure();
+    if (!l || !m || !s) return;
+    const d1 = l.a.add(pts);
+    const d2 = l.b.add(pts);
+    const d = d1 && d2 ? unionRect(d1, d2) : (d1 ?? d2);
+    if (!d) return;
+    paintGrabPreview(s.work!, s.base!, m.keep, m.drop, s.out!, d);
+    blit(s.after!, s.out!, d);
+    setVersion((v) => v + 1);
+  };
+  const pointer =
+    s && !job.busy
+      ? {
+          down: (p: StudioPoint, vp: Viewport) => {
+            const m = ensure()!;
+            const restore = mode === "restore";
+            const stroke: StrokeRec = { mode: "add", layer: restore ? 0 : 1, radius: size / 2 / vp.scale, hardness: 0.7, strength: 1, points: [p] };
+            const w = s.work!.width;
+            const h = s.work!.height;
+            live.current = {
+              stroke,
+              a: new StrokePainter(restore ? m.keep : m.drop, w, h, { ...stroke, mode: "add" }, s.k!),
+              b: new StrokePainter(restore ? m.drop : m.keep, w, h, { ...stroke, mode: "sub" }, s.k!),
+            };
+            paint([p]);
+          },
+          move: (p: StudioPoint, _vp: Viewport, dragging: boolean) => {
+            if (!dragging || !live.current) return;
+            live.current.stroke.points.push(p);
+            paint([p]);
+          },
+          up: () => {
+            const l = live.current;
+            live.current = null;
+            if (l) setHist((h) => pushHistory(h, [...h.present, l.stroke]));
+          },
+        }
+      : undefined;
+  const apply = () =>
+    job.run("Finding subject…", async (signal, progress) => {
+      if (!s?.source) return;
+      const from = el.src;
+      const strokes = hist.present;
+      const overrides = strokes.length ? overrideMasks(strokes, s.source.full.width, s.source.full.height, 1) : null;
+      const res = await runMagicGrab(el, { signal, overrides, source: s.source, onStage: (stage, f) => progress(f, stage) });
+      if (signal.aborted) return;
+      if (!commitMagicGrabLayers(el.id, from, res.bg, res.subject, res.layout)) throw new Error("The image changed meanwhile; nothing was applied.");
+      onDone("Subject grabbed onto its own layer. Press Ctrl+Z to undo.");
+      onClose();
+    });
+  return (
+    <ImageEditWorkspace
+      title="Refine grab"
+      tool="magic-grab"
+      ready={!!s}
+      iw={s?.source?.full.width ?? el.naturalWidth ?? 1}
+      ih={s?.source?.full.height ?? el.naturalHeight ?? 1}
+      before={s?.before ?? null}
+      after={s?.after ?? null}
+      version={version}
+      brushPx={s ? size : null}
+      pointer={pointer}
+      canUndo={hist.past.length > 0}
+      canRedo={hist.future.length > 0}
+      onUndo={() => {
+        const h = undoHistory(hist);
+        setHist(h);
+        redraw(h.present);
+      }}
+      onRedo={() => {
+        const h = redoHistory(hist);
+        setHist(h);
+        redraw(h.present);
+      }}
+      onReset={() => {
+        setHist((h) => pushHistory(h, []));
+        redraw([]);
+      }}
+      onCancel={onClose}
+      onApply={apply}
+      applyLabel="Grab"
+      applyDisabled={!s}
+      busy={job.busy}
+      onCancelBusy={job.cancel}
+      error={job.error}
+    >
+      {!s && <Loading error={state.src === el.src ? state.error : undefined} />}
+      <Segmented label="Brush" value={mode} options={[["restore", "Restore"], ["erase", "Erase"]]} onChange={setMode} />
+      <SliderField label="Brush size" min={REMOVER_SIZE_MIN} max={REMOVER_SIZE_MAX} value={size} onChange={setSize} />
+      <p className="text-xs text-neutral-500">The bright area becomes the grabbed subject. Restore adds missed parts, Erase removes extra background; Grab lifts it onto its own layer and fills the gap.</p>
+    </ImageEditWorkspace>
+  );
+}
+
+/** Nearest-sample resize of a float mask (preview only). */
+function resizeAlpha(a: Float32Array, w: number, h: number, W: number, H: number): Float32Array {
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = a[Math.min(h - 1, Math.floor(((y + 0.5) * h) / H)) * w + Math.min(w - 1, Math.floor(((x + 0.5) * w) / W))];
+  return out;
 }
 
 export { DEFAULT_DENOISE, DEFAULT_DETAIL };
