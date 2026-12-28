@@ -18,14 +18,14 @@ export function setImageOpsSync(v: boolean) {
 /** Live workers (for tests / teardown checks). */
 export const liveWorkers = new Set<Worker>();
 
-export function runImageOp(job: ImageOp, signal?: AbortSignal): Promise<Rgba> {
+export function runImageOp(job: ImageOp, signal?: AbortSignal, onProgress?: (f: number) => void): Promise<Rgba> {
   if (signal?.aborted) return Promise.reject(aborted());
   if (forceSync || typeof Worker === "undefined") {
     return new Promise((ok, fail) => {
       setTimeout(() => {
         if (signal?.aborted) return fail(aborted());
         try {
-          ok(runImageOpSync(job));
+          ok(runImageOpSync(job, onProgress));
         } catch (e) {
           fail(e);
         }
@@ -39,7 +39,7 @@ export function runImageOp(job: ImageOp, signal?: AbortSignal): Promise<Rgba> {
     } catch {
       // Worker creation refused (e.g. an embedding policy): same result on this thread.
       try {
-        return ok(runImageOpSync(job));
+        return ok(runImageOpSync(job, onProgress));
       } catch (e) {
         return fail(e);
       }
@@ -55,9 +55,14 @@ export function runImageOp(job: ImageOp, signal?: AbortSignal): Promise<Rgba> {
       fail(aborted());
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    worker.onmessage = (e: MessageEvent<{ ok: true; width: number; height: number; data: Uint8ClampedArray } | { ok: false; error: string }>) => {
-      done();
+    worker.onmessage = (e: MessageEvent<{ ok: true; width: number; height: number; data: Uint8ClampedArray } | { ok: false; error: string } | { progress: number }>) => {
       const m = e.data;
+      // Batch 28: progress reports (long studio ops) keep the job running.
+      if ("progress" in m) {
+        if (!signal?.aborted) onProgress?.(m.progress);
+        return;
+      }
+      done();
       if (m.ok) ok({ width: m.width, height: m.height, data: m.data });
       else fail(new Error(m.error));
     };

@@ -7,6 +7,8 @@ import {
   ChevronDown,
   Clapperboard,
   Crop,
+  Aperture,
+  Brush,
   Droplets,
   Eraser,
   Expand,
@@ -405,7 +407,9 @@ export function ImageEditPanel() {
           {raster("upscale", "Upscale", Maximize2)}
           {raster("bg-remover", "BG Remover", Scissors)}
           {raster("eraser", "Magic Eraser", Eraser)}
+          {raster("pixel-eraser", "Pixel Eraser", Brush)}
           <ToolButton label="Blur" Icon={Droplets} src={src} onClick={() => setView("blur")} />
+          {raster("portion-blur", "Portion Blur", Aperture)}
           {raster("autofocus", "Auto Focus", Focus)}
           {raster("retouch", "Face Retouch", Smile)}
         </ToolGroup>

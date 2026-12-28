@@ -3469,6 +3469,18 @@
             "typecheck 0; eslint 0/0; vitest 1098/1099 (batch10 3D flake alone 42/42); build: 0 served maps, 0 secrets in client chunks; JS / 580.0, /login 573.3, /view 571.2 KB (unchanged); package.json untouched",
             "live 9/9 (fake Google, 127.0.0.1:3101); jitter 261 STABLE, CLS 0 (one earlier run: 0.003 once on the Templates switch, clean on rerun); smoke 619/619 (612 + B27-1..7; one earlier run hit the known B19-7 Back race and a transient fonts.googleapis.com connection close, clean on rerun); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
         ]
+    },
+    "B28-MASTER-IMAGE-STUDIO-PART1-BG-UPSCALE-ERASER-BLUR": {
+        "title": "Batch 28: Image Studio part 1: BG Remover studio matte (guided edge snap + halo decontamination, 2560 px, Refine edges: Edge shift / Feather / Decontaminate / Restore-Erase brush), real 2× / 4× upscaler (Lanczos-3 stages + edge-directed, flat-zone denoise, luma-only detail, split-curtain compare + 1:1 loupe), Pixel Eraser (alpha-only, exact Restore) and Portion Blur (reflect-edge Gaussian, Rect / Ellipse / Brush, feather, invert) on a shared zoom / pan / undo studio workspace",
+        "completed": "2026-12-28",
+        "spec": "specs/parity/batch28-image-studio-part1.md",
+        "verification": [
+            "forensics: upscale used the browser canvas resampler + RGB unsharp with no overshoot clamp; BG cut-out kept background-coloured edge RGB (halo) and was flattened to 1600 px; no pixel eraser / portion blur",
+            "new: lib/image/{studioCore,pixelEraser,portionBlur,bgMatting,upscaler,bgCutout}.ts, components/editor/tools/{ImageEditWorkspace,studioViews}.tsx, tests/batch28-image-studio-part1.test.ts (32 tests; 4 mutants caught: upscale multiplier, decontaminateEdges, eraser Restore buffer, blur outside preservation)",
+            "modified: lib/imageTools/{ops,runner}.ts, lib/workers/inpaint.worker.ts (new ops + progress), lib/bgRemover.ts (opt-in matte), store/imageTools.ts, components/editor/panels/{ImagePanels.tsx,tools/ToolViews.tsx}, components/editor/BgRemoverButton.tsx, scripts/smoke.mjs (IE1 / B9-1 tiles, B9-7 readout, B28-1..6); Magic Eraser / Magic Grab / Grab Text untouched",
+            "typecheck 0; eslint 0/0; vitest 1130/1131 (batch10 3D flake alone 42/42); build: 0 served maps, 0 secrets; JS / 580.0, /login 573.3, /view 571.2 KB (unchanged); package.json untouched",
+            "live 6/6 (fake Google preload from the first run, 127.0.0.1:3101, 0 non-loopback requests); jitter 261 STABLE, CLS 0; smoke 625/625 (619 + B28-1..6), 0 console / CSP errors, 0 unhandled rejections; Google calls answered by the preload only; our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+        ]
     }
   }
 }

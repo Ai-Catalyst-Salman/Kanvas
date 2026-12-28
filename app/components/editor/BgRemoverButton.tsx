@@ -51,7 +51,8 @@ export function BgRemoverButton({ el }: { el: ImageElement }) {
     setPhase({ kind: "busy", stage: "loading_model" });
     try {
       const { removeImageBackground } = await import("@/lib/bgRemover");
-      const out = await removeImageBackground(from, { signal: c.signal, onProgress: (stage) => !c.signal.aborted && setPhase({ kind: "busy", stage }) });
+      // Batch 28: studio matte (guided edge snap + halo decontamination, up to 2560 px).
+      const out = await removeImageBackground(from, { signal: c.signal, matte: {}, onProgress: (stage) => !c.signal.aborted && setPhase({ kind: "busy", stage }) });
       if (c.signal.aborted) return;
       applyCutout(el.id, from, out.src);
       // Batch 9: Auto Focus / Magic Grab reuse this result instead of running the model again.

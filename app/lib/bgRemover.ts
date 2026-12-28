@@ -27,6 +27,12 @@ export type BgStage = "loading_model" | "processing";
 export interface BgRemoveOptions {
   signal?: AbortSignal;
   onProgress?: (stage: BgStage) => void;
+  /**
+   * Batch 28 (opt-in, used by the BG Remover tool and toolbar button): studio matting of the
+   * cut-out: guided-filter edge snap + halo decontamination, at up to 2560 px instead of 1600 px.
+   * Callers that only need a subject mask (Magic Grab / Auto Focus) leave it off.
+   */
+  matte?: { decontaminate?: number };
 }
 
 /** Remove the background of `input`; resolves to a PNG with alpha. */
@@ -260,6 +266,10 @@ export async function removeImageBackground(src: string, opts: BgRemoveOptions =
     const out = await pickImpl()(input, opts);
     if (signal?.aborted) throw aborted(signal);
     if (!out || !out.size) throw new Error("Background removal returned no image.");
+    if (opts.matte) {
+      const { finishCutout } = await import("./image/bgCutout");
+      return finishCutout(src, out, opts.matte, signal);
+    }
     return toCompactDataUrl(out, { alpha: true });
   })();
   if (!signal) return run;

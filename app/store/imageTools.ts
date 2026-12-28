@@ -20,6 +20,8 @@ export type ToolView =
   | "autofocus"
   | "retouch"
   | "eraser"
+  | "pixel-eraser"
+  | "portion-blur"
   | "grab"
   | "grabtext"
   | { info: Tier2Id };
@@ -79,4 +81,4 @@ export const useImageTools = create<ImageToolsState>((set) => ({
 }));
 
 /** Views that edit pixels of one image element (closed when the selection changes). */
-export const isRasterView = (v: ToolView) => typeof v === "string" && ["upscale", "bg-remover", "autofocus", "retouch", "eraser", "grab", "grabtext"].includes(v);
+export const isRasterView = (v: ToolView) => typeof v === "string" && ["upscale", "bg-remover", "autofocus", "retouch", "eraser", "pixel-eraser", "portion-blur", "grab", "grabtext"].includes(v);

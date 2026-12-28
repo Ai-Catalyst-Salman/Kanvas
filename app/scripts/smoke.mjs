@@ -682,7 +682,7 @@ const imgId = await imgEl.getAttribute("data-element-id");
 const filterUrl = (loc) => loc.evaluate((n) => [...n.querySelectorAll("*")].map((x) => getComputedStyle(x).filter).find((f) => f.includes("url(")) ?? "none");
 // IE1. Tools (Batch 9 layout): Enhance keeps Adjust / Blur; Auto enhance, Crop, Flip H, Flip V, Shadows live under Edit & Effects
 const toolNames = async (group) => (await editRegion().getByRole("group", { name: group, exact: true }).locator("[data-tool-tile]").evaluateAll((n) => n.map((x) => x.getAttribute("data-tool-tile")))).join(",");
-check("IE1 Tools: Enhance and Edit & Effects groups", (await toolNames("Enhance")) === "Adjust,Upscale,BG Remover,Magic Eraser,Blur,Auto Focus,Face Retouch" && (await toolNames("Edit & Effects")) === "Auto enhance,Crop,Flip H,Flip V,Shadows", `${await toolNames("Enhance")} | ${await toolNames("Edit & Effects")}`);
+check("IE1 Tools: Enhance and Edit & Effects groups", (await toolNames("Enhance")) === "Adjust,Upscale,BG Remover,Magic Eraser,Pixel Eraser,Blur,Portion Blur,Auto Focus,Face Retouch" && (await toolNames("Edit & Effects")) === "Auto enhance,Crop,Flip H,Flip V,Shadows", `${await toolNames("Enhance")} | ${await toolNames("Edit & Effects")}`);
 // IE2. Filter dropdown: preset, intensity drag = one step, Reset
 const filterBtn = () => editRegion().getByRole("button", { name: /^Filter, current: / });
 if ((await filterBtn().getAttribute("aria-expanded")) !== "true") await filterBtn().click();
@@ -5099,7 +5099,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const round = await tile("Upscale").locator("span").first().evaluate((n) => getComputedStyle(n).borderRadius);
   check(
     "B9-1 Tools panel: Enhance / Reimagine / Select elements / Edit & Effects circular tiles; Tier-2 tiles carry an AI API pill",
-    groups.Enhance === "Adjust,Upscale,BG Remover,Magic Eraser,Blur,Auto Focus,Face Retouch" &&
+    groups.Enhance === "Adjust,Upscale,BG Remover,Magic Eraser,Pixel Eraser,Blur,Portion Blur,Auto Focus,Face Retouch" &&
       groups.Reimagine === "Magic Edit,Image to Video,BG Generator,Magic Expand" &&
       groups["Select elements"] === "Magic Layers,Magic Grab,Grab Text" &&
       groups["Edit & Effects"] === "Auto enhance,Crop,Flip H,Flip V,Shadows" &&
@@ -5233,10 +5233,247 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await pressUndo();
   await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
   check(
-    "B9-7 Upscale: 'Before: 600 × 400 px → After: 1200 × 800 px' (2×) / 2400 × 1600 (4×); result 2400×1600 px in the SAME frame; ONE undo step",
-    read2 === "Before: 600 × 400 px → After: 1200 × 800 px" && read4 === "Before: 600 × 400 px → After: 2400 × 1600 px" && JSON.stringify(upNat) === "[2400,1600]" && sameBox(upBox, origBox) && (await srcOf(photoId)) === origSrc,
+    "B9-7 Upscale: 'Original: 600 × 400 px → Upscaled: 1200 × 800 px' (2×) / 2400 × 1600 (4×); result 2400×1600 px in the SAME frame; ONE undo step",
+    read2 === "Original: 600 × 400 px → Upscaled: 1200 × 800 px" && read4 === "Original: 600 × 400 px → Upscaled: 2400 × 1600 px" && JSON.stringify(upNat) === "[2400,1600]" && sameBox(upBox, origBox) && (await srcOf(photoId)) === origSrc,
     JSON.stringify({ read2, read4, upNat, upBox, origBox }),
   );
+
+  // ================= Batch 28: Image Studio part 1 (Upscale, Pixel Eraser, Portion Blur, BG Remover refine) =================
+  {
+    // B28 helpers: pixel probes (decoded in the page), the studio dialog, image-px → screen mapping.
+    const probe = (src, pts) =>
+      page.evaluate(
+        async ({ src, pts }) => {
+          const bmp = await createImageBitmap(await (await fetch(src)).blob());
+          const c = new OffscreenCanvas(bmp.width, bmp.height);
+          const x = c.getContext("2d");
+          x.drawImage(bmp, 0, 0);
+          const d = x.getImageData(0, 0, bmp.width, bmp.height).data;
+          const at = (fx, fy) => {
+            const i = (Math.min(bmp.height - 1, Math.floor(fy * bmp.height)) * bmp.width + Math.min(bmp.width - 1, Math.floor(fx * bmp.width))) * 4;
+            return [d[i], d[i + 1], d[i + 2], d[i + 3]];
+          };
+          // Gradient energy: mean Δ² (right + down) over a fractional patch (mean |Δ| is total variation, which blur preserves on monotone edges).
+          const hf = ([x0, y0, x1, y1]) => {
+            let s = 0;
+            let n = 0;
+            for (let y = Math.floor(y0 * bmp.height); y < Math.floor(y1 * bmp.height) - 1; y++)
+              for (let xx = Math.floor(x0 * bmp.width); xx < Math.floor(x1 * bmp.width) - 1; xx++) {
+                const i = (y * bmp.width + xx) * 4;
+                s += (d[i] - d[i + 4]) ** 2 + (d[i] - d[i + bmp.width * 4]) ** 2;
+                n++;
+              }
+            return n ? s / n : 0;
+          };
+          return { w: bmp.width, h: bmp.height, mime: src.slice(5, src.indexOf(";")), px: pts.map((p) => (p.length === 2 ? at(p[0], p[1]) : hf(p))) };
+        },
+        { src, pts },
+      );
+    const studio = (tool) => page.locator(`[role="dialog"][data-studio="${tool}"]`);
+    /** Image px → client px inside an open studio (fit is centred; zoom % is CSS px per image px). */
+    const studioMap = async (tool, iw, ih) => {
+      const box = await studio(tool).locator("[data-studio-canvas]").boundingBox();
+      const k = Number((await studio(tool).locator("[data-studio-zoom]").innerText()).replace("%", "")) / 100;
+      return (x, y) => ({ x: box.x + box.width / 2 + (x - iw / 2) * k, y: box.y + box.height / 2 + (y - ih / 2) * k });
+    };
+    const drag = async (pts) => {
+      await page.mouse.move(pts[0].x, pts[0].y);
+      await page.mouse.down();
+      for (const p of pts.slice(1)) await page.mouse.move(p.x, p.y, { steps: 6 });
+      await page.mouse.up();
+    };
+    const errs0 = errors.length;
+    const csp0 = await page.evaluate(() => window.__csp?.length ?? 0);
+    const origCount = await els().count();
+
+    // B28-1. Upscale: Original → Upscaled readout, split-curtain compare with loupe, Apply = ×2 pixels in the same frame, ONE undo.
+    await openTools();
+    await back9();
+    await tile("Upscale").click();
+    const up28 = region().locator("[data-tool-view='upscale']");
+    await up28.waitFor();
+    const read28 = await up28.locator("[data-upscale-readout]").innerText();
+    const sliders28 = (await up28.getByRole("slider", { name: "Detail enhancement" }).count()) === 1 && (await up28.getByRole("slider", { name: "Denoise" }).count()) === 1;
+    await up28.getByRole("button", { name: "Compare before / after" }).click();
+    const upStudio = studio("upscale");
+    await upStudio.waitFor();
+    await bWait(async () => (await upStudio.getAttribute("data-ready")) === "true", 60000);
+    const cmpRead = await upStudio.locator("[data-upscale-compare-readout]").innerText();
+    const curtain = (await upStudio.getByRole("button", { name: "Before / After" }).getAttribute("aria-pressed")) === "true";
+    const upReady = await bWait(async () => !(await upStudio.getByRole("button", { name: "Apply", exact: true }).isDisabled()), 60000);
+    await upStudio.getByRole("button", { name: "Apply", exact: true }).click();
+    await bWait(async () => JSON.stringify(await natOf(photoId)) === "[1200,800]", 15000);
+    const upNat28 = await natOf(photoId);
+    const upBox28 = await boxOf(photoId);
+    const upClosed = (await upStudio.count()) === 0;
+    await page.keyboard.press("Escape");
+    await photo.click({ force: true });
+    await page.keyboard.press("Control+z");
+    await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+    check(
+      "B28-1 Upscale 2×: 'Original: 600 × 400 px → Upscaled: 1200 × 800 px', Detail / Denoise sliders, split-curtain compare studio, Apply = 1200 × 800 px in the SAME frame, Ctrl+Z restores",
+      read28 === "Original: 600 × 400 px → Upscaled: 1200 × 800 px" && cmpRead === read28 && sliders28 && curtain && upReady && upClosed && JSON.stringify(upNat28) === "[1200,800]" && sameBox(upBox28, origBox) && (await srcOf(photoId)) === origSrc,
+      JSON.stringify({ read28, cmpRead, sliders28, curtain, upReady, upClosed, upNat28, upBox28 }),
+    );
+
+    // B28-2. Pixel Eraser: erase stroke through the centre → alpha 0 there, Restore brings pixels back, corner untouched; Apply = ONE undo step.
+    await openTools();
+    await back9();
+    await tile("Pixel Eraser").click();
+    const pe = studio("pixel-eraser");
+    await pe.waitFor();
+    await bWait(async () => (await pe.getAttribute("data-ready")) === "true", 15000);
+    let map = await studioMap("pixel-eraser", 600, 400);
+    await drag([map(240, 200), map(300, 200), map(360, 200)]);
+    await pe.getByRole("radio", { name: "Restore" }).click();
+    await drag([map(240, 200), map(255, 200)]);
+    const undoOn = !(await pe.getByRole("button", { name: "Undo" }).isDisabled());
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+y");
+    const docUntouched = (await srcOf(photoId)) === origSrc && (await els().count()) === origCount;
+    await pe.getByRole("button", { name: "Apply", exact: true }).click();
+    await bWait(async () => (await srcOf(photoId)) !== origSrc && (await pe.count()) === 0, 30000);
+    const peSrc = await srcOf(photoId);
+    const pePx = await probe(peSrc, [
+      [0.5, 0.5],
+      [345 / 600, 0.5],
+      [245 / 600, 0.5],
+      [0.01, 0.01],
+      [0.99, 0.99],
+    ]);
+    const peBox = await boxOf(photoId);
+    await page.keyboard.press("Escape");
+    await photo.click({ force: true });
+    await page.keyboard.press("Control+z");
+    await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+    check(
+      "B28-2 Pixel Eraser: stroke at the centre → alpha 0 (PNG, 600 × 400 native), Restore stroke → alpha 255 again, corners 255; Ctrl+Z / Ctrl+Y inside the studio never touch the document; Apply same frame; Ctrl+Z restores",
+      undoOn && docUntouched && pePx.mime === "image/png" && pePx.w === 600 && pePx.h === 400 && pePx.px[0][3] === 0 && pePx.px[1][3] === 0 && pePx.px[2][3] === 255 && pePx.px[3][3] === 255 && pePx.px[4][3] === 255 && sameBox(peBox, origBox) && (await srcOf(photoId)) === origSrc,
+      JSON.stringify({ undoOn, docUntouched, pePx, peBox }),
+    );
+
+    // B28-3. Portion Blur: Rectangle over the text + Brush stroke, Ctrl+Z / Ctrl+Y in the studio, Invert → text stays sharp, the rest blurs; ONE undo.
+    await openTools();
+    await back9();
+    await tile("Portion Blur").click();
+    const pb = studio("portion-blur");
+    await pb.waitFor();
+    await bWait(async () => (await pb.getAttribute("data-ready")) === "true", 20000);
+    map = await studioMap("portion-blur", 600, 400);
+    await drag([map(100, 25), map(300, 70), map(500, 115)]);
+    const shapes1 = await pb.locator("[data-blur-shape='rect']").count();
+    await page.keyboard.press("Control+z");
+    const shapes0 = await pb.locator("[data-blur-shape]").count();
+    await page.keyboard.press("Control+y");
+    const shapesRedo = await pb.locator("[data-blur-shape='rect']").count();
+    await pb.getByRole("radio", { name: "Brush" }).click();
+    await drag([map(60, 300), map(120, 320), map(180, 340)]);
+    await pb.getByRole("checkbox", { name: /Invert mask/ }).check();
+    await pb.getByRole("slider", { name: "Blur strength" }).fill("14");
+    const pbDocUntouched = (await srcOf(photoId)) === origSrc && (await els().count()) === origCount;
+    await bWait(async () => !(await pb.getByRole("button", { name: "Apply", exact: true }).isDisabled()), 5000);
+    await pb.getByRole("button", { name: "Apply", exact: true }).click();
+    await bWait(async () => (await srcOf(photoId)) !== origSrc && (await pb.count()) === 0, 30000);
+    const pbSrc = await srcOf(photoId);
+    // Patches: the text inside the rectangle (kept sharp) and the blue square's edge (blurred).
+    const patches = [
+      [130 / 600, 45 / 400, 470 / 600, 95 / 400],
+      [505 / 600, 320 / 400, 565 / 600, 375 / 400],
+    ];
+    const before = await probe(origSrc, patches);
+    const after = await probe(pbSrc, patches);
+    const pbBox = await boxOf(photoId);
+    await page.keyboard.press("Escape");
+    await photo.click({ force: true });
+    await page.keyboard.press("Control+z");
+    await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+    const sharpKept = after.px[0] / before.px[0];
+    const blurredOut = after.px[1] / before.px[1];
+    check(
+      "B28-3 Portion Blur: Rectangle (draw, Ctrl+Z removes, Ctrl+Y restores) + Brush + Invert: text inside the selection keeps ≥ 85 % of its detail, the blue square outside loses ≥ 60 %; same frame; Ctrl+Z restores",
+      shapes1 === 1 && shapes0 === 0 && shapesRedo === 1 && pbDocUntouched && sharpKept >= 0.85 && blurredOut <= 0.4 && after.w === 600 && sameBox(pbBox, origBox) && (await srcOf(photoId)) === origSrc,
+      JSON.stringify({ shapes1, shapes0, shapesRedo, pbDocUntouched, sharpKept, blurredOut, before: before.px, after: after.px, pbBox }),
+    );
+
+    // B28-4. BG Remover: 1-click (mock model) → PNG cut-out (corner 0, centre 255, original kept); Refine edges studio: Edge shift /
+    // Feather / Decontaminate / Restore-Erase brush; Erase at the centre → alpha 0; Apply keeps Restore original; ONE undo each.
+    await openTools();
+    await back9();
+    await tile("BG Remover").click();
+    const bg = region().locator("[data-tool-view='bg-remover']");
+    await bg.waitFor();
+    await bg.getByRole("button", { name: "Remove background" }).click();
+    await bWait(async () => (await bg.locator("[data-tool-done]").count()) === 1, 30000);
+    const cutSrc = await srcOf(photoId);
+    const cutPx = await probe(cutSrc, [
+      [0.01, 0.01],
+      [0.5, 0.62],
+    ]);
+    await bg.getByRole("button", { name: "Refine edges" }).click();
+    const rf = studio("bg-refine");
+    await rf.waitFor();
+    await bWait(async () => (await rf.getAttribute("data-ready")) === "true", 15000);
+    const controls = (await rf.getByRole("slider", { name: "Edge shift" }).count()) + (await rf.getByRole("slider", { name: "Feather / Smooth" }).count()) + (await rf.getByRole("slider", { name: "Decontaminate colors" }).count());
+    const deconDefault = await rf.getByRole("slider", { name: "Decontaminate colors" }).inputValue();
+    const brushModes = (await rf.getByRole("radiogroup", { name: "Refine brush" }).getByRole("radio").allInnerTexts()).join(",");
+    await rf.getByRole("slider", { name: "Edge shift" }).fill("-1");
+    await rf.getByRole("slider", { name: "Feather / Smooth" }).fill("1");
+    await rf.getByRole("radio", { name: "Erase" }).click();
+    map = await studioMap("bg-refine", 600, 400);
+    await drag([map(290, 250), map(310, 250)]);
+    await page.waitForTimeout(400);
+    await rf.getByRole("button", { name: "Apply", exact: true }).click();
+    await bWait(async () => (await srcOf(photoId)) !== cutSrc && (await rf.count()) === 0, 30000);
+    const refSrc = await srcOf(photoId);
+    const refPx = await probe(refSrc, [
+      [0.5, 250 / 400],
+      [0.01, 0.01],
+      [0.5, 175 / 400],
+    ]);
+    const keepsOriginal = (await bg.getByRole("button", { name: "Restore original" }).count()) === 1;
+    const bgBox = await boxOf(photoId);
+    await page.keyboard.press("Escape");
+    await photo.click({ force: true });
+    await page.keyboard.press("Control+z");
+    await bWait(async () => (await srcOf(photoId)) === cutSrc, 5000);
+    const undo1 = (await srcOf(photoId)) === cutSrc;
+    await page.keyboard.press("Control+z");
+    await bWait(async () => (await srcOf(photoId)) === origSrc, 5000);
+    check(
+      "B28-4 BG Remover: 1-click cut-out PNG (corner α 0, subject α 255); Refine edges studio (Edge shift, Feather / Smooth, Decontaminate 75 %, Restore / Erase brush); Erase stroke → centre α 0, subject kept, Restore original kept; one undo step each",
+      cutPx.mime === "image/png" && cutPx.px[0][3] === 0 && cutPx.px[1][3] === 255 && controls === 3 && deconDefault === "75" && brushModes === "Restore,Erase" && refPx.mime === "image/png" && refPx.px[0][3] === 0 && refPx.px[1][3] === 0 && refPx.px[2][3] === 255 && keepsOriginal && sameBox(bgBox, origBox) && undo1 && (await srcOf(photoId)) === origSrc,
+      JSON.stringify({ cutPx, controls, deconDefault, brushModes, refPx, keepsOriginal, bgBox, undo1 }),
+    );
+
+    // B28-5. 375 / 768 / 1024 / 1440: every studio modal fits (0 px horizontal overflow, dialog inside the viewport).
+    const vp0 = page.viewportSize();
+    const vp28 = [];
+    for (const [w, h] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(300);
+      await openTools();
+      await back9();
+      const row = { w };
+      for (const [t, tool] of [["Pixel Eraser", "pixel-eraser"], ["Portion Blur", "portion-blur"]]) {
+        await tile(t).click();
+        const d = studio(tool);
+        await d.waitFor();
+        await page.waitForTimeout(250);
+        const b = await d.boundingBox();
+        row[tool] = { of: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), inside: !!b && b.x >= 0 && b.x + b.width <= w && b.y >= 0 && b.y + b.height <= h };
+        await d.getByRole("button", { name: "Cancel", exact: true }).click();
+        await d.waitFor({ state: "detached" });
+        await back9();
+      }
+      vp28.push(row);
+    }
+    await page.setViewportSize(vp0);
+    check("B28-5 375 / 768 / 1024 / 1440: Pixel Eraser and Portion Blur studios open inside the viewport with 0 px horizontal overflow", vp28.every((r) => ["pixel-eraser", "portion-blur"].every((t) => r[t].of <= 0 && r[t].inside)), JSON.stringify(vp28));
+
+    const h28 = await page.evaluate((n) => ({ csp: (window.__csp ?? []).slice(n), unhandled: window.__unhandled ?? [] }), csp0);
+    const err28 = errors.slice(errs0);
+    check("B28-6 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 28 studio flows", err28.length === 0 && h28.csp.length === 0 && h28.unhandled.length === 0, JSON.stringify({ err: err28.slice(0, 3), ...h28 }));
+  }
 
   // B9-8. Magic Eraser from the toolbar: overlay aligned 1:1 (two zoom levels), stroke / undo stroke, Apply Erase removes the blue square only, ONE undo step.
   await photo.click({ force: true });

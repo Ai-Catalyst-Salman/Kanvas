@@ -1,18 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Eraser, Loader2, RotateCcw, ScanText, Sparkles, Trash2, Undo2, Wand2, X } from "lucide-react";
+import { ArrowLeft, Eraser, Loader2, RotateCcw, ScanText, SplitSquareHorizontal, Sparkles, Trash2, Undo2, Wand2, X } from "lucide-react";
 import type { ImageElement } from "@/lib/schema";
 import { useImageTools, type Tier2Id, type ToolView } from "@/store/imageTools";
 import { applyMaskAlpha, planUpscale, resizeMask, type AutoFocusOptions, type FocusMode, type RetouchOptions, type Rgba } from "@/lib/imageTools/core";
 import { boxesToMask, planGrabText, strokesToMask, subjectMaskProblem } from "@/lib/imageTools/geometry";
-import { encodeRgba, loadRgba, rgbaToCanvas, sourceSize, toolErrorMessage, upscaleRgba } from "@/lib/imageTools/raster";
+import { encodeRgba, loadRgba, rgbaToCanvas, sourceSize, toolErrorMessage } from "@/lib/imageTools/raster";
 import { runImageOp } from "@/lib/imageTools/runner";
 import { runInpaint } from "@/lib/imageInpaint";
 import { getSubjectMask } from "@/lib/imageMaskCache";
 import { markConfidence, recognizeLines } from "@/lib/ocr";
 import { applyCutout, restoreOriginal } from "../../BgRemoverButton";
 import { commitGrabText, commitImagePixels, commitMagicGrab } from "../../tools/toolActions";
+import { BgRefineStudio, DEFAULT_DENOISE, DEFAULT_DETAIL, PixelEraserStudio, PortionBlurStudio, UpscaleCompareStudio } from "../../tools/studioViews";
 import { SliderField, cx } from "../../ui";
 
 /**
@@ -211,9 +212,11 @@ const back = () => useImageTools.getState().setView("root");
 
 function UpscaleView({ el }: { el: ImageElement }) {
   const [factor, setFactor] = useState<2 | 4>(2);
-  const [sharp, setSharp] = useState(35);
-  const [denoise, setDenoise] = useState(10);
+  const [detail, setDetail] = useState(DEFAULT_DETAIL);
+  const [denoise, setDenoise] = useState(DEFAULT_DENOISE);
   const [nat, setNat] = useState<{ src: string; w: number; h: number } | null>(null);
+  const [compare, setCompare] = useState(false);
+  const [doneNote, setDoneNote] = useState<string | null>(null);
   const job = useJob();
   useEffect(() => {
     if (el.naturalWidth && el.naturalHeight) return;
@@ -231,12 +234,12 @@ function UpscaleView({ el }: { el: ImageElement }) {
   const apply = () =>
     job.run("Upscaling on this device…", async (signal, status) => {
       if (!plan || atCap) return;
+      setDoneNote(null);
       const from = el.src;
-      let img = await upscaleRgba(from, plan, signal);
-      if (sharp > 0 || denoise > 0) {
-        status("Sharpening…");
-        img = await runImageOp({ op: "sharpen", img, sharpness: sharp, denoise }, signal);
-      }
+      // Batch 28: real pixel upscaler in the worker (Lanczos-3 2× stages + edge-directed refine,
+      // flat-zone denoise, luminance-only detail), from the full-resolution source.
+      const src = await loadRgba(from, { maxEdge: 4096, signal });
+      const img = await runImageOp({ op: "upscale", img: src, scale: factor, detail, denoise }, signal, (f) => status(`Upscaling on this device… ${Math.round(f * 100)}%`));
       status("Saving…");
       const enc = encodeRgba(img);
       if (signal.aborted) return;
@@ -262,16 +265,25 @@ function UpscaleView({ el }: { el: ImageElement }) {
           ))}
         </div>
         <p data-upscale-readout className="rounded-lg bg-neutral-50 px-3 py-2 text-sm tabular-nums text-neutral-800">
-          {plan ? `Before: ${w} × ${h} px → After: ${plan.width} × ${plan.height} px` : "Reading image size…"}
+          {plan ? `Original: ${w} × ${h} px → Upscaled: ${plan.width} × ${plan.height} px` : "Reading image size…"}
         </p>
         {plan?.capped && !atCap && <p className="text-xs text-amber-700">Capped at 4096 px on the long edge ({Math.round(plan.factor * 100) / 100}× instead of {factor}×).</p>}
         {atCap && <p className="text-xs text-amber-700">This image is already 4096 px or larger on its long edge, so it can&apos;t be upscaled further.</p>}
-        <SliderField label="Sharpness" min={0} max={100} value={sharp} onChange={setSharp} />
-        <SliderField label="Light denoise" min={0} max={50} value={denoise} onChange={setDenoise} />
+        <SliderField label="Detail enhancement" min={0} max={100} value={detail} onChange={setDetail} />
+        <SliderField label="Denoise" min={0} max={100} value={denoise} onChange={setDenoise} />
+        <button
+          type="button"
+          disabled={!plan || atCap || !!job.busy || el.locked}
+          onClick={() => setCompare(true)}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-40"
+        >
+          <SplitSquareHorizontal size={15} aria-hidden /> Compare before / after
+        </button>
         <p className="text-xs text-neutral-500">The image keeps its exact place and size on the page; only its pixel density changes.</p>
         {job.busy && <Busy label={job.busy} onCancel={job.cancel} />}
         {job.error && <ErrorNote message={job.error} onRetry={apply} />}
-        {job.note && <p role="status" data-tool-done className="text-xs text-emerald-700">{job.note}</p>}
+        {(job.note ?? doneNote) && <p role="status" data-tool-done className="text-xs text-emerald-700">{job.note ?? doneNote}</p>}
+        {compare && <UpscaleCompareStudio el={el} factor={factor} detail={detail} denoise={denoise} onClose={() => setCompare(false)} onApplied={setDoneNote} />}
       </div>
       <ApplyBar onCancel={back} onApply={apply} disabled={!plan || atCap} busy={!!job.busy} />
     </div>
@@ -623,11 +635,13 @@ function GrabTextView({ el }: { el: ImageElement }) {
 
 function BgRemoverView({ el }: { el: ImageElement }) {
   const job = useJob();
+  const [refine, setRefine] = useState(false);
   const run = () =>
     job.run("Loading AI model…", async (signal, status) => {
       const from = el.src;
       const { removeImageBackground } = await import("@/lib/bgRemover");
-      const out = await removeImageBackground(from, { signal, onProgress: (s) => status(s === "loading_model" ? "Loading AI model…" : "Removing background…") });
+      // Batch 28: studio matte (edge snap + halo decontamination at up to 2560 px).
+      const out = await removeImageBackground(from, { signal, matte: {}, onProgress: (s) => status(s === "loading_model" ? "Loading AI model…" : "Removing background…") });
       if (!applyCutout(el.id, from, out.src)) return "The image changed meanwhile; nothing was applied.";
       void import("@/lib/imageMaskCache").then((m) => m.seedFromCutout(from, out.src)).catch(() => {});
       return "Background removed. Press Ctrl+Z to undo.";
@@ -640,14 +654,40 @@ function BgRemoverView({ el }: { el: ImageElement }) {
           <Wand2 size={15} aria-hidden /> Remove background
         </button>
         {el.bgRemoved && el.originalSrc && (
+          <button type="button" disabled={!!job.busy || el.locked} onClick={() => setRefine(true)} className="flex w-full items-center justify-center gap-2 rounded-lg border border-violet-300 py-2 text-sm font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-40">
+            <Sparkles size={15} aria-hidden /> Refine edges
+          </button>
+        )}
+        {el.bgRemoved && el.originalSrc && (
           <button type="button" onClick={() => restoreOriginal(el.id)} className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50">
             <Undo2 size={15} aria-hidden /> Restore original
           </button>
         )}
+        <p className="text-xs text-neutral-500">Edges are snapped to the photo and cleaned of background colour (halo) automatically. Use Refine edges to shift, feather, or brush-correct the cut-out.</p>
         {job.busy && <Busy label={job.busy} onCancel={job.cancel} />}
         {job.error && <ErrorNote message={job.error} onRetry={run} />}
         {job.note && <p role="status" data-tool-done className="text-xs text-emerald-700">{job.note}</p>}
       </div>
+      {refine && <BgRefineStudio el={el} onClose={() => setRefine(false)} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Batch 28: Pixel Eraser / Portion Blur (studio)
+
+function StudioEntryView({ el, view, title, subtitle }: { el: ImageElement; view: "pixel-eraser" | "portion-blur"; title: string; subtitle: string }) {
+  const [open, setOpen] = useState(true);
+  const Studio = view === "pixel-eraser" ? PixelEraserStudio : PortionBlurStudio;
+  return (
+    <div className="flex min-h-full flex-col" data-tool-view={view}>
+      <ToolHeader title={title} subtitle={subtitle} onBack={back} />
+      <div className="flex-1 space-y-3">
+        <button type="button" disabled={el.locked} onClick={() => setOpen(true)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
+          Open {title}
+        </button>
+        <p className="text-xs text-neutral-500">Edits run at the image&apos;s full resolution and apply as one undo step.</p>
+      </div>
+      {open && !el.locked && <Studio el={el} onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -705,6 +745,10 @@ export default function ToolViewHost({ view, el }: { view: ToolView; el: ImageEl
       return <GrabTextView key={el.id} el={el} />;
     case "bg-remover":
       return <BgRemoverView key={el.id} el={el} />;
+    case "pixel-eraser":
+      return <StudioEntryView key={el.id} el={el} view="pixel-eraser" title="Pixel Eraser" subtitle="Erase or restore exact pixels" />;
+    case "portion-blur":
+      return <StudioEntryView key={el.id} el={el} view="portion-blur" title="Portion Blur" subtitle="Blur a brushed, rectangular or elliptical area" />;
     default:
       return null;
   }
