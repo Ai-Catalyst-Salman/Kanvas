@@ -38,6 +38,8 @@ export interface DriveFile {
   createdTime?: string;
   modifiedTime?: string;
   appProperties?: Record<string, string>;
+  /** Batch 25: "Kanvas <type> · Open in Kanvas: <link>" on designs. */
+  description?: string;
   thumbnailLink?: string;
   size?: string;
   /** Batch 21: who may do what (lib/drive/rbac resolveFileAccessRole). */
@@ -61,7 +63,7 @@ export interface DriveUser {
 }
 
 // Batch 21: ownership and capabilities come with every file, so the role is known wherever a file is.
-export const FILE_FIELDS = `id,name,mimeType,parents,trashed,explicitlyTrashed,createdTime,modifiedTime,appProperties,thumbnailLink,size,${ACCESS_FIELDS}`;
+export const FILE_FIELDS = `id,name,mimeType,parents,trashed,explicitlyTrashed,createdTime,modifiedTime,appProperties,description,thumbnailLink,size,${ACCESS_FIELDS}`;
 
 export interface DriveClientOptions {
   /** Current access token, or null when signed out. */
@@ -243,7 +245,7 @@ export class DriveClient {
   }
 
   /** Metadata-only update: rename, trash / restore, move (addParents / removeParents). */
-  update(id: string, meta: Partial<Pick<DriveFile, "name" | "trashed" | "appProperties">>, move?: { addParents?: string; removeParents?: string }) {
+  update(id: string, meta: Partial<Pick<DriveFile, "name" | "trashed" | "appProperties" | "description">>, move?: { addParents?: string; removeParents?: string }) {
     return this.request<DriveFile>("PATCH", `/files/${enc(id)}`, {
       query: { fields: FILE_FIELDS, addParents: idList(move?.addParents), removeParents: idList(move?.removeParents) },
       headers: { "Content-Type": "application/json; charset=UTF-8" },
@@ -269,7 +271,11 @@ export class DriveClient {
     return this.request<{ permissions: DrivePermission[] }>("GET", `/files/${enc(id)}/permissions`, { query: { fields: "permissions(id,type,role,emailAddress,displayName)" } }).then((r) => r.permissions ?? []);
   }
 
-  createPermission(id: string, perm: { type: DrivePermission["type"]; role: DrivePermission["role"]; emailAddress?: string; domain?: string }, notify = false) {
+  /**
+   * Batch 25: `notify` = Drive's own share email; `emailMessage` (plain text, ≤ 1000 chars) goes in it.
+   * Both apply only to a person (type "user"); the message is sent only with notify.
+   */
+  createPermission(id: string, perm: { type: DrivePermission["type"]; role: DrivePermission["role"]; emailAddress?: string; domain?: string }, notify = false, emailMessage?: string) {
     // Batch 20: people can be added only by their @kahanievents.in address; a domain grant only for that domain.
     // Refused before any request (no permission is created, no email is sent by Google).
     const companyOnly =
@@ -278,7 +284,11 @@ export class DriveClient {
       : (perm.type === "user" || perm.type === "group") && !perm.domain && isAllowedWorkspaceEmail(perm.emailAddress);
     if (!companyOnly) return Promise.reject(new DriveError("invalid", COMPANY_EMAIL_ONLY_MESSAGE, 400));
     return this.request<DrivePermission>("POST", `/files/${enc(id)}/permissions`, {
-      query: { fields: "id,type,role,emailAddress,displayName", sendNotificationEmail: perm.type === "user" ? notify : undefined },
+      query: {
+        fields: "id,type,role,emailAddress,displayName",
+        sendNotificationEmail: perm.type === "user" ? notify : undefined,
+        emailMessage: perm.type === "user" && notify && emailMessage ? emailMessage.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").slice(0, 1000) : undefined,
+      },
       headers: { "Content-Type": "application/json; charset=UTF-8" },
       body: JSON.stringify(perm),
     });

@@ -49,8 +49,11 @@ function splitAnd(q) {
 const unq = (s) => s.replace(/\\(.)/g, "$1");
 const STR = "'((?:[^'\\\\]|\\\\.)*)'";
 
-function compileClause(c) {
+function compileClause(c, ctx) {
   let m;
+  // Batch 25: "Shared with me" and "owned by me" (ctx knows the signed-in user's view of each file).
+  if (c === "sharedWithMe = true") return (f) => ctx.sharedWithMe(f);
+  if (c === "'me' in owners") return (f) => !f.foreign;
   if ((m = new RegExp(`^${STR} in parents$`).exec(c))) {
     const id = unq(m[1]);
     return (f) => (f.parents ?? []).includes(id);
@@ -95,7 +98,7 @@ function parseMultipart(contentType, bytes) {
   return { meta: JSON.parse(dec.decode(parts[0].body)), type: parts[1].type, content: parts[1].body };
 }
 
-const FIELDS = ["id", "name", "mimeType", "parents", "trashed", "explicitlyTrashed", "createdTime", "modifiedTime", "appProperties", "thumbnailLink", "size"];
+const FIELDS = ["id", "name", "mimeType", "parents", "trashed", "explicitlyTrashed", "createdTime", "modifiedTime", "appProperties", "description", "thumbnailLink", "size"];
 
 export function createFakeDrive({ user = { displayName: "Test User", emailAddress: "test.user@kahanievents.in" }, tokens = [FAKE_TOKEN], apiKey = FAKE_API_KEY } = {}) {
   const files = new Map();
@@ -158,6 +161,7 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
       createdTime: t,
       modifiedTime: t,
       appProperties: meta.appProperties ? { ...meta.appProperties } : undefined,
+      description: typeof meta.description === "string" ? meta.description : undefined,
       content: content ?? new Uint8Array(0),
       permissions: [{ id: "owner", type: "user", role: "owner", emailAddress: user.emailAddress, displayName: user.displayName }],
     };
@@ -221,8 +225,11 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
 
       if (method === "GET" && path === "/files") {
         const q = u.searchParams.get("q") ?? "";
-        const tests = q ? splitAnd(q).map(compileClause) : [];
-        let list = [...files.values()].filter((f) => tests.every((t) => t(f)));
+        // Batch 25: someone else's file is in this user's Drive corpus only when shared with them by name.
+        const direct = (f) => f.foreign && f.permissions.some((p) => p.type === "user" && p.role !== "owner" && p.emailAddress?.toLowerCase() === user.emailAddress.toLowerCase());
+        const tests = q ? splitAnd(q).map((c) => compileClause(c, { sharedWithMe: direct })) : [];
+        // Like real Drive: a drive.file token lists only files Kanvas created; drive.readonly / drive also lists shared ones.
+        let list = [...files.values()].filter((f) => (!f.foreign || ((level === "ro" || level === "rw") && direct(f))) && tests.every((t) => t(f)));
         const order = u.searchParams.get("orderBy") ?? "";
         const [field, dir] = order.split(" ");
         if (field) list.sort((a, b) => String(a[field]).localeCompare(String(b[field])) * (dir === "desc" ? -1 : 1));
@@ -261,6 +268,7 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
             f.content = p.content;
           } else meta = JSON.parse(dec.decode(toBytes(body)) || "{}");
           if (meta.name !== undefined) f.name = meta.name;
+          if (typeof meta.description === "string") f.description = meta.description;
           if (meta.appProperties) f.appProperties = { ...f.appProperties, ...meta.appProperties };
           if (meta.trashed !== undefined && meta.trashed !== f.trashed) setTrashed(f, meta.trashed);
           const add = u.searchParams.get("addParents");
@@ -291,7 +299,9 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
           const p = JSON.parse(dec.decode(toBytes(body)));
           if (!["user", "anyone"].includes(p.type) || !["reader", "writer", "commenter"].includes(p.role)) return err(400, "Bad permission", "invalid");
           if (p.type === "user" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.emailAddress ?? "")) return err(400, "Bad email", "invalid");
-          const perm = { id: p.type === "anyone" ? "anyoneWithLink" : `perm-${++seq}`, type: p.type, role: p.role, emailAddress: p.emailAddress, notified: u.searchParams.get("sendNotificationEmail") === "true" };
+          const notified = u.searchParams.get("sendNotificationEmail") === "true";
+          // Batch 25: Drive's own email text (emailMessage), recorded only when Drive would send it.
+          const perm = { id: p.type === "anyone" ? "anyoneWithLink" : `perm-${++seq}`, type: p.type, role: p.role, emailAddress: p.emailAddress, notified, emailMessage: notified ? (u.searchParams.get("emailMessage") ?? undefined) : undefined };
           f.permissions = [...f.permissions.filter((x) => x.id !== perm.id), perm];
           return json(200, perm);
         }
@@ -332,13 +342,13 @@ export function createFakeDrive({ user = { displayName: "Test User", emailAddres
     revokeToken: (t) => valid.delete(t),
     /**
      * Batch 19: a design owned by `owner` and shared with `shares` ([{ email, role }]) and/or anyone with the link.
-     * @param {{ name?: string, owner?: string, content: string | Uint8Array, shares?: { email: string, role: string }[], anyone?: boolean, mimeType?: string }} o
+     * @param {{ name?: string, owner?: string, ownerName?: string, content: string | Uint8Array, shares?: { email: string, role: string }[], anyone?: boolean, mimeType?: string, appProperties?: Record<string, string> }} o
      */
-    addForeignFile({ name = "Shared design", owner = "salman.shaikh@kahanievents.in", content, shares = [], anyone = false, mimeType = "application/vnd.easel.design+json" }) {
-      const f = create({ name, mimeType, parents: ["foreign-root"], appProperties: { easel: "design" } }, typeof content === "string" ? enc.encode(content) : content, mimeType);
+    addForeignFile({ name = "Shared design", owner = "salman.shaikh@kahanievents.in", ownerName, content, shares = [], anyone = false, mimeType = "application/vnd.easel.design+json", appProperties }) {
+      const f = create({ name, mimeType, parents: ["foreign-root"], appProperties: { easel: "design", ...appProperties } }, typeof content === "string" ? enc.encode(content) : content, mimeType);
       f.foreign = true;
       f.permissions = [
-        { id: "owner", type: "user", role: "owner", emailAddress: owner, displayName: owner },
+        { id: "owner", type: "user", role: "owner", emailAddress: owner, displayName: ownerName ?? owner },
         ...shares.map((x, i) => ({ id: `share-${i}`, type: "user", role: x.role, emailAddress: x.email })),
         ...(anyone ? [{ id: "anyoneWithLink", type: "anyone", role: "reader" }] : []),
       ];

@@ -8,7 +8,8 @@ import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import type { EditorDocument, Page } from "@/lib/schema";
 import { OWNER_ONLY_MESSAGE, VIEW_ONLY_SAVE_MESSAGE, activeRoleOf, resolveFileAccessRole, type FileRole } from "@/lib/drive/rbac";
-import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
+import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, kanvasViewLink, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
+import { classifyDesignType, designTypeOfFile, type DesignType } from "@/lib/designType";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
 import { templateDrive } from "@/store/savedTemplates";
@@ -187,7 +188,9 @@ function restoreBinding(email: string) {
 function bind(docId: string | null, file: DriveFile | null) {
   boundDocId = file ? docId : null;
   const before = useDrive.getState().folderId;
-  useDrive.getState().set({ fileId: file?.id ?? null, folderId: file?.parents?.[0] ?? before });
+  // Batch 25: a teammate's file (ownedByMe false) keeps this account's own folder, never theirs.
+  const parent = file && file.ownedByMe !== false ? file.parents?.[0] : undefined;
+  useDrive.getState().set({ fileId: file?.id ?? null, folderId: parent ?? before });
   writeBinding();
   if (useDrive.getState().folderId !== before || !useDrive.getState().folderName) void syncFolderName();
 }
@@ -521,6 +524,9 @@ function teardown(): string | null {
   lastSavedDoc = null;
   rerun = false;
   clearTimeout(saveTimer);
+  clearTimeout(companionTimer);
+  companionSynced.clear();
+  smtpProbe = null;
   for (const k of Object.keys(syncTimers)) clearTimeout(syncTimers[k]);
   mediaCache.clear();
   folderNames.clear();
@@ -636,6 +642,7 @@ export async function saveWithFeedback(): Promise<boolean> {
   }
   showToast("Saving…");
   const ok = await saveNow({ thumbnail: true });
+  if (ok) void syncCompanionNow(); // Batch 25: the native .pptx / .pdf, after the save (never blocks it)
   const after = useDrive.getState();
   showToast(ok ? `Saved to ${after.folderName ?? "Google Drive"}` : `Save failed: ${after.syncError ?? "Google Drive didn't accept the save."} Your changes are kept in this browser.`);
   return ok;
@@ -726,6 +733,7 @@ async function runSave(forceThumb: boolean): Promise<boolean> {
     });
     if (!fileId || recreated || renamed) useDrive.getState().bumpLists();
     if (changedSince) rerun = true;
+    else scheduleCompanionSync(); // Batch 25: refreshed once the design has been idle for COMPANION_IDLE_MS
     return true;
   } catch (e) {
     const kind = e instanceof DriveError ? e.kind : "invalid";
@@ -776,7 +784,10 @@ export async function openDesign(fileId: string): Promise<FileRole> {
     boundDocId = doc.id;
     // Set before loadDocument: the document subscription runs synchronously and must not re-save it.
     lastSavedDoc = doc;
-    useDrive.getState().set({ fileId: file.id, access: { fileId: file.id, role }, folderId: file.parents?.[0] ?? null, sync: "saved", syncError: null, lastSavedAt: file.modifiedTime ?? null });
+    // Batch 25: a teammate's design lives in their folder, which this account usually can't read;
+    // an editor keeps their own Kanvas folder (saves still go to the shared file by id).
+    const folderId = role === "owner" ? (file.parents?.[0] ?? null) : null;
+    useDrive.getState().set({ fileId: file.id, access: { fileId: file.id, role }, folderId, sync: "saved", syncError: null, lastSavedAt: file.modifiedTime ?? null });
     writeBinding();
     void syncFolderName();
     useEditor.getState().loadDocument(doc);
@@ -918,6 +929,7 @@ export async function ensureSavedForSharing(): Promise<string> {
   else await saveNow();
   const id = useDrive.getState().fileId;
   if (!id) throw new DriveError("invalid", useDrive.getState().syncError ?? "The design could not be saved to Drive.");
+  void syncCompanionNow(); // Batch 25: the shared file's native .pptx / .pdf is fresh in Drive
   return id;
 }
 
@@ -941,17 +953,52 @@ export async function setLinkAccess(fileId: string, anyone: boolean, current: Dr
 
 export const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
 
-export async function addPerson(fileId: string, email: string, role: "reader" | "writer") {
+/** Batch 25: who emails the person just added: Kanvas (branded, SMTP on the server) or Google Drive. */
+export type ShareEmailVia = "kanvas" | "drive";
+
+/** Batch 25: the text of Drive's own share email when Kanvas can't send one: the direct Kanvas link. */
+export const driveShareMessage = (fileId: string) => `Shared a Kanvas design with you.\n\nOpen directly in Kanvas:\n${kanvasViewLink(fileId)}`;
+
+const SMTP_PROBE_TTL_MS = 60_000;
+let smtpProbe: { at: number; value: boolean } | null = null;
+
+/**
+ * Batch 25: can the server send the branded email? (GET /api/share/notify → `{ smtpConfigured }`,
+ * cached for a minute.) Any failure is `false`, so Drive sends its own email: never a silent share.
+ * A failed probe isn't cached.
+ */
+export async function shareEmailCapability(): Promise<boolean> {
+  if (smtpProbe && Date.now() - smtpProbe.at < SMTP_PROBE_TTL_MS) return smtpProbe.value;
+  try {
+    const res = await fetch("/api/share/notify", { method: "GET", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(5_000) });
+    const body = (await res.json().catch(() => null)) as { smtpConfigured?: unknown } | null;
+    if (!res.ok || typeof body?.smtpConfigured !== "boolean") return false;
+    smtpProbe = { at: Date.now(), value: body.smtpConfigured };
+    return body.smtpConfigured;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Add a @kahanievents.in person (owner only). Batch 25: exactly one email, always:
+ * - SMTP configured: Drive's email off (`sendNotificationEmail=false`); the caller then sends the
+ *   branded Kanvas email (notifyShareEmail);
+ * - otherwise: Drive sends its own email (`sendNotificationEmail=true`) with the direct
+ *   `${KANVAS_APP_ORIGIN}/view/<id>` link as its message.
+ */
+export async function addPerson(fileId: string, email: string, role: "reader" | "writer"): Promise<DrivePermission & { emailVia: ShareEmailVia }> {
   const e = email.trim().toLowerCase();
   if (!EMAIL.test(e) || e.length > 254) throw new DriveError("invalid", "Enter a valid email address.");
   // Batch 20: company addresses only (DriveClient.createPermission enforces it again before any request).
   if (!isAllowedWorkspaceEmail(e)) throw new DriveError("invalid", COMPANY_EMAIL_ONLY_MESSAGE);
   await requireOwner(fileId); // Batch 21: only the owner adds people
-  // Batch 23: Drive's own email (a raw .easel Drive link) is off; Kanvas sends its branded email instead (notifyShareEmail).
-  return getRepo().client.createPermission(fileId, { type: "user", role, emailAddress: e }, false);
+  const kanvas = await shareEmailCapability();
+  const permission = await getRepo().client.createPermission(fileId, { type: "user", role, emailAddress: e }, !kanvas, kanvas ? undefined : driveShareMessage(fileId));
+  return { ...permission, emailVia: kanvas ? "kanvas" : "drive" };
 }
 
-export type ShareEmailOutcome = "sent" | "not_configured" | "failed";
+export type ShareEmailOutcome = "sent" | "not_configured" | "failed" | "drive";
 
 /**
  * Batch 23: ask /api/share/notify to send the branded "Open in Kanvas" email to
@@ -979,6 +1026,108 @@ export async function notifyShareEmail(fileId: string, email: string, role: "rea
   } catch {
     return "failed";
   }
+}
+
+// ---------------------------------------------------------------- Batch 25: native companion (.pptx / .pdf)
+
+/** Idle time after the last autosave before the companion is refreshed (explicit Save / Share: at once). */
+export const COMPANION_IDLE_MS = 20_000;
+let companionTimer: ReturnType<typeof setTimeout> | undefined;
+let companionRun: Promise<boolean> | null = null;
+let companionAgain = false;
+/** Drive file id → the document last written as its companion (same document object = nothing to do). */
+const companionSynced = new Map<string, EditorDocument>();
+
+/** Builds the native file (replaceable for tests: jsdom has no canvas). Lazy: the exporters load on first use only. */
+export const companionExport = {
+  async build(doc: EditorDocument, type: DesignType): Promise<Blob> {
+    const { exportDesign } = await import("@/lib/export");
+    const pages = doc.pages.map((_, i) => i);
+    const r = type.key === "presentation" ? await exportDesign(doc, { format: "pptx", pages }) : await exportDesign(doc, { format: "pdf", pages, pdfPreset: "compressed" });
+    return r.blob;
+  },
+};
+
+/** Refresh the companion once the design has been idle (called after each successful autosave). */
+export function scheduleCompanionSync(delay = COMPANION_IDLE_MS) {
+  clearTimeout(companionTimer);
+  companionTimer = setTimeout(() => void syncCompanionNow(), delay);
+}
+
+/** Refresh the open design's companion now (File › Save, Ctrl+S, Share). Serialized; never throws. */
+export function syncCompanionNow(): Promise<boolean> {
+  clearTimeout(companionTimer);
+  if (companionRun) {
+    companionAgain = true;
+    return companionRun;
+  }
+  companionRun = (async () => {
+    let ok = false;
+    do {
+      companionAgain = false;
+      ok = await runCompanion();
+    } while (companionAgain);
+    return ok;
+  })().finally(() => {
+    companionRun = null;
+  });
+  return companionRun;
+}
+
+async function runCompanion(): Promise<boolean> {
+  try {
+    const d = useDrive.getState();
+    const doc = useEditor.getState().doc;
+    // Only the saved state of a design bound to Drive (never unsaved edits, never while one is opening).
+    if (!isSignedIn() || d.opening || !d.fileId || boundDocId !== doc.id || lastSavedDoc !== doc) return false;
+    return await syncNativeDriveCopy(doc, d.fileId, d.folderId ?? d.rootId ?? (await getRepo().ensureRoot()));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Batch 25: write the design's native copy next to it in Drive (`<title>.pptx` for a
+ * presentation, `<title>.pdf` otherwise; one linked file, updated in place) so Drive shows a real
+ * type and preview. Owner only; best effort and isolated: an export or Drive failure is swallowed,
+ * never touches the design's own save state, and is retried on the next save.
+ */
+export async function syncNativeDriveCopy(doc: EditorDocument, sourceFileId: string, folderId: string): Promise<boolean> {
+  if (activeFileRole() !== "owner" || useDrive.getState().fileId !== sourceFileId) return false;
+  if (companionSynced.get(sourceFileId) === doc) return true;
+  try {
+    const type = classifyDesignType(doc.size);
+    const content = await companionExport.build(doc, type);
+    if (activeFileRole() !== "owner" || useDrive.getState().fileId !== sourceFileId) return false;
+    await getRepo().saveCompanion({ sourceId: sourceFileId, type, title: doc.title, content, parentId: folderId });
+    companionSynced.set(sourceFileId, doc);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- Batch 25: Shared with me
+
+export interface SharedDesign {
+  file: DriveFile;
+  /** Batch 21 role for this account: "editor" (Can edit) or "viewer" (Can view); never "owner". */
+  role: Exclude<FileRole, "owner">;
+  type: DesignType;
+  owner: { name: string; email: string };
+}
+
+/** Kanvas designs teammates shared with this account, with the role this account has on each. */
+export async function listSharedWithMe(): Promise<SharedDesign[]> {
+  const files = await getRepo().listSharedWithMeDesigns();
+  const out: SharedDesign[] = [];
+  for (const f of files) {
+    const role = resolveFileAccessRole(f, verifiedEmail);
+    if (role === "owner") continue;
+    const o = f.owners?.[0];
+    out.push({ file: f, role, type: designTypeOfFile(f), owner: { name: (o?.displayName || o?.emailAddress || "a teammate").slice(0, 80), email: (o?.emailAddress ?? "").slice(0, 254) } });
+  }
+  return out;
 }
 
 export async function removePermission(fileId: string, permissionId: string) {

@@ -7,7 +7,9 @@ import type { Page } from "@/lib/schema";
 import { materializeTemplate, type Template } from "@/lib/templates";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { getMediaStore } from "@/lib/media";
-import { newDesign, openDesign, saveNow } from "../editor/drive/driveRuntime";
+import { grantScopes, hasSessionScope, newDesign, openDesign, saveNow, type SharedDesign } from "../editor/drive/driveRuntime";
+import { DRIVE_FULL_SCOPE } from "@/lib/drive/config";
+import { DriveError } from "@/lib/drive/client";
 import { confirmReplace } from "../editor/docActions";
 
 /**
@@ -71,6 +73,28 @@ export async function openCard(id: string) {
   }
   await openDesign(id);
   goEditor();
+}
+
+/**
+ * Batch 25: open a card from "Shared with me" (Home or Projects), Batch 21 roles:
+ * - Can view → `/view/<id>`, the read-only viewer (never the editor);
+ * - Can edit → the editor on that file, role "editor" (edits and autosaves; no sharing admin, no
+ *   delete), the same as `/?file=<id>`. Writing a teammate's file needs `drive`: when this tab
+ *   doesn't hold it, the consent popup opens on this click (nothing is awaited before it).
+ * `navigate` is the router's push (client navigation keeps the in-memory session).
+ */
+export function openSharedDesign(s: Pick<SharedDesign, "file" | "role">, navigate: (href: string) => void): Promise<void> {
+  const id = s.file.id;
+  if (s.role !== "editor") {
+    navigate(`/view/${encodeURIComponent(id)}`);
+    return Promise.resolve();
+  }
+  const grant = hasSessionScope(DRIVE_FULL_SCOPE) ? null : grantScopes([DRIVE_FULL_SCOPE]);
+  return (async () => {
+    const refused = grant ? await grant : null;
+    if (refused) throw new DriveError("permission", "Kanvas needs permission to edit this shared design. Allow it in the Google window, or open it view-only.");
+    await openCard(id);
+  })();
 }
 
 /** Home › Upload: files go to the upload library (and Drive › Uploads when signed in), then the Uploads drawer opens. */

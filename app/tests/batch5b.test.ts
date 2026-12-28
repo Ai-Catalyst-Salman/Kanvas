@@ -113,7 +113,7 @@ describe("Home dashboard data", () => {
       const d = homeDesigns(base({ status }));
       expect(d.source).toBe("browser");
       expect(d.notice).toMatch(re);
-      expect(d.cards).toEqual([{ id: "local", title: "Spring launch", type: "Presentation", editedAt: "2026-12-19T10:00:00.000Z", source: "browser" }]);
+      expect(d.cards).toEqual([{ id: "local", title: "Spring launch", type: "Presentation", editedAt: "2026-12-19T10:00:00.000Z", source: "browser", kind: "Presentation (PPT)" }]);
     }
   });
 

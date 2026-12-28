@@ -1,4 +1,4 @@
-import { handleShareNotifyRequest } from "@/lib/server/shareEmail";
+import { handleShareNotifyRequest, handleShareNotifyStatus } from "@/lib/server/shareEmail";
 
 /**
  * Batch 23: POST /api/share/notify — the branded "<name> shared '<design>'
@@ -10,6 +10,10 @@ import { handleShareNotifyRequest } from "@/lib/server/shareEmail";
  * runtime: with `cacheComponents` (next.config) every route runs on Node.js and
  * a `runtime` / `dynamic` export is refused by the build, so none is declared.
  * Reading the request makes every answer dynamic (never prerendered or cached).
+ *
+ * Batch 25: GET is the capability probe `{ smtpConfigured }` (no env value, no
+ * external call; cross-site refused), so the Share popover can fall back to
+ * Drive's own email when SMTP isn't set up.
  */
 
 const send = async (request: Request) => {
@@ -17,8 +21,13 @@ const send = async (request: Request) => {
   return new Response(r.body, { status: r.status, headers: r.headers });
 };
 
+const status = (request: Request) => {
+  const r = handleShareNotifyStatus(request);
+  return new Response(r.body, { status: r.status, headers: r.headers });
+};
+
 export const POST = send;
-export const GET = send;
+export const GET = status;
 export const PUT = send;
 export const PATCH = send;
 export const DELETE = send;

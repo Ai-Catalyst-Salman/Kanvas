@@ -19,25 +19,29 @@
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
 /**
- * Batch 17: `openid email` add no data access; they let Kanvas read the
- * signed-in identity from Google's userinfo endpoint (`email_verified`, `hd`)
- * instead of trusting the Drive profile email alone.
- */
-export const OAUTH_SCOPES = `${DRIVE_SCOPE} openid email`;
-
-/**
- * Batch 19: incremental scopes, requested only where they are needed (never by
- * /login for the editor):
- * - `drive.readonly`: asked by the /view/<id> sign-in, so a design someone
- *   shared with you (Can view / Can edit) can be read with *your* token;
- * - `drive`: asked on the click of "Edit in Kanvas" for a design shared with
- *   you as Can edit, because `drive.file` can't write a file Kanvas didn't create.
- * Both are restricted Google scopes: list them on the Google Cloud OAuth
- * consent screen (Data Access). An Internal (Workspace) app needs no Google
- * verification; users see a one-time consent prompt when first asked.
+ * Batch 19: extra Drive scopes.
+ * - `drive.readonly`: reads a design someone shared with you (Can view / Can
+ *   edit) with *your* token. Batch 25: part of every sign-in (below), so Home
+ *   and Projects can list "Shared with me" right after /login. Read-only: it
+ *   can't change or delete anything.
+ * - `drive`: asked only on the click that opens a design shared with you as
+ *   Can edit ("Edit in Kanvas", a Can edit card in Shared with me), because
+ *   `drive.file` can't write a file Kanvas didn't create.
+ * Both are restricted Google scopes listed on the Google Cloud OAuth consent
+ * screen (Data Access). An Internal (Workspace) app needs no Google
+ * verification; users see a one-time consent prompt.
  */
 export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 export const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
+
+/**
+ * Batch 17: `openid email` add no data access; they let Kanvas read the
+ * signed-in identity from Google's userinfo endpoint (`email_verified`, `hd`)
+ * instead of trusting the Drive profile email alone. Batch 25: plus
+ * `drive.readonly` for "Shared with me"; writing stays `drive.file` (Kanvas's
+ * own files) until the user opens a Can edit design.
+ */
+export const OAUTH_SCOPES = `${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE} openid email`;
 export type ExtraScope = typeof DRIVE_READONLY_SCOPE | typeof DRIVE_FULL_SCOPE;
 
 /** The scope string for a token request: the base scopes plus any extra ones (deduplicated). */
@@ -50,6 +54,15 @@ export function scopeCovers(granted: string | null | undefined, want: string): b
   return want === DRIVE_READONLY_SCOPE && g.includes(DRIVE_FULL_SCOPE);
 }
 export const USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
+
+/**
+ * Batch 25: the production Kanvas origin. Every link Kanvas writes into Drive
+ * (a file description, Drive's own share email) points here, never at the
+ * origin of the page that wrote it.
+ */
+export const KANVAS_APP_ORIGIN = "https://kanvas-kahani.vercel.app";
+/** Batch 25: `${KANVAS_APP_ORIGIN}/view/<id>` (a Drive id is URL-safe; encoded anyway). */
+export const kanvasViewLink = (fileId: string) => `${KANVAS_APP_ORIGIN}/view/${encodeURIComponent(fileId)}`;
 
 /**
  * Batch 20: Kanvas is for this Google Workspace only. A compile-time constant,
@@ -76,7 +89,7 @@ export const DESIGN_MIME = "application/vnd.easel.design+json";
 export const SETTINGS_MIME = "application/json";
 
 /** appProperties.easel values: how Easel finds its own files without broader scopes. */
-export type EaselRole = "root" | "uploads" | "system" | "folder" | "design" | "media" | "settings" | "templates" | "template" | "export";
+export type EaselRole = "root" | "uploads" | "system" | "folder" | "design" | "media" | "settings" | "templates" | "template" | "export" | "companion";
 
 /** Batch 7E: exported files saved to Drive keep their real type, so Drive / Slides / PowerPoint open them natively. */
 export const EXPORT_MIME = {

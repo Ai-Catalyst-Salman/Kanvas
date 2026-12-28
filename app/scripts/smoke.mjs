@@ -6812,14 +6812,23 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
       await post({ body: { fileId: "FILEb23abc", recipientEmail: "victim@gmail.com", role: "viewer" } }), // 4 → 400
       await post({ body: { fileId: "FILEb23abc", recipientEmail: "a@kahanievents.in\r\nBcc:evil@x.com", role: "viewer" } }), // 6 → 400
       await post({ body: { fileId: "FILEb23abc", recipientEmail: "a@kahanievents.in,evil@gmail.com", role: "viewer" } }), // 5 → 400
-      await post({ method: "GET" }), // 405
+      await post({ method: "PUT" }), // 405 (Batch 25: GET is the { smtpConfigured } probe, checked below)
       await post({ headers: { authorization: `Bearer ${FAKE_TOKEN}` }, body: { fileId: "NOTOWNEDb23", recipientEmail: "salman.shaikh@kahanievents.in", role: "viewer", linkUrl: "https://evil.com/phish" } }), // 3 unknown / not owned → 403
     ];
     const want = [401, 401, 403, 413, 415, 400, 400, 400, 405, 403];
     check(
-      "B23-2 /api/share/notify probes: no / bad token 401, cross-site 403, > 8 KB 413, text/plain 415, gmail / CRLF / list recipients 400, GET 405, not-owner 403; private, no-store, nosniff; no stack or secrets; 0 emails",
+      "B23-2 /api/share/notify probes: no / bad token 401, cross-site 403, > 8 KB 413, text/plain 415, gmail / CRLF / list recipients 400, PUT 405, not-owner 403; private, no-store, nosniff; no stack or secrets; 0 emails",
       r.every((x, i) => x.status === want[i] && x.cc === "private, no-store" && x.nosniff === "nosniff" && /^\{"sent":false,"code":"[A-Z_]+"\}$/.test(x.body)) && smtpLog().length === before,
       JSON.stringify(r.map((x, i) => [want[i], x.status, x.body])),
+    );
+    // B25-1. GET /api/share/notify: only { smtpConfigured } (this server runs with the SMTP sink), private, no-store; cross-site 403.
+    const g1 = await fetch(`${BASE}/api/share/notify`);
+    const g1b = await g1.text();
+    const g2 = await fetch(`${BASE}/api/share/notify`, { headers: { "sec-fetch-site": "cross-site" } });
+    check(
+      "B25-1 GET /api/share/notify answers only {\"smtpConfigured\":true} (no SMTP host / user / password), private, no-store, nosniff; cross-site 403",
+      g1.status === 200 && g1b === '{"smtpConfigured":true}' && g1.headers.get("cache-control") === "private, no-store" && g1.headers.get("x-content-type-options") === "nosniff" && g2.status === 403 && !/127\.0\.0\.1|2525|kanvas\.bot|local-sink/.test(g1b),
+      JSON.stringify({ s: g1.status, b: g1b, x: g2.status }),
     );
   }
 
@@ -6880,6 +6889,39 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
       JSON.stringify({ url: vu.href, vWrites }),
     );
     await done19(v);
+  }
+
+  // B25-2. Home › Shared with me (drive.readonly at sign-in): the teammate designs shared with mis@, roles from Drive,
+  // "Shared by …", type pills, 0 delete / trash; a Can view card opens /view/<id>, never the editor.
+  {
+    const sw = await ctx19({ viewport: { width: 375, height: 812 } });
+    await sw.p.goto(`${BASE}/`);
+    await signInThroughLogin(sw.p);
+    const tab = sw.p.getByRole("tab", { name: /^Shared with me/ });
+    await tab.click({ timeout: 20000 });
+    const grid = sw.p.locator("[data-shared-with-me=grid]");
+    await grid.locator("[data-shared-card]").first().waitFor({ timeout: 20000 }).catch(() => undefined);
+    const roleOf = (name) => grid.locator(`[data-shared-card]:has(button[aria-label="Open shared design ${name}"]) [data-shared-role]`).innerText().catch(() => "");
+    const r25 = {
+      names: await grid.locator("[data-shared-card] button[aria-label^='Open shared design ']").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label").slice("Open shared design ".length))),
+      view: await roleOf("Client deck (view)"),
+      edit: await roleOf(drive19.files.get(asEdit.id).name), // B19-2 renamed it in the editor
+      types: await grid.locator("[data-shared-card] [data-design-type]").count(),
+      by: await grid.getByText(/^Shared by /).count(),
+      pill: await grid.locator('[data-design-type="Presentation (PPT)"]').count(),
+      del: await grid.locator("button").evaluateAll((els) => els.filter((b) => /trash|delete|remove|rename|move/i.test(`${b.getAttribute("aria-label") ?? ""} ${b.textContent}`)).length),
+      badge: await sw.p.locator("[data-shared-count]").innerText().catch(() => ""),
+      of: await overflow(sw.p),
+    };
+    await grid.getByRole("button", { name: "Open shared design Client deck (view)" }).click();
+    await sw.p.waitForURL((u) => u.pathname === `/view/${asView.id}`, { timeout: 20000 }).catch(() => undefined);
+    const u25 = new URL(sw.p.url()).pathname;
+    check(
+      "B25-2 Home › Shared with me at 375: teammates' designs (Can view neutral / Can edit violet, 'Shared by', Presentation (PPT) pill, count badge), never 'Owner only'; 0 delete / trash; Can view → /view/<id>; 0 px overflow",
+      r25.names.includes("Client deck (view)") && r25.names.includes(drive19.files.get(asEdit.id).name) && !r25.names.includes("Owner only") && r25.view === "Can view" && r25.edit === "Can edit" && r25.by === r25.names.length && r25.pill >= 1 && r25.types === r25.names.length && r25.del === 0 && r25.badge === String(r25.names.length) && r25.of <= 0 && u25 === `/view/${asView.id}`,
+      JSON.stringify({ ...r25, u25 }),
+    );
+    await done19(sw);
   }
 
   check("B19-9 0 console / page errors and 0 CSP violations across the share, history and sign-out flows", err19.length === 0 && csp19.length === 0, [...err19, ...csp19].slice(0, 3).join(" | "));

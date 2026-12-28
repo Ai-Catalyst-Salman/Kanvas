@@ -3433,6 +3433,18 @@
         "live 127.0.0.1:3101 at 375 / 768 / 1024 / 1440: 0 px overflow (public + private), 0 clipped controls, 56 px gradient bar, stage luminance 236 (not #131522), white 44 px bottom bar, 0 editing tools, zoom slider / menu, Grid open -> page 3 -> closed, Present dark cinema + Esc, light sign-in card, 0 CSP, 0 app console errors (only the private link's designed Drive 404 / proxy 403)",
         "drawer jitter 261 STABLE, CLS 0; smoke 605/605 (an earlier run hit a one-off E10 editor grid-drag timeout; no editor file or class changed, clean on rerun); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
       ]
+    },
+    "B25-SHARED-WITH-ME-SMART-NOTIFY-NATIVE-DRIVE-TYPES": {
+        "title": "Batch 25: Shared with me (Home + Projects, drive.readonly at sign-in, Batch 21 roles), guaranteed share email (Kanvas SMTP or Drive's own email with the /view link), design types + Drive description / kanvasType, and a native .pptx / .pdf companion synced on Save / Share / 20 s idle",
+        "completed": "2026-12-28",
+        "spec": "specs/parity/batch25-shared-with-me-notify-native-types.md",
+        "verification": [
+          "new: lib/designType.ts, components/home/SharedWithMe.tsx, tests/batch25-shared-with-me-notify-native-types.test.ts (24 tests; 4 mutants caught: Drive-email fallback, shared-card Trash, companion filter, pptx MIME)",
+          "modified: lib/drive/{config,client,repo}.ts, lib/server/shareEmail.ts, app/api/share/notify/route.ts (GET = { smtpConfigured } only), components/editor/drive/driveRuntime.ts, components/editor/SharePopover.tsx, components/editor/panels/ProjectsPanel.tsx, components/home/{HomeDashboard.tsx,homeActions.ts}, lib/home.ts, scripts/fake-drive.mjs, scripts/smoke.mjs (B23-2 PUT 405, B25-1, B25-2)",
+          "tests updated for the readonly login scope (batch19, batch20), the type kind (batch5b) and the Drive-email fallback (batch23)",
+          "typecheck 0; eslint 0/0; vitest 1059 (batch10 3D flake alone 42/42); build: 0 maps, 0 secrets, 0 nodemailer / SMTP_ in client chunks; JS / 572.2, /login 571.4, /view 569.6 KB",
+          "live 12/12 (fake Google, 127.0.0.1:3101, SMTP unset); jitter 261 STABLE, CLS 0; smoke 607/607 (B19-7 sign-out history race flaked once in a prior run, clean on rerun)"
+        ]
     }
   }
 }

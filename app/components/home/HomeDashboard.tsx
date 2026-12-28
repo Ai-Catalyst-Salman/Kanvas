@@ -40,6 +40,7 @@ import { AccountPopover, useDismiss } from "../editor/drive/AccountPopover";
 import { duplicateFile, getRepo, trashFile } from "../editor/drive/driveRuntime";
 import { previewPages, useTemplateFonts } from "../editor/panels/TemplatesPanel";
 import { createDesign, goEditor, openCard, startFromTemplate, uploadFromHome } from "./homeActions";
+import { SharedWithMeList, TypePill, useSharedDesigns } from "./SharedWithMe";
 
 /**
  * Batch 5B: Home dashboard (logged-in landing view). Left rail, pastel hero
@@ -232,6 +233,7 @@ function DesignCardView({ c, busy, onOpen }: { c: DesignCard; busy: boolean; onO
         </button>
       </div>
       <p className="mt-2 truncate text-sm font-medium text-neutral-900">{c.title}</p>
+      {c.kind && <TypePill label={c.kind} className="mt-1" />}
       <p className="truncate text-xs text-neutral-500">
         {c.type}
         {c.editedAt ? ` • Edited ${relativeTime(c.editedAt)}` : ""}
@@ -291,6 +293,11 @@ export function HomeDashboard() {
   const closeAccount = useCallback(() => setAccountOpen(false), []);
 
   const recent = useRecentDesigns(status === "signedIn");
+  // Batch 25: My designs | Shared with me (signed in only).
+  const [designsTab, setDesignsTab] = useState<"mine" | "shared">("mine");
+  const shared = useSharedDesigns(status === "signedIn");
+  const showShared = status === "signedIn" && designsTab === "shared";
+  const sharedCount = shared.items?.length ?? 0;
   const designs = homeDesigns({
     status,
     sync,
@@ -464,6 +471,38 @@ export function HomeDashboard() {
                   See all
                 </button>
               </div>
+              {status === "signedIn" && (
+                <div role="tablist" aria-label="Your designs" className="mb-3 inline-flex max-w-full rounded-full bg-neutral-100 p-1 text-sm font-medium">
+                  {(["mine", "shared"] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="tab"
+                      aria-selected={designsTab === t}
+                      data-designs-tab={t}
+                      onClick={() => setDesignsTab(t)}
+                      className={cx("inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3", designsTab === t ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-600 hover:text-neutral-900")}
+                    >
+                      {t === "mine" ? (
+                        "My designs"
+                      ) : (
+                        <span>
+                          Shared<span className="max-sm:sr-only"> with me</span>
+                        </span>
+                      )}
+                      {t === "shared" && sharedCount > 0 && (
+                        <span data-shared-count={sharedCount} className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-violet-600 px-1.5 text-[11px] text-white">
+                          {sharedCount}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {showShared ? (
+                <SharedWithMeList state={shared} layout="grid" />
+              ) : (
+              <>
               {designs.notice && (
                 <p data-home-notice className="mb-3 rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600">
                   {designs.notice}
@@ -481,6 +520,8 @@ export function HomeDashboard() {
                 </ul>
               ) : (
                 <p className="text-sm text-neutral-500">{query ? `No designs match “${query}”.` : "No designs yet: pick a size above to start one."}</p>
+              )}
+              </>
               )}
             </section>
           )}

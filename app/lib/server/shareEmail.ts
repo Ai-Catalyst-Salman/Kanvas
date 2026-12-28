@@ -33,14 +33,14 @@
 
 import nodemailer from "nodemailer";
 import { InFlightLimiter, RateLimiter, clientKey } from "../security";
-import { DRIVE_API, USERINFO_URL, WORKSPACE_DOMAIN, isAllowedWorkspaceEmail, isAllowedWorkspaceIdentity, normalizeEmail } from "../drive/config";
+import { DRIVE_API, KANVAS_APP_ORIGIN, USERINFO_URL, WORKSPACE_DOMAIN, isAllowedWorkspaceEmail, isAllowedWorkspaceIdentity, normalizeEmail } from "../drive/config";
 import { crossSite } from "./pixabay";
 
 export const NOTIFY_MAX_BYTES = 8 * 1024;
 export const NOTIFY_FILE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export const NOTIFY_TITLE_MAX = 140;
 export const NOTIFY_TIMEOUT_MS = 8_000;
-export const DEFAULT_SHARE_ORIGIN = "https://kanvas-kahani.vercel.app";
+export const DEFAULT_SHARE_ORIGIN = KANVAS_APP_ORIGIN;
 export const DEFAULT_FROM_NAME = "Kanvas · Kahani Events";
 export const NOTIFY_FOOTER = "Sent via Kanvas · Kahani Events Workspace";
 
@@ -328,6 +328,27 @@ async function googleJson(f: FetchLike, url: string, token: string, timeoutMs: n
 export const NOTIFY_FILE_FIELDS = "id,name,ownedByMe,owners(emailAddress),permissions(type,role,emailAddress)";
 
 /** The whole route. Gate order: method, site, burst, type, size, JSON, input, token, in-flight, identity, sender limit, Drive owner + recipient, SMTP. */
+/**
+ * Batch 25: GET /api/share/notify — can this server send the branded email?
+ * The Share popover asks before adding a person: with SMTP it turns Drive's own
+ * email off and sends the Kanvas one; without it Drive sends its email (with
+ * the Kanvas link), so a teammate is always notified. The answer is only
+ * `{ "smtpConfigured": boolean }`: no host, user, password or other env value,
+ * no external call. Cross-site browser requests are refused (403); rate limited
+ * like the POST.
+ */
+export function handleShareNotifyStatus(request: Request, deps: Pick<NotifyDeps, "env" | "ipLimiter"> = {}): NotifyResult {
+  try {
+    if (request.method !== "GET") return notifyError(405, "METHOD_NOT_ALLOWED", { allow: "GET, POST" });
+    if (crossSite(request.headers)) return notifyError(403, "CROSS_SITE");
+    const burst = (deps.ipLimiter ?? notifyIpLimiter).check(clientKey(request.headers));
+    if (!burst.ok) return notifyError(429, "RATE_LIMITED", { "retry-after": String(burst.retryAfter) });
+    return reply(200, { smtpConfigured: smtpConfig(deps.env ?? process.env) !== null });
+  } catch {
+    return notifyError(500, "INTERNAL");
+  }
+}
+
 export async function handleShareNotifyRequest(request: Request, deps: NotifyDeps = {}): Promise<NotifyResult> {
   try {
     if (request.method !== "POST") return notifyError(405, "METHOD_NOT_ALLOWED", { allow: "POST" });

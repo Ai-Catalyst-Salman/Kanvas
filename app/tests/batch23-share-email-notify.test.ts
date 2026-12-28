@@ -27,6 +27,7 @@ import {
   cleanDesignTitle,
   escapeHtml,
   handleShareNotifyRequest,
+  handleShareNotifyStatus,
   renderShareEmail,
   resolveTrustedShareOrigin,
   sendShareNotificationEmail,
@@ -354,6 +355,9 @@ let fake: ReturnType<typeof createFakeDrive>;
 let notifyCalls: { url: string; auth: string | null; body: Record<string, unknown> }[];
 let driveCalls: string[];
 let browserDeps: () => NotifyDeps;
+/** Batch 25: the server env the GET /api/share/notify probe sees (SMTP configured unless a test clears it). */
+let probeEnv: Record<string, string>;
+let probes: number;
 let root: Root | null = null;
 let host: HTMLDivElement;
 
@@ -415,11 +419,20 @@ describe("Share popover: Drive's raw email off, branded email after the share", 
     fake = createFakeDrive({ user: { ...MIS } });
     notifyCalls = [];
     driveCalls = [];
+    probes = 0;
+    probeEnv = { ...SMTP_ENV };
     browserDeps = () => freshDeps({ fetch: serverGoogle() });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/share/notify" && (init?.method ?? "GET").toUpperCase() === "GET") {
+          probes++;
+          const h = new Headers(init?.headers);
+          h.set("sec-fetch-site", "same-origin");
+          const r = handleShareNotifyStatus(new Request("http://127.0.0.1:3101/api/share/notify", { method: "GET", headers: h }), { env: probeEnv, ipLimiter: new RateLimiter(1000, 60_000) });
+          return new Response(r.body, { status: r.status, headers: r.headers });
+        }
         if (url === "/api/share/notify") {
           const h = new Headers(init?.headers);
           notifyCalls.push({ url, auth: h.get("authorization"), body: JSON.parse(String(init?.body)) });
@@ -454,6 +467,7 @@ describe("Share popover: Drive's raw email off, branded email after the share", 
     const create = driveCalls.filter((c) => /^POST .*\/permissions\?/.test(c));
     expect(create).toHaveLength(1);
     expect(new URL(create[0].slice(5)).searchParams.get("sendNotificationEmail")).toBe("false");
+    expect(probes).toBe(1); // Batch 25: one { smtpConfigured } probe before the share
     expect(notifyCalls).toHaveLength(1);
     expect(notifyCalls[0].auth).toBe(`Bearer ${FAKE_TOKEN}`);
     expect(notifyCalls[0].url).not.toContain(FAKE_TOKEN);
@@ -466,28 +480,40 @@ describe("Share popover: Drive's raw email off, branded email after the share", 
     expect(sent[0].text).toContain(`Open in Kanvas: ${DEFAULT_SHARE_ORIGIN}/view/${notifyCalls[0].body.fileId}`);
   });
 
-  it("11 (UI). SMTP not configured: the Drive share still succeeds, honest status, no error", async () => {
+  it("11 (UI). SMTP not configured (Batch 25): Drive sends its own email with the Kanvas link, never a silent share; no Kanvas email, no error", async () => {
+    probeEnv = {};
     browserDeps = () => freshDeps({ fetch: serverGoogle(), env: {} });
     const done = await shareWith(MATE, "writer");
-    expect(done).toBe("Added as Can edit (email not configured yet — copy the link above).");
+    expect(done).toBe("Added as Can edit · Notification email sent via Google Drive.");
+    expect(done).not.toContain(MATE);
+    const create = driveCalls.filter((c) => /^POST .*\/permissions\?/.test(c));
+    expect(create).toHaveLength(1);
+    const q = new URL(create[0].slice(5)).searchParams;
+    expect(q.get("sendNotificationEmail")).toBe("true");
+    const fid = /\/files\/([^/]+)\/permissions/.exec(create[0])![1];
+    expect(q.get("emailMessage")).toBe(`Shared a Kanvas design with you.\n\nOpen directly in Kanvas:\nhttps://kanvas-kahani.vercel.app/view/${fid}`);
+    expect(notifyCalls).toEqual([]); // no second (branded) email attempt
     expect(document.querySelector('[aria-label="People with access"]')!.textContent).toContain(MATE);
-    expect([...fake.files.values()].some((f) => f.permissions.some((p: { emailAddress?: string; role: string }) => p.emailAddress === MATE && p.role === "writer"))).toBe(true);
+    expect([...fake.files.values()].some((f) => f.permissions.some((p: { emailAddress?: string; role: string; notified?: boolean }) => p.emailAddress === MATE && p.role === "writer" && p.notified === true))).toBe(true);
     expect(document.querySelector('[role="alert"].text-red-600')?.textContent ?? "").toBe("");
     expect(sent).toEqual([]);
   });
 
-  it("network failure of /api/share/notify never fails the share", async () => {
+  it("SMTP configured but the branded send fails (network): the share stands, Drive's email stays off (no duplicate later), honest status", async () => {
     browserDeps = () => {
       throw new TypeError("Failed to fetch");
     };
     const done = await shareWith(MATE, "reader");
-    expect(done).toBe("Added as Can view (email couldn't be sent — copy the link above).");
+    expect(done).toBe("Added as Can view (Kanvas email failed — copy the link above).");
+    expect(new URL(driveCalls.filter((c) => /^POST .*\/permissions\?/.test(c))[0].slice(5)).searchParams.get("sendNotificationEmail")).toBe("false");
     expect(document.querySelector('[aria-label="People with access"]')!.textContent).toContain(MATE);
   });
 
   it("shareEmailStatus wording", () => {
     expect(shareEmailStatus("Added as Can view", "sent")).toBe("Added as Can view · Email sent.");
     expect(shareEmailStatus("Added as Can view", "not_configured")).toBe("Added as Can view (email not configured yet — copy the link above).");
+    expect(shareEmailStatus("Added as Can edit", "drive")).toBe("Added as Can edit · Notification email sent via Google Drive.");
+    expect(shareEmailStatus("Added as Can view", "failed")).toBe("Added as Can view (Kanvas email failed — copy the link above).");
   });
 });
 
@@ -503,11 +529,13 @@ describe("nodemailer and SMTP settings stay on the server", () => {
     expect(code.filter((f) => /SMTP_(PASS|USER|HOST|PORT)/.test(readFileSync(f, "utf8"))).map(rel)).toEqual(["lib/server/shareEmail.ts"]);
     expect(code.some((f) => /NEXT_PUBLIC_SMTP/.test(readFileSync(f, "utf8")))).toBe(false);
   });
-  it("the route runs on Node.js (Cache Components: no runtime export, never edge) and answers every method through the guarded handler", () => {
+  it("the route runs on Node.js (Cache Components: no runtime export, never edge); POST and every other write method go through the guarded handler, GET is the Batch 25 status probe", () => {
     const r = src("app/api/share/notify/route.ts");
     expect(src("next.config.ts")).toMatch(/cacheComponents:\s*true/);
     expect(r).not.toMatch(/export const (runtime|dynamic)\b|edge/);
-    for (const m of ["POST", "GET", "PUT", "PATCH", "DELETE"]) expect(r).toContain(`export const ${m} = send;`);
+    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) expect(r).toContain(`export const ${m} = send;`);
+    expect(r).toContain("export const GET = status;");
+    expect(r).toMatch(/const status = \(request: Request\) => \{\s*const r = handleShareNotifyStatus\(request\);/);
   });
   it("shareEmail never logs (no token or SMTP password can reach a log)", () => {
     expect(src("lib/server/shareEmail.ts")).not.toMatch(/console\.|logger:\s*true|debug:\s*true/);

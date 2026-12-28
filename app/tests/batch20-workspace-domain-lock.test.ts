@@ -58,6 +58,8 @@ let gisCalls: { scope: string; prompt?: string }[];
 let nextToken: string | null;
 const assigned: string[] = [];
 const realAssign = redirectNav.assign;
+/** Batch 25: every popup sign-in asks for drive.readonly, so the token it gets is the "~ro" one. */
+const LOGIN_TOKEN = `${FAKE_TOKEN}~ro`;
 
 function installGis() {
   gisRevoked = [];
@@ -261,7 +263,7 @@ describe("GIS popup on /login", () => {
     becomeGmail();
     await rt.signIn();
     expectRefused();
-    expect(gisRevoked).toContain(FAKE_TOKEN);
+    expect(gisRevoked).toContain(LOGIN_TOKEN);
     expect(fake.files.size).toBe(0);
   });
 
@@ -269,14 +271,14 @@ describe("GIS popup on /login", () => {
     becomeGmail({ ...GMAIL_INFO, hd: "kahanievents.in" });
     await rt.signIn();
     expectRefused();
-    expect(gisRevoked).toContain(FAKE_TOKEN);
+    expect(gisRevoked).toContain(LOGIN_TOKEN);
   });
 
   it("a consumer Google account registered with a company address (verified, no hd): refused", async () => {
     fake.setUserInfo({ sub: "3", email: MIS.emailAddress, email_verified: true });
     await rt.signIn();
     expectRefused();
-    expect(gisRevoked).toContain(FAKE_TOKEN);
+    expect(gisRevoked).toContain(LOGIN_TOKEN);
   });
 
   it("the store can't be tricked during the check: no session is stored before all four checks pass", async () => {
@@ -379,7 +381,7 @@ describe("'Use another account'", () => {
     becomeGmail();
     await rt.switchAccount();
     expectRefused();
-    expect(gisRevoked).toEqual(expect.arrayContaining([FAKE_TOKEN, "gmail-token"]));
+    expect(gisRevoked).toEqual(expect.arrayContaining([LOGIN_TOKEN, "gmail-token"]));
   });
 });
 

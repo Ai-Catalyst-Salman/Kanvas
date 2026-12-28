@@ -142,9 +142,16 @@ export function ShareButton() {
 
 // ---------------------------------------------------------------- main view
 
-/** Batch 23: the Share status once the branded email has been tried (the recipient's address is already in the list above). */
+/**
+ * Batch 23 / 25: the Share status once the person has been emailed (their address is already in
+ * the list above, so it isn't repeated): Kanvas's branded email, or Drive's own email when the
+ * server has no SMTP (Batch 25), or why no email went out.
+ */
 export function shareEmailStatus(added: string, r: ShareEmailOutcome): string {
-  return r === "sent" ? `${added} · Email sent.` : r === "not_configured" ? `${added} (email not configured yet — copy the link above).` : `${added} (email couldn't be sent — copy the link above).`;
+  if (r === "sent") return `${added} · Email sent.`;
+  if (r === "drive") return `${added} · Notification email sent via Google Drive.`;
+  if (r === "not_configured") return `${added} (email not configured yet — copy the link above).`;
+  return `${added} (Kanvas email failed — copy the link above).`;
 }
 
 /**
@@ -212,12 +219,20 @@ function DriveShare() {
           e.preventDefault();
           const who = email.trim().toLowerCase();
           if (!isAllowedWorkspaceEmail(who)) return; // the inline message below is already shown; nothing is sent to Drive
-          // Batch 23: Drive's raw email is off; the branded Kanvas email is sent after the share, without blocking it.
+          // Batch 23 / 25: one email, always. SMTP on the server: Drive's email is off and the branded Kanvas
+          // email is sent after the share, without blocking it. No SMTP: Drive sends its own email with the Kanvas link.
           const added = `Added as ${role === "writer" ? "Can edit" : "Can view"}`;
           const id = fileId;
-          void act((fid) => addPerson(fid, who, role), `${added} · Sending email…`).then((ok) => {
+          let via: "kanvas" | "drive" = "kanvas";
+          void act(async (fid) => {
+            via = (await addPerson(fid, who, role)).emailVia;
+          }, `${added} · Sending email…`).then((ok) => {
             if (!ok || !id) return;
             setEmail("");
+            if (via === "drive") {
+              setDone(shareEmailStatus(added, "drive"));
+              return;
+            }
             const seq = doneSeq.current;
             void notifyShareEmail(id, who, role, useEditor.getState().doc.title).then((r) => seq === doneSeq.current && setDone(shareEmailStatus(added, r)));
           });

@@ -13,13 +13,16 @@ import { Menu, cx } from "../ui";
 import { DriveThumb } from "../drive/DriveUI";
 import { deleteForever, duplicateFile, getRepo, newDesign, openDesign, restoreFile, signIn, trashFile } from "../drive/driveRuntime";
 import { openSaveTemplateDialog } from "@/store/savedTemplates";
+import { designTypeOfFile } from "@/lib/designType";
+import { SharedWithMeList, TypePill, useSharedDesigns } from "../../home/SharedWithMe";
 
 /**
  * Batch 5: Projects (left rail). Easel's Google Drive folder: designs and
  * folders with breadcrumbs, New design / New folder, per-item Open, Rename,
  * Make a copy, Move to folder and Move to trash, plus a Trash view with
  * Restore / Delete forever. Rows have fixed heights, so loading and
- * refreshing don't shift the drawer.
+ * refreshing don't shift the drawer. Batch 25: a "Shared with me" tab (designs
+ * teammates shared, read-only actions only) and a design-type pill per row.
  */
 
 type Crumb = { id: string; name: string };
@@ -40,7 +43,7 @@ function SignedOut() {
             ? "Google sign-in isn't set up for this site, so designs are saved in this browser only."
             : status === "expired"
               ? `Your Google session ended${hint ? ` (${hint.email})` : ""}. Your work is still saved in this browser; reconnect to sync it to Drive.`
-              : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_NAME}” folder in your Drive. Kanvas can only see files it creates.`}
+              : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_NAME}” folder in your Drive. Kanvas reads its own files and the designs teammates share with you.`}
         </p>
         {!off && domain && (
           <p className="mt-1 text-xs leading-5 text-neutral-600" data-workspace-domain={domain}>
@@ -118,13 +121,14 @@ export function ProjectsPanel() {
   const rootId = useDrive((s) => s.rootId);
   const openId = useDrive((s) => s.fileId);
   const [path, setPath] = useState<Crumb[]>([]);
-  const [view, setView] = useState<"designs" | "trash">("designs");
+  const [view, setView] = useState<"designs" | "shared" | "trash">("designs");
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // A path from another session / account (different root) falls back to the root.
   const crumbs = rootId ? (path[0]?.id === rootId ? path : [{ id: rootId, name: ROOT_FOLDER_NAME }]) : [];
   const folderId = crumbs.at(-1)?.id ?? null;
-  const { listing, trash, error, loading, reload } = useListing(status === "signedIn" ? folderId : null, view === "trash");
+  const { listing, trash, error, loading, reload } = useListing(status === "signedIn" && view !== "shared" ? folderId : null, view === "trash");
+  const shared = useSharedDesigns(status === "signedIn" && view === "shared");
 
   if (status !== "signedIn") return <SignedOut />;
   if (!rootId) return <p className="text-sm text-neutral-500">Connecting to Google Drive…</p>;
@@ -141,13 +145,22 @@ export function ProjectsPanel() {
 
   return (
     <div className="space-y-3" data-projects-folder={folderId ?? ""}>
-      <div role="tablist" aria-label="Projects view" className="grid h-9 grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1">
-        {(["designs", "trash"] as const).map((v) => (
-          <button key={v} role="tab" type="button" aria-selected={view === v} onClick={() => setView(v)} className={cx("rounded-md text-sm font-medium", view === v ? "bg-white shadow-sm" : "text-neutral-600 hover:text-neutral-900")}>
-            {v === "designs" ? "Designs" : "Trash"}
+      <div role="tablist" aria-label="Projects view" className="grid h-9 grid-cols-3 gap-1 rounded-lg bg-neutral-100 p-1">
+        {(["designs", "shared", "trash"] as const).map((v) => (
+          <button key={v} role="tab" type="button" aria-selected={view === v} onClick={() => setView(v)} className={cx("truncate rounded-md px-1 text-sm font-medium", view === v ? "bg-white shadow-sm" : "text-neutral-600 hover:text-neutral-900")}>
+            {v === "designs" ? (
+              "Designs"
+            ) : v === "shared" ? (
+              <span>
+                Shared<span className="sr-only"> with me</span>
+              </span>
+            ) : (
+              "Trash"
+            )}
           </button>
         ))}
       </div>
+      {view === "shared" && <SharedWithMeList state={shared} layout="rows" />}
 
       {view === "designs" && (
         <>
@@ -172,10 +185,12 @@ export function ProjectsPanel() {
         </>
       )}
 
+      {view !== "shared" && (
       <p role="alert" className="min-h-4 text-xs text-red-600">
         {actionError ?? error}
       </p>
-      {loading && !listing && !trash ? (
+      )}
+      {view === "shared" ? null : loading && !listing && !trash ? (
         <p className="flex h-14 items-center gap-2 text-sm text-neutral-500">
           <Loader2 size={16} className="animate-spin" /> Loading…
         </p>
@@ -211,7 +226,10 @@ export function ProjectsPanel() {
                   <DriveThumb file={f} className="h-11 w-11 shrink-0 rounded-md border border-neutral-200" />
                   <span className="min-w-0">
                     <span className="block truncate text-sm">{f.name}</span>
-                    <span className="block truncate text-xs text-neutral-500">{busyId === f.id ? "Opening…" : f.id === openId ? "Open now" : f.modifiedTime ? `Edited ${relativeTime(f.modifiedTime)}` : ""}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <TypePill label={designTypeOfFile(f).label} className="h-4 px-1.5 text-[10px]" />
+                      <span className="truncate text-xs text-neutral-500">{busyId === f.id ? "Opening…" : f.id === openId ? "Open now" : f.modifiedTime ? `Edited ${relativeTime(f.modifiedTime)}` : ""}</span>
+                    </span>
                   </span>
                 </button>
                 <Menu
@@ -268,7 +286,7 @@ export function ProjectsPanel() {
           </ul>
         )
       ) : null}
-      {!loading && error && (
+      {view !== "shared" && !loading && error && (
         <button type="button" onClick={reload} className="text-xs font-medium text-violet-700 hover:underline">
           Try again
         </button>

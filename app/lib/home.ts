@@ -1,3 +1,5 @@
+import { classifyDesignType, designTypeOfFile } from "./designType";
+
 /**
  * Batch 5B: pure model for the Home dashboard (quick create, design cards,
  * search, Drive/browser fallback) and the account popover status line.
@@ -80,6 +82,8 @@ export interface DesignCard {
   thumbnailLink?: string;
   /** Batch 21: Drive says this account owns the file (only owners can delete it). */
   owned?: boolean;
+  /** Batch 25: "Presentation (PPT)", "Document" … (lib/designType). */
+  kind?: string;
 }
 
 export interface HomeDesignsInput {
@@ -109,6 +113,7 @@ const localCard = (l: HomeDesignsInput["local"]): DesignCard => ({
   type: designTypeLabel(l.width, l.height),
   editedAt: l.updatedAt,
   source: "browser",
+  kind: classifyDesignType(l).label,
 });
 
 /**
@@ -132,6 +137,7 @@ export function homeDesigns(i: HomeDesignsInput): HomeDesigns {
       source: "drive",
       thumbnailLink: f.thumbnailLink,
       owned: f.ownedByMe === true,
+      kind: designTypeOfFile(f).label,
     }));
     // The open design isn't on Drive yet (blank / just trashed): still offer to continue it.
     if (!i.openFileId && i.local.hasContent) cards.unshift(localCard(i.local));

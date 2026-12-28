@@ -105,18 +105,23 @@ let gisMode: "ok" | "blocked";
 let inClick = false;
 let gisCalls: { sync: boolean; scope: string; prompt?: string }[];
 let gisRevoked: string[];
+/** Batch 25: scopes the user unticks on Google's consent screen (granted = requested minus these). */
+let gisDecline: string[] = [];
+/** Batch 25: every sign-in asks for drive.readonly, so the token /login gets is the "~ro" one. */
+const LOGIN_TOKEN = `${FAKE_TOKEN}~ro`;
 
 function installGis() {
   gisCalls = [];
   gisRevoked = [];
+  gisDecline = [];
   const oauth2: GoogleOAuth2 = {
     initTokenClient(cfg) {
       return {
         requestAccessToken(r) {
           gisCalls.push({ sync: inClick, scope: cfg.scope, prompt: r?.prompt });
-          const s = cfg.scope.split(" ");
+          const s = cfg.scope.split(" ").filter((x) => !gisDecline.includes(x));
           const tok = FAKE_TOKEN + (s.includes(DRIVE_FULL_SCOPE) ? "~rw" : s.includes(DRIVE_READONLY_SCOPE) ? "~ro" : "");
-          setTimeout(() => (gisMode === "blocked" ? cfg.error_callback?.({ type: "popup_failed_to_open" }) : cfg.callback({ access_token: tok, expires_in: 3599, scope: cfg.scope })), 0);
+          setTimeout(() => (gisMode === "blocked" ? cfg.error_callback?.({ type: "popup_failed_to_open" }) : cfg.callback({ access_token: tok, expires_in: 3599, scope: s.join(" ") })), 0);
         },
       };
     },
@@ -408,16 +413,22 @@ describe("/view/<id>: who sees what", () => {
   it("needScope / D: drive.file can't see a shared file; with drive.readonly but no share it's 'no access'", async () => {
     const other = fake.addForeignFile({ owner: OWNER, content: DESIGN, shares: [{ email: "someone@kahanievents.in", role: "reader" }] });
     const mine = fake.addForeignFile({ owner: OWNER, content: DESIGN, shares: [{ email: MIS.emailAddress, role: "reader" }] });
+    // Batch 25: sign-in asks for drive.readonly; a user who unticks it on Google's consent screen has drive.file only.
+    gisDecline = [DRIVE_READONLY_SCOPE];
     await signInAs();
+    expect(rt.hasSessionScope(DRIVE_READONLY_SCOPE)).toBe(false);
+    gisDecline = [];
     expect(await loadSharedDesign(mine.id, { client: rt.sessionClient(), canReadShared: rt.hasSessionScope(DRIVE_READONLY_SCOPE), apiKey: null })).toEqual({ kind: "needScope" });
     await rt.signOut();
     await signInAs([DRIVE_READONLY_SCOPE]);
     expect(await loadSharedDesign(other.id, { client: rt.sessionClient(), canReadShared: true, apiKey: null })).toEqual({ kind: "noAccess" });
   });
 
-  it("scopes: base sign-in stays drive.file + openid email; drive covers drive.readonly", () => {
-    expect(oauthScopes()).toBe(`${DRIVE_SCOPE} openid email`);
-    expect(oauthScopes([DRIVE_READONLY_SCOPE])).toBe(`${DRIVE_SCOPE} openid email ${DRIVE_READONLY_SCOPE}`);
+  it("scopes: base sign-in is drive.file + drive.readonly (Batch 25, Shared with me) + openid email, never full drive; drive covers drive.readonly", () => {
+    expect(oauthScopes()).toBe(`${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE} openid email`);
+    expect(oauthScopes().split(" ")).not.toContain(DRIVE_FULL_SCOPE);
+    expect(oauthScopes([DRIVE_READONLY_SCOPE])).toBe(oauthScopes());
+    expect(oauthScopes([DRIVE_FULL_SCOPE])).toBe(`${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE} openid email ${DRIVE_FULL_SCOPE}`);
     expect(scopeCovers(`${DRIVE_SCOPE} ${DRIVE_FULL_SCOPE}`, DRIVE_READONLY_SCOPE)).toBe(true);
     expect(scopeCovers(`${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE}`, DRIVE_FULL_SCOPE)).toBe(false);
     expect(src("components/login/LoginScreen.tsx")).not.toMatch(/DRIVE_READONLY_SCOPE|DRIVE_FULL_SCOPE/);
@@ -696,7 +707,7 @@ describe("Sign out of Kanvas? confirmation", () => {
     click(dialog()!.querySelector("[data-signout-confirm]"));
     await flush(200);
     expect(historyLocked()).toBe(false);
-    expect(gisRevoked).toContain(FAKE_TOKEN);
+    expect(gisRevoked).toContain(LOGIN_TOKEN);
     expect(readSession()).toBeNull();
     expect(useDrive.getState().status).toBe("signedOut");
     expect(router.replace).toHaveBeenCalledWith("/login?signedOut=1");
