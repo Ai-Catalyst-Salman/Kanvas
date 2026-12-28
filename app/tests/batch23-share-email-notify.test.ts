@@ -464,7 +464,10 @@ describe("Share popover: Drive's raw email off, branded email after the share", 
 
   it("owner adds a teammate (Can view): sendNotificationEmail=false, notify with the Bearer header, 'Email sent', one branded email", async () => {
     const done = await shareWith("TeamMate@KahaniEvents.in", "reader");
-    const create = driveCalls.filter((c) => /^POST .*\/permissions\?/.test(c));
+    // Batch 26: the design's own share; the mirror onto its native .pptx copy never emails anyone.
+    const perms = driveCalls.filter((c) => /^POST .*\/permissions\?/.test(c));
+    const create = perms.filter((c) => c.includes(`/files/${useDrive.getState().fileId}/permissions`));
+    expect(perms.filter((c) => !create.includes(c)).every((c) => new URL(c.slice(5)).searchParams.get("sendNotificationEmail") === "false")).toBe(true);
     expect(create).toHaveLength(1);
     expect(new URL(create[0].slice(5)).searchParams.get("sendNotificationEmail")).toBe("false");
     expect(probes).toBe(1); // Batch 25: one { smtpConfigured } probe before the share
@@ -486,7 +489,10 @@ describe("Share popover: Drive's raw email off, branded email after the share", 
     const done = await shareWith(MATE, "writer");
     expect(done).toBe("Added as Can edit · Notification email sent via Google Drive.");
     expect(done).not.toContain(MATE);
-    const create = driveCalls.filter((c) => /^POST .*\/permissions\?/.test(c));
+    // Batch 26: the design's own share; the mirror onto its native .pptx copy never emails anyone.
+    const perms = driveCalls.filter((c) => /^POST .*\/permissions\?/.test(c));
+    const create = perms.filter((c) => c.includes(`/files/${useDrive.getState().fileId}/permissions`));
+    expect(perms.filter((c) => !create.includes(c)).every((c) => new URL(c.slice(5)).searchParams.get("sendNotificationEmail") === "false")).toBe(true);
     expect(create).toHaveLength(1);
     const q = new URL(create[0].slice(5)).searchParams;
     expect(q.get("sendNotificationEmail")).toBe("true");

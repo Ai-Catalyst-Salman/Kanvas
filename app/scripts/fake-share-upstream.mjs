@@ -57,7 +57,7 @@ if (FIXTURES) {
     if (host === "www.googleapis.com") {
       // Batch 23: the notify route's caller check and ownership / recipient check.
       const auth = new Headers(init?.headers).get("authorization") ?? "";
-      const known = /^Bearer fake-access-token\S*$/.test(auth);
+      const known = /^Bearer (fake-access-token\S*|renewed-token)$/.test(auth); // Batch 26: smoke R16 renews the fake GIS token
       if (u.pathname === "/oauth2/v3/userinfo") return known ? json(200, { sub: "fake", ...(fixtures().__userinfo__ ?? DEFAULT_USER) }) : json(401, { error: "invalid_token" });
       const fm = /^\/drive\/v3\/files\/([^/]+)$/.exec(u.pathname);
       if (fm) {

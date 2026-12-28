@@ -25,8 +25,8 @@ import { useEditor } from "@/store/editor";
 import { useApp } from "@/store/app";
 import { DESIGN_MIME, DRIVE_FULL_SCOPE, DRIVE_READONLY_SCOPE, KANVAS_APP_ORIGIN, OAUTH_SCOPES, WORKSPACE_DOMAIN, kanvasViewLink } from "@/lib/drive/config";
 import type { GoogleOAuth2 } from "@/lib/drive/auth";
-import { base64Url, designDescription, isCompanion } from "@/lib/drive/repo";
-import { DESIGN_TYPES, PDF_MIME, PPTX_MIME, classifyDesignType, designTypeOfFile } from "@/lib/designType";
+import { base64Url, designDescription, isCompanion, visibleFolderOf } from "@/lib/drive/repo";
+import { DESIGN_TYPES, PDF_MIME, PPTX_MIME, classifyDesignType, designTypeOfFile, type NativeFile } from "@/lib/designType";
 import { InFlightLimiter, RateLimiter } from "@/lib/security";
 import { handleShareNotifyRequest, handleShareNotifyStatus } from "@/lib/server/shareEmail";
 import * as rt from "@/components/editor/drive/driveRuntime";
@@ -35,6 +35,9 @@ import { SHARED_EMPTY, SharedWithMeList, type SharedState } from "@/components/h
 import { createDocument, createShape } from "@/lib/factory";
 import { serializeDocument } from "@/lib/io";
 import type { EditorDocument } from "@/lib/schema";
+
+/** Batch 26: the first bytes of a real .pptx (zip) / .pdf / .png. */
+const NATIVE_HEAD: Record<string, Uint8Array<ArrayBuffer>> = { ".pptx": new Uint8Array([0x50, 0x4b, 0x03, 0x04]), ".pdf": new TextEncoder().encode("%PDF-1.7\n"), ".png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) };
 
 const ROOT = join(__dirname, "..");
 const src = (p: string) => readFileSync(join(ROOT, p), "utf8");
@@ -122,7 +125,8 @@ beforeEach(async () => {
   installGis();
   window.__EASEL_GOOGLE__ = { clientId: FAKE_CLIENT_ID, domain: WORKSPACE_DOMAIN };
   rt.thumbnails.render = async () => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0xfb, 0xff, 0xfe]);
-  rt.companionExport.build = async (_doc, type) => new Blob(["native-bytes"], { type: type.nativeMime });
+  // Batch 26: a stand-in export that starts with the real magic bytes (fake-drive rejects anything else).
+  rt.companionExport.build = async (_doc, native) => new Blob([NATIVE_HEAD[native.ext], "native-bytes"], { type: native.mime });
   await rt.signOut();
   useEditor.getState().newDocument();
   localStorage.clear();
@@ -232,9 +236,9 @@ describe("1. addPerson: exactly one email, never a silent share", () => {
 // ------------------------------------------------------------------ 2. Shared with me
 
 describe("2. Shared with me: data, scope and Batch 21 roles", () => {
-  it("sign-in asks for drive.readonly (and never full drive); Can edit asks for drive on its click only", () => {
-    expect(OAUTH_SCOPES.split(" ")).toEqual(["https://www.googleapis.com/auth/drive.file", DRIVE_READONLY_SCOPE, "openid", "email"]);
-    expect(OAUTH_SCOPES).not.toMatch(/auth\/drive( |$)/);
+  it("Batch 26: sign-in asks for drive (covers drive.readonly for Shared with me), so Can edit opens in one click", () => {
+    expect(OAUTH_SCOPES.split(" ")).toEqual(["https://www.googleapis.com/auth/drive.file", DRIVE_FULL_SCOPE, "openid", "email"]);
+    expect(OAUTH_SCOPES).not.toContain(DRIVE_READONLY_SCOPE);
   });
 
   it("listSharedWithMeDesigns: the exact safe query, newest first; companions and own files dropped; roles from rbac", async () => {
@@ -294,7 +298,7 @@ describe("2. Shared with me: data, scope and Batch 21 roles", () => {
     expect(names.filter((n) => /trash|delete|remove|rename|\bmove\b|\bshare\b|more options/i.test(n))).toEqual([]);
   });
 
-  it("clicking Can view → /view/<id> (never the editor); Can edit → drive asked on the click, then the editor as 'editor'", async () => {
+  it("clicking Can view → /view/<id> (never the editor); Can edit → the editor as 'editor' in one click (Batch 26: no second popup)", async () => {
     const view = sharedFile("Client poster", "reader");
     const edit = sharedFile("Trial", "writer");
     await signIn();
@@ -307,8 +311,7 @@ describe("2. Shared with me: data, scope and Batch 21 roles", () => {
     expect(useDrive.getState().fileId).not.toBe(view.id);
     gisCalls = [];
     act(() => btn(/^Open shared design Trial$/)!.click());
-    expect(gisCalls).toHaveLength(1); // the consent popup opened on the click itself
-    expect(gisCalls[0].split(" ")).toContain(DRIVE_FULL_SCOPE);
+    expect(gisCalls).toHaveLength(0); // drive came with sign-in: no consent popup on the click
     await flush(300);
     expect(useDrive.getState().fileId).toBe(edit.id);
     expect(rt.activeFileRole()).toBe("editor");
@@ -343,8 +346,9 @@ describe("3. design type classifier", () => {
     for (const [w, h] of [[1920, 1080], [1280, 720], [960, 540], [3840, 2160]]) expect(classifyDesignType({ width: w, height: h })).toEqual({ key: "presentation", label: "Presentation (PPT)", nativeExt: ".pptx", nativeMime: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
     expect(PPTX_MIME).toBe("application/vnd.openxmlformats-officedocument.presentationml.presentation");
     for (const [w, h] of [[794, 1123], [1123, 794], [816, 1056], [2480, 3508]]) expect(classifyDesignType({ width: w, height: h })).toMatchObject({ key: "document", nativeExt: ".pdf", nativeMime: PDF_MIME });
-    expect(classifyDesignType({ width: 1080, height: 1080 })).toMatchObject({ key: "social", label: "Social Post", nativeExt: ".pdf" });
-    expect(classifyDesignType({ width: 1080, height: 1920 })).toMatchObject({ key: "story", label: "Story / Reel", nativeExt: ".pdf" });
+    // Batch 26: a single-page social post / story is a PNG (a multi-page one still gets a PDF: nativeFileFor).
+    expect(classifyDesignType({ width: 1080, height: 1080 })).toMatchObject({ key: "social", label: "Social Post", nativeExt: ".png", nativeMime: "image/png" });
+    expect(classifyDesignType({ width: 1080, height: 1920 })).toMatchObject({ key: "story", label: "Story / Reel", nativeExt: ".png" });
     expect(classifyDesignType({ width: 1414, height: 2000 }).label).toBe("Poster");
     expect(classifyDesignType({ width: 1275, height: 1650 }).label).toBe("Flyer");
     expect(classifyDesignType({ width: 1200, height: 628 }).label).toBe("Custom");
@@ -385,7 +389,9 @@ describe("3. Drive metadata, thumbnail and the native companion", () => {
     expect(companions()).toHaveLength(1);
     const c = companions()[0];
     expect(c).toMatchObject({ name: "Trial.pptx", mimeType: PPTX_MIME, appProperties: { easel: "companion", kanvasCompanion: "true", kanvasSourceId: id, kanvasType: "presentation" } });
-    expect(c.parents).toEqual(fake.files.get(id).parents);
+    // Batch 26: the native file sits in the visible folder; the JSON source in its .easel/.
+    expect(c.parents).toEqual([visibleFolderOf(fake.files.get(id))]);
+    expect(fake.files.get(fake.files.get(id).parents[0]).name).toBe(".easel");
     useEditor.getState().setTitle("Trial v2");
     await rt.saveNow();
     await rt.ensureSavedForSharing();
@@ -409,8 +415,8 @@ describe("3. Drive metadata, thumbnail and the native companion", () => {
     expect(companions().map((x) => [x.name, x.mimeType])).toEqual([["Menu card.pdf", PDF_MIME]]);
   });
 
-  it("the keystroke autosave never exports: the companion waits for COMPANION_IDLE_MS (≥ 20 s) after the last save", async () => {
-    const build = vi.fn(async (_d: EditorDocument, t: { nativeMime: string }) => new Blob(["x"], { type: t.nativeMime }));
+  it("the keystroke autosave never exports inline: the companion waits for COMPANION_IDLE_MS (Batch 26: 4 s) after the last save", async () => {
+    const build = vi.fn(async (_d: EditorDocument, t: NativeFile) => new Blob([NATIVE_HEAD[t.ext], "x"], { type: t.mime }));
     rt.companionExport.build = build;
     await signIn();
     useEditor.getState().loadDocument(deck("Trial"));
@@ -418,8 +424,8 @@ describe("3. Drive metadata, thumbnail and the native companion", () => {
     useEditor.getState().setTitle("Trial edited");
     await rt.saveNow();
     expect(build).not.toHaveBeenCalled();
-    expect(rt.COMPANION_IDLE_MS).toBeGreaterThanOrEqual(20_000);
-    expect(src("components/editor/drive/driveRuntime.ts")).toMatch(/else scheduleCompanionSync\(\); \/\/ Batch 25/);
+    expect(rt.COMPANION_IDLE_MS).toBe(4_000);
+    expect(src("components/editor/drive/driveRuntime.ts")).toMatch(/scheduleCompanionSync\(!fileId \|\| recreated \? FIRST_COMPANION_MS : COMPANION_IDLE_MS\)/);
   });
 
   it("export failure is isolated: the design save succeeds and stays 'saved', nothing is thrown", async () => {
@@ -431,6 +437,8 @@ describe("3. Drive metadata, thumbnail and the native companion", () => {
     expect(await rt.saveWithFeedback()).toBe(true);
     expect(await rt.syncCompanionNow()).toBe(false);
     expect(useDrive.getState()).toMatchObject({ sync: "saved", syncError: null });
+    // Batch 26: never silent: the failure is recorded (and retried) for the status line.
+    expect(useDrive.getState().native).toMatchObject({ state: "retrying", ext: "PPTX", error: expect.stringContaining("pptx exploded") });
     expect([...fake.files.values()].filter((x) => x.appProperties?.kanvasCompanion === "true")).toHaveLength(0);
   });
 

@@ -107,8 +107,8 @@ let gisCalls: { sync: boolean; scope: string; prompt?: string }[];
 let gisRevoked: string[];
 /** Batch 25: scopes the user unticks on Google's consent screen (granted = requested minus these). */
 let gisDecline: string[] = [];
-/** Batch 25: every sign-in asks for drive.readonly, so the token /login gets is the "~ro" one. */
-const LOGIN_TOKEN = `${FAKE_TOKEN}~ro`;
+/** Batch 26: every sign-in asks for `drive` (one-click Can edit), so the token /login gets is the "~rw" one. */
+const LOGIN_TOKEN = `${FAKE_TOKEN}~rw`;
 
 function installGis() {
   gisCalls = [];
@@ -389,7 +389,8 @@ describe("/view/<id>: who sees what", () => {
     const r = await loadSharedDesign("PUBLIC_design_01", signedOutDeps);
     expect(r).toMatchObject({ kind: "doc", via: "public", canEdit: false });
     expect(r.kind === "doc" && r.doc.pages.length).toBe(2);
-    expect(fetchSpy.mock.calls.map((c) => String(c[0]))).toEqual(["/api/share/view?id=PUBLIC_design_01"]);
+    // Batch 26: the only other request is this origin's own /api/auth/session (sign-out teardown); never Google.
+    expect(fetchSpy.mock.calls.map((c) => String(c[0])).filter((u) => u !== "/api/auth/session")).toEqual(["/api/share/view?id=PUBLIC_design_01"]);
   });
 
   it("C: a restricted design asks for sign-in (and so does a 4 MB+ one)", async () => {
@@ -413,8 +414,8 @@ describe("/view/<id>: who sees what", () => {
   it("needScope / D: drive.file can't see a shared file; with drive.readonly but no share it's 'no access'", async () => {
     const other = fake.addForeignFile({ owner: OWNER, content: DESIGN, shares: [{ email: "someone@kahanievents.in", role: "reader" }] });
     const mine = fake.addForeignFile({ owner: OWNER, content: DESIGN, shares: [{ email: MIS.emailAddress, role: "reader" }] });
-    // Batch 25: sign-in asks for drive.readonly; a user who unticks it on Google's consent screen has drive.file only.
-    gisDecline = [DRIVE_READONLY_SCOPE];
+    // Batch 25 / 26: sign-in asks for drive (covers drive.readonly); a user who unticks it on Google's consent screen has drive.file only.
+    gisDecline = [DRIVE_FULL_SCOPE, DRIVE_READONLY_SCOPE];
     await signInAs();
     expect(rt.hasSessionScope(DRIVE_READONLY_SCOPE)).toBe(false);
     gisDecline = [];
@@ -424,11 +425,10 @@ describe("/view/<id>: who sees what", () => {
     expect(await loadSharedDesign(other.id, { client: rt.sessionClient(), canReadShared: true, apiKey: null })).toEqual({ kind: "noAccess" });
   });
 
-  it("scopes: base sign-in is drive.file + drive.readonly (Batch 25, Shared with me) + openid email, never full drive; drive covers drive.readonly", () => {
-    expect(oauthScopes()).toBe(`${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE} openid email`);
-    expect(oauthScopes().split(" ")).not.toContain(DRIVE_FULL_SCOPE);
-    expect(oauthScopes([DRIVE_READONLY_SCOPE])).toBe(oauthScopes());
-    expect(oauthScopes([DRIVE_FULL_SCOPE])).toBe(`${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE} openid email ${DRIVE_FULL_SCOPE}`);
+  it("scopes: base sign-in is drive.file + drive (Batch 26: one-click Can edit, covers Shared with me) + openid email; drive covers drive.readonly", () => {
+    expect(oauthScopes()).toBe(`${DRIVE_SCOPE} ${DRIVE_FULL_SCOPE} openid email`);
+    expect(oauthScopes([DRIVE_FULL_SCOPE])).toBe(oauthScopes());
+    expect(oauthScopes([DRIVE_READONLY_SCOPE])).toBe(`${DRIVE_SCOPE} ${DRIVE_FULL_SCOPE} openid email ${DRIVE_READONLY_SCOPE}`);
     expect(scopeCovers(`${DRIVE_SCOPE} ${DRIVE_FULL_SCOPE}`, DRIVE_READONLY_SCOPE)).toBe(true);
     expect(scopeCovers(`${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE}`, DRIVE_FULL_SCOPE)).toBe(false);
     expect(src("components/login/LoginScreen.tsx")).not.toMatch(/DRIVE_READONLY_SCOPE|DRIVE_FULL_SCOPE/);
@@ -437,6 +437,13 @@ describe("/view/<id>: who sees what", () => {
 
 describe("/view/<id> UI", () => {
   const view = (id: string) => createElement(SharedDesignView, { fileId: id });
+  /** Batch 26: a pre-Batch-26 session (drive.file + drive.readonly, no drive): the consent screen's drive box unticked. */
+  const legacySignIn = async () => {
+    gisDecline = [DRIVE_FULL_SCOPE];
+    await signInAs([DRIVE_READONLY_SCOPE]);
+    gisDecline = [];
+    expect(rt.hasSessionScope(DRIVE_FULL_SCOPE)).toBe(false);
+  };
 
   it("signed out + public: the read-only design, no sign-in", async () => {
     mount(view("PUBLIC_design_01"));
@@ -503,7 +510,7 @@ describe("/view/<id> UI", () => {
 
   it("E: Can edit → 'Edit in Kanvas' asks for drive on that click (same account), then opens /?file=<id>", async () => {
     const f = fake.addForeignFile({ owner: OWNER, content: DESIGN, shares: [{ email: MIS.emailAddress, role: "writer" }] });
-    await signInAs([DRIVE_READONLY_SCOPE]);
+    await legacySignIn(); // Batch 26: a session from before drive was part of sign-in still gets the in-click upgrade
     mount(view(f.id));
     await flush(250);
     expect(btn(/Make a copy/, host)).toBeUndefined();
@@ -524,7 +531,7 @@ describe("/view/<id> UI", () => {
 
   it("E: a grant for a different account is refused and revoked; the session is unchanged", async () => {
     const f = fake.addForeignFile({ owner: OWNER, content: DESIGN, shares: [{ email: MIS.emailAddress, role: "writer" }] });
-    await signInAs([DRIVE_READONLY_SCOPE]);
+    await legacySignIn();
     const before = readSession()?.accessToken;
     fake.setUserInfo({ sub: "2", email: "other@kahanievents.in", email_verified: true, hd: DOMAIN });
     mount(view(f.id));

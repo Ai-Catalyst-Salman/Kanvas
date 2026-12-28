@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useDrive } from "@/store/drive";
 import { readSession } from "@/lib/drive/session";
-import { isAllowedWorkspaceEmail } from "@/lib/drive/config";
+import { googleConfig, isAllowedWorkspaceEmail } from "@/lib/drive/config";
+import { markSilentAttempt, readSessionHint, silentAttemptedRecently } from "@/lib/drive/persist";
+import { startRedirectSignIn } from "@/lib/drive/redirect";
 import { safeNextPath } from "@/lib/nextPath";
 import { lockHistory } from "@/lib/historyGuard";
 
@@ -34,6 +36,14 @@ const noSubscribe = () => () => {};
  * - Batch 19: while open, Back / Forward stay on / (lib/historyGuard): the tab
  *   never walks back to /login or Google's sign-in pages. The lock is released
  *   as soon as the gate closes (sign-out), before it navigates to /login.
+ * - Batch 26: a reload (F5) no longer means /login. Before sending the tab there, the
+ *   gate shows "Restoring your session…" and asks the server for the session it kept
+ *   in the HttpOnly `kanvas_session` cookie (lib/drive/persist → driveRuntime
+ *   .restorePersistedSession, which re-runs every identity check above). If the server
+ *   kept none but this tab signed in before (token-free sessionStorage hint), one silent
+ *   same-tab Google sign-in (`prompt=none`, login_hint, state-checked) returns to this
+ *   exact path. One attempt per reload (guard), then /login. Sign-out clears the cookie
+ *   and the hint first, so it always ends on /login.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -44,6 +54,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const hintEmail = useDrive((s) => s.hint?.email ?? null);
   const [, recheck] = useReducer((n: number) => n + 1, 0);
   const wasOpen = useRef(false);
+  const tried = useRef(false);
+  const [failed, setFailed] = useState(false);
   // readSession() reads the clock: only once signed in (never during the server / prerender pass).
   const stored = status === "signedIn" ? readSession() : null;
   const live = !!stored && isAllowedWorkspaceEmail(userEmail) && stored.email === userEmail?.toLowerCase();
@@ -59,13 +71,32 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
     if (wasOpen.current) {
       wasOpen.current = false;
+      tried.current = true; // signed out here: never restored again in this page
       router.replace("/login?signedOut=1");
       void import("@/store/editor").then(({ useEditor }) => useEditor.getState().newDocument());
       return;
     }
     const here = safeNextPath(window.location.pathname + window.location.search);
+    if (!tried.current) {
+      tried.current = true;
+      void import("@/components/editor/drive/driveRuntime")
+        .then(({ restorePersistedSession }) => restorePersistedSession())
+        .catch(() => false)
+        .then((ok) => {
+          if (ok) return; // signedIn: the gate opens on the next render
+          const hint = readSessionHint();
+          const { clientId, domain } = googleConfig();
+          if (hint && clientId && !silentAttemptedRecently()) {
+            markSilentAttempt();
+            if (startRedirectSignIn(here, { clientId, domain, hint: hint.email, silent: true })) return; // leaving for Google
+          }
+          setFailed(true);
+        });
+      return;
+    }
+    if (!failed) return; // still restoring
     router.replace(here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`);
-  }, [hydrated, open, router]);
+  }, [hydrated, open, router, failed]);
 
   useEffect(() => (open ? lockHistory() : undefined), [open]);
 
@@ -80,6 +111,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("pageshow", onShow);
   }, [router]);
 
-  if (!open) return <div data-auth-gate="" className="h-dvh bg-neutral-100" aria-busy="true" />;
+  if (!open)
+    return (
+      <div data-auth-gate="" className="flex h-dvh items-center justify-center bg-neutral-100" aria-busy="true">
+        {hydrated && !failed && (
+          <div data-auth-restoring="" role="status" className="flex flex-col items-center gap-3 text-sm text-neutral-600">
+            <div className="h-1 w-40 overflow-hidden rounded-full bg-neutral-200">
+              <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-violet-700 to-indigo-600 motion-reduce:animate-none" />
+            </div>
+            Restoring your session…
+          </div>
+        )}
+      </div>
+    );
   return <>{children}</>;
 }

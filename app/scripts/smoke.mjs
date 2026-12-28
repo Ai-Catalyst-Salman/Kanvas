@@ -12,6 +12,8 @@ const OUT = join(process.cwd(), ".smoke");
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
+/** Batch 26: a design's editable JSON lives in <folder>/.easel/ (hidden) and shows in <folder>. */
+const inFolder26 = (drv, f, folderId) => !!f && f.appProperties?.kanvasFolder === folderId && drv.files.get(f.parents?.[0])?.name === ".easel" && drv.files.get(f.parents[0]).parents?.[0] === folderId;
 /** Batch 19: the account card's "Sign out" asks "Sign out of Kanvas?" first; confirm it. */
 const confirmSignOut = (pg) => pg.getByRole("dialog", { name: "Sign out of Kanvas?" }).getByRole("button", { name: "Sign out" }).click();
 const check = (name, ok, detail = "") => {
@@ -1864,7 +1866,9 @@ const doc4d = {
 };
 await page.keyboard.press("Escape");
 await page.evaluate((d) => localStorage.setItem("easel:document:v1", JSON.stringify(d)), doc4d);
-await reloadSignedIn(page);
+// Batch 26: the address may name a Drive design (/?file=<id>), which a reload reopens from Drive; the
+// browser draft just seeded opens from the plain editor address.
+await gotoSignedIn(page, `${BASE}/?view=editor`);
 await page.getByRole("banner").waitFor();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
@@ -2827,9 +2831,12 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await c0.close();
   }
 
-  // R1. Configured, signed out: a reload drops the in-memory token, so the gate sends / to /login.
+  // R1. Configured, signed out: no session in memory and none kept by the server (Batch 26: a browser
+  // without the kanvas_session cookie and without the sign-in hint), so the gate sends / to /login.
   const doc0 = await savedDoc();
-  await page.reload();
+  await page.context().clearCookies({ name: "kanvas_session" });
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto(`${BASE}/?view=editor`);
   await page.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
   await page.getByRole("button", { name: "Sign in with Google" }).waitFor();
   check("R1 signed out: / redirects to /login?next=/?view=editor; the editor is never rendered", new URL(page.url()).searchParams.get("next") === "/?view=editor" && (await page.locator("#canvas, [data-element-id]").count()) === 0, page.url());
@@ -2843,7 +2850,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const rootId = drive.byRole("root")[0]?.id;
   const d0 = designs()[0];
   check("R2 GIS asked with the Workspace hd hint", (await page.evaluate(() => window.__FAKE_GIS__?.lastHd)) === "kahanievents.in");
-  check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && d0.parents[0] === rootId && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
+  check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && inFolder26(drive, d0, rootId) && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
   // Batch 7E: the Drive thumbnail is a full-size JPEG (it was a 320 px PNG that Drive showed as a tiny image on white).
   check("R2 Drive file: validated design JSON, schemaVersion 1, JPEG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/jpeg;base64,\/9j\//.test(d0.thumbnailLink ?? ""));
   check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
@@ -2895,7 +2902,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await mv.getByRole("button", { name: "Move here" }).click();
   await mv.waitFor({ state: "detached" });
   await waitFor(async () => (await row("Drive Q4 Review").count()) === 0);
-  check("R5 design moved to Clients › Acme (single parent), gone from the root list", JSON.stringify(drive.files.get(d0.id).parents) === JSON.stringify([acme.id]) && (await row("Drive Q4 Review").count()) === 0);
+  check("R5 design moved to Clients › Acme (single parent), gone from the root list", drive.files.get(d0.id).parents.length === 1 && inFolder26(drive, drive.files.get(d0.id), acme.id) && (await row("Drive Q4 Review").count()) === 0);
 
   // R6. Folder navigation + rename from Projects (one undo step).
   await projects().getByRole("button", { name: "Open folder Clients" }).click();
@@ -2920,7 +2927,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await waitFor(() => designs().some((f) => f.name === "Q4 Review (client)"));
   const copyF = designs().find((f) => f.name === "Q4 Review (client)");
   await waitFor(async () => (await titleBox().inputValue()) === "Q4 Review (client)");
-  check("R7 Make a copy: new file in the same folder, editor on the copy, new design id", copyF?.parents[0] === acme.id && (await titleBox().inputValue()) === "Q4 Review (client)" && JSON.parse(drive.text(copyF.id)).id !== JSON.parse(drive.text(d0.id)).id);
+  check("R7 Make a copy: new file in the same folder, editor on the copy, new design id", inFolder26(drive, copyF, acme.id) && (await titleBox().inputValue()) === "Q4 Review (client)" && JSON.parse(drive.text(copyF.id)).id !== JSON.parse(drive.text(d0.id)).id);
 
   // R8. Open the original from Projects.
   await row("Q4 Review").click();
@@ -2932,7 +2939,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await projects().getByRole("button", { name: "New design" }).click();
   await waitFor(() => designs().length === 3);
   const blank = designs().find((f) => f.id !== d0.id && f.id !== copyF.id);
-  check("R9 New design: blank canvas, created in the current Drive folder", (await count()) === 0 && blank?.parents[0] === acme.id, blank?.name);
+  check("R9 New design: blank canvas, created in the current Drive folder", (await count()) === 0 && inFolder26(drive, blank, acme.id), blank?.name);
 
   // R10. Trash, Restore, Delete forever.
   await row(blank.name).waitFor();
@@ -3300,17 +3307,16 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   check("S11 Open from Continue designing loads the design", await waitFor(async () => (await titleBox().inputValue()) === "Home Post"));
   check("S11 Home ↔ editor switching adds no undo step", (await undoBtn().isDisabled()) === true && undoS1 !== undefined);
 
-  // S12. Batch 8: the token lives in memory only, so a reload asks for one Reconnect click (no account chooser:
-  // the remembered account is pre-selected); ?view=editor keeps the direct editor route.
-  await page.reload();
-  await page.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
-  await page.getByRole("button", { name: "Sign in with Google" }).waitFor();
+  // S12. Batch 26: F5 keeps the session: the server restores it from the HttpOnly kanvas_session cookie (no
+  // /login, no Google popup); the token is still in memory only (never in storage or a JS-readable cookie).
   const reqs0 = await page.evaluate(() => window.__FAKE_GIS__?.requests ?? 0);
-  await signInThroughLogin(page);
+  const urlS12 = page.url();
+  await reloadSignedIn(page);
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
-  const gisAfter = await page.evaluate(() => ({ prompt: window.__FAKE_GIS__?.lastPrompt, hint: window.__FAKE_GIS__?.lastLoginHint, requests: window.__FAKE_GIS__?.requests }));
-  const stS12 = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
-  check("S12 reload: no token survives it; one Sign in click on /login (remembered account, no chooser) restores Drive", gisAfter.prompt === "" && gisAfter.hint === "test.user@kahanievents.in" && gisAfter.requests === (reqs0 || 0) + 1 && !stS12.includes(FAKE_TOKEN), JSON.stringify(gisAfter));
+  const gisAfter = await page.evaluate(() => ({ requests: window.__FAKE_GIS__?.requests ?? 0, path: location.pathname }));
+  const stS12 = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }) + document.cookie);
+  const ckS12 = (await page.context().cookies()).find((c) => c.name === "kanvas_session");
+  check("S12 reload: still signed in on the same address (no /login, no Google popup); no token in storage or document.cookie; the cookie is HttpOnly + SameSite=Lax", gisAfter.requests === 0 && gisAfter.path === new URL(urlS12).pathname && !stS12.includes(FAKE_TOKEN) && !stS12.includes("kanvas_session") && ckS12?.httpOnly === true && ckS12?.sameSite === "Lax" && ckS12?.path === "/" && !ckS12.value.includes(FAKE_TOKEN), JSON.stringify({ ...gisAfter, reqs0, url0: new URL(urlS12).pathname, tokenInStore: stS12.includes(FAKE_TOKEN), ck: ckS12 ? { httpOnly: ckS12.httpOnly, sameSite: ckS12.sameSite } : null }));
   await gotoSignedIn(page, `${BASE}/?view=editor`);
   await page.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
   await page.waitForTimeout(600);
@@ -4942,7 +4948,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await bWait(async () => (await pk2.locator("[data-picker-destination]").getAttribute("data-picker-destination")) === destId, 10000);
   await pk2.getByRole("button", { name: "Save here" }).click();
   await pk2.waitFor({ state: "detached", timeout: 30000 }).catch(() => {});
-  const designIn = await bWait(async () => drive.byRole("design").some((f) => f.name === "B8 Parity" && f.parents?.[0] === destId), 30000);
+  const designIn = await bWait(async () => drive.byRole("design").some((f) => f.name === "B8 Parity" && inFolder26(drive, f, destId)), 30000);
   await page.keyboard.press("Control+s");
   const savedTo = await bWait(async () => /Saved to B8 Client Decks/.test(await statusText()), 15000);
   const dfile = drive.byRole("design").find((f) => f.name === "B8 Parity");
@@ -5118,7 +5124,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // B9-3. Tier-2 info sheet: honest badge, zero network calls (lazy JS chunk aside).
   const net = [];
   // Batch 17: the editor is always signed in, so the open design's Drive autosave (fake Drive) is not a tool call.
-  const onReq = (r) => !/\/_next\/static\//.test(r.url()) && !r.url().startsWith("data:") && !r.url().startsWith("blob:") && !/^https:\/\/www\.googleapis\.com\/(upload\/)?drive\/v3\//.test(r.url()) && net.push(r.url());
+  // Batch 26: Chrome may refetch this page's own favicon after the /?file=<id> history update; that is not a tool call.
+  const onReq = (r) => !/\/_next\/static\//.test(r.url()) && !/^http:\/\/127\.0\.0\.1:\d+\/favicon\.ico/.test(r.url()) && !r.url().startsWith("data:") && !r.url().startsWith("blob:") && !/^https:\/\/www\.googleapis\.com\/(upload\/)?drive\/v3\//.test(r.url()) && net.push(r.url());
   page.on("request", onReq);
   for (const t of ["Magic Edit", "Image to Video", "BG Generator", "Magic Expand", "Magic Layers"]) {
     await tile(t).click();
@@ -5304,7 +5311,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const ocrReq = [];
   const onOcr = (r) => /\/ocr\//.test(r.url()) && ocrReq.push(new URL(r.url()).pathname);
   const offsite = [];
-  const onAny = (r) => !r.url().startsWith(BASE) && !/^(data|blob):/.test(r.url()) && offsite.push(r.url());
+  // Batch 26: the open design's Drive sync (autosave + its native .pptx copy, to the fake Drive) is storage, not OCR traffic.
+  const onAny = (r) => !r.url().startsWith(BASE) && !/^(data|blob):/.test(r.url()) && !/^https:\/\/www\.googleapis\.com\/(upload\/)?drive\/v3\//.test(r.url()) && offsite.push(r.url());
   page.on("request", onOcr);
   page.on("request", onAny);
   await gt.getByRole("button", { name: "Retry" }).click();
@@ -6925,6 +6933,110 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   }
 
   check("B19-9 0 console / page errors and 0 CSP violations across the share, history and sign-out flows", err19.length === 0 && csp19.length === 0, [...err19, ...csp19].slice(0, 3).join(" | "));
+}
+
+// ================= Batch 26: F5 keeps the session, native Drive files, branded 404 =================
+{
+  const drive26 = createFakeDrive();
+  const err26 = [];
+  const mk = async (viewport) => {
+    const ctx = await browser.newContext({ viewport });
+    await routeFakeGoogle(ctx, () => drive26);
+    await configureFakeGoogle(ctx);
+    await ctx.addInitScript(() => {
+      window.__csp26 = [];
+      document.addEventListener("securitypolicyviolation", (e) => window.__csp26.push(`${e.violatedDirective} ${e.blockedURI}`));
+    });
+    const p = await ctx.newPage();
+    // The 404 page's own document status (Chrome logs "Failed to load resource … 404" for it) is the point of B26-1.
+    p.on("console", (m) => m.type() === "error" && !(/status of 404/.test(m.text()) && /\/this-route-does-not-exist-404$/.test(m.location()?.url ?? "")) && err26.push(`${m.text()} @ ${m.location()?.url ?? ""}`));
+    p.on("pageerror", (e) => err26.push(String(e)));
+    return { ctx, p };
+  };
+  const overflow26 = (p) => p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+
+  // B26-1. Branded 404: HTTP 404, the Kanvas card at 375 and 1440, 0 px overflow, "Stay here" holds, else / after 3 s.
+  {
+    const r404 = [];
+    for (const vp of [{ width: 375, height: 812 }, { width: 1440, height: 900 }]) {
+      const { ctx, p } = await mk(vp);
+      const res = await p.goto(`${BASE}/this-route-does-not-exist-404`);
+      await p.getByRole("heading", { name: "This page doesn't exist" }).waitFor();
+      const look = await p.evaluate(() => ({
+        bg: getComputedStyle(document.querySelector("[data-not-found]")).backgroundColor,
+        logo: !!document.querySelector('img[src="/brand/kanvas-logo.png"]')?.complete,
+        pill: [...document.querySelectorAll("span")].some((x) => x.textContent === "404"),
+        count: document.querySelector("[data-not-found-countdown]")?.textContent ?? "",
+      }));
+      const of = await overflow26(p);
+      if (vp.width === 375) {
+        await p.getByRole("button", { name: "Stay here" }).click();
+        await p.waitForTimeout(4000);
+        r404.push({ vp: vp.width, status: res.status(), ...look, of, stayed: new URL(p.url()).pathname === "/this-route-does-not-exist-404" });
+      } else {
+        await p.waitForURL((u) => u.pathname === "/" || u.pathname === "/login", { timeout: 8000 }).catch(() => undefined);
+        r404.push({ vp: vp.width, status: res.status(), ...look, of, went: new URL(p.url()).pathname });
+      }
+      err26.push(...(await p.evaluate(() => window.__csp26).catch(() => [])));
+      await ctx.close();
+    }
+    check(
+      "B26-1 /this-route-does-not-exist-404: HTTP 404, branded Kanvas card (#f4f5f8, logo, 404 pill, 3 s countdown), 0 px overflow at 375 / 1440; Stay here holds, otherwise → Kanvas Home",
+      r404.every((r) => r.status === 404 && r.bg === "rgb(244, 245, 248)" && r.logo && r.pill && /Redirecting to Kanvas Home in [123]s…/.test(r.count) && r.of <= 0) && r404[0].stayed && ["/", "/login"].includes(r404[1].went),
+      JSON.stringify(r404),
+    );
+  }
+
+  // B26-2. Sign in, edit: the JSON goes to Easel Designs/.easel/, the real "<Title>.pptx" (PK bytes) to Easel Designs; F5 stays signed in.
+  {
+    const { ctx, p } = await mk({ width: 1440, height: 900 });
+    await gotoSignedIn(p, `${BASE}/?view=editor`);
+    await p.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+    const title = p.getByRole("textbox", { name: "Design title" });
+    await title.fill("Pitch Deck");
+    await title.press("Enter");
+    await p.getByRole("tab", { name: "Uploads" }).click();
+    await p.locator('input[type="file"]').setInputFiles(svgPath);
+    await p.getByRole("button", { name: /photo\.svg/ }).click();
+    const deadline = Date.now() + 20000;
+    let n26 = [];
+    while (Date.now() < deadline && !(n26 = [...drive26.files.values()].filter((f) => f.appProperties?.kanvasCompanion === "true" && !f.trashed && f.name === "Pitch Deck.pptx")).length) await p.waitForTimeout(250);
+    const src26 = drive26.byRole("design").filter((f) => !f.trashed);
+    const root26 = drive26.byRole("root")[0];
+    const easel26 = src26[0] && drive26.files.get(src26[0].parents[0]);
+    const pk = n26[0] ? [...n26[0].content.slice(0, 4)].join(",") : "";
+    await p.waitForFunction(() => /\(PPTX synced\)/.test(document.querySelector("[data-sync]")?.getAttribute("title") ?? ""), null, { timeout: 8000 }).catch(() => undefined);
+    const tip = await p.locator("[data-sync]").getAttribute("title");
+    check(
+      "B26-2 owner's 16:9 'Pitch Deck': JSON in Easel Designs/.easel/, one 'Pitch Deck.pptx' (PowerPoint MIME, PK\\x03\\x04) in Easel Designs, status 'Saved to Easel Designs (PPTX synced)'",
+      n26.length === 1 && n26[0].mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" && pk === "80,75,3,4" && n26[0].parents[0] === root26?.id && src26.length === 1 && easel26?.name === ".easel" && easel26.parents[0] === root26?.id && tip === "Saved to Easel Designs (PPTX synced)",
+      JSON.stringify({ natives: n26.map((f) => f.name), pk, easel: easel26?.name, tip }),
+    );
+    const id26 = new URL(p.url()).searchParams.get("file");
+    // (the fake GIS counts requests per page load: 0 on the reloaded page = no Google popup)
+    await reloadSignedIn(p);
+    await p.getByRole("menuitem", { name: "Google account: Test User" }).waitFor();
+    const after = await p.evaluate(() => ({ url: location.pathname + location.search, gis: window.__FAKE_GIS__?.requests ?? 0, cookie: document.cookie, store: JSON.stringify({ ...sessionStorage, ...localStorage }) }));
+    const ck = (await ctx.cookies()).find((c) => c.name === "kanvas_session");
+    check(
+      "B26-3 F5 on /?file=<id>: still signed in on the same design (no /login, no Google popup); kanvas_session is HttpOnly + SameSite=Lax, absent from document.cookie; no access token in storage",
+      !!id26 && after.url === `/?file=${id26}` && after.gis === 0 && (await title.inputValue()) === "Pitch Deck" && !after.cookie.includes("kanvas_session") && !after.store.includes(FAKE_TOKEN) && ck?.httpOnly === true && ck.sameSite === "Lax" && !ck.value.includes(FAKE_TOKEN),
+      JSON.stringify({ ...after, store: after.store.length, tokenInStore: after.store.includes(FAKE_TOKEN), title: await title.inputValue().catch(() => "?"), id26, ck: ck ? { httpOnly: ck.httpOnly, sameSite: ck.sameSite, tok: ck.value.includes(FAKE_TOKEN) } : null }),
+    );
+    await p.getByRole("menuitem", { name: /^Google account:/ }).click();
+    await p.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+    await confirmSignOut(p);
+    await p.waitForURL(/\/login\?signedOut=1/, { timeout: 15000 });
+    const gone = !(await ctx.cookies()).some((c) => c.name === "kanvas_session");
+    await p.reload();
+    await p.waitForTimeout(1500);
+    await p.goto(`${BASE}/?view=editor`);
+    await p.waitForURL((u) => u.pathname === "/login", { timeout: 15000 });
+    check("B26-4 sign-out destroys the session cookie; F5 and reopening / stay on /login", gone && (await p.locator("#canvas").count()) === 0, String(gone));
+    err26.push(...(await p.evaluate(() => window.__csp26).catch(() => [])));
+    await ctx.close();
+  }
+  check("B26-5 0 console / page errors and 0 CSP violations across the 404, native-file and refresh flows", err26.length === 0, err26.slice(0, 3).join(" | "));
 }
 
 {

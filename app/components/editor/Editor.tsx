@@ -141,6 +141,42 @@ function useDriveSync() {
   }, []);
 }
 
+/**
+ * Batch 26: the address bar names the open Drive design (`/?file=<id>`), so a refresh (F5)
+ * reopens exactly that design (the session itself comes back from the HttpOnly session cookie,
+ * AuthGate). `replaceState` keeps the router's own history state and adds no entry, so the
+ * Batch 19 Back / Forward lock is unaffected. Home drops the parameter. Declared after
+ * useDriveSync, so an incoming `?file=` is read before this rewrites the URL.
+ */
+export function syncFileUrl(win: Pick<Window, "location" | "history"> = window) {
+  if (win.location.pathname !== "/") return;
+  const d = useDrive.getState();
+  const view = useApp.getState().view;
+  const cur = new URLSearchParams(win.location.search);
+  let want: string | null = null;
+  if (view === "editor" && d.status === "signedIn" && d.fileId && !d.opening && isDriveId(d.fileId)) {
+    if (cur.get("file") !== d.fileId) want = `/?file=${encodeURIComponent(d.fileId)}`;
+  } else if (view === "home" && cur.has("file")) want = "/";
+  if (!want) return;
+  try {
+    win.history.replaceState(win.history.state, "", want);
+  } catch {
+    /* history unavailable */
+  }
+}
+
+function useFileUrl() {
+  useEffect(() => {
+    const sync = () => syncFileUrl();
+    const a = useDrive.subscribe(sync);
+    const b = useApp.subscribe(sync);
+    return () => {
+      a();
+      b();
+    };
+  }, []);
+}
+
 /** Browser autosave: always on, the fallback when signed out / offline (Drive sync is useDriveSync). */
 function useLocalAutosave() {
   useEffect(() => {
@@ -224,6 +260,7 @@ export default function Editor() {
   useRecentsPersistence();
   useLocalAutosave();
   useDriveSync();
+  useFileUrl();
   useConsistency();
 
   return (

@@ -12,7 +12,7 @@ import { getMediaStore } from "@/lib/media";
 import { createKit, defaultBrandData, type BrandData } from "@/lib/brand";
 import { DESIGN_MIME, FOLDER_MIME, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isDriveId, viewUrl } from "@/lib/drive/config";
 import { DriveClient, DriveError, describeDriveError, qs } from "@/lib/drive/client";
-import { DriveRepo, base64Url, designName } from "@/lib/drive/repo";
+import { DriveRepo, base64Url, designName, visibleFolderOf } from "@/lib/drive/repo";
 import { AuthError, EXPIRY_MARGIN_MS, SESSION_KEY, readAccountHint, readSession, saveAccountHint, saveSession, sessionFromResponse } from "@/lib/drive/auth";
 import { isPristineKit, pullBrand, pullFontRecents, pullRecents, pushBrand } from "@/lib/drive/sync";
 import { driveViewSource } from "@/lib/viewSource";
@@ -153,7 +153,10 @@ describe("Drive layout and design CRUD", () => {
     const doc = { ...useEditor.getState().doc, title: "Launch deck" };
     const f = await r.saveDesign(doc, { thumbnail: new Uint8Array([137, 80, 78, 71]) });
     expect(f).toMatchObject({ name: "Launch deck", mimeType: DESIGN_MIME, appProperties: { easel: "design", schemaVersion: "1", docId: doc.id } });
-    expect(f.parents).toEqual([await r.ensureRoot()]);
+    // Batch 26: the editable source lives in Easel Designs/.easel/ (the system folder); it shows in Easel Designs.
+    expect(f.parents).toEqual([await r.ensureSystem()]);
+    expect(f.appProperties?.kanvasFolder).toBe(await r.ensureRoot());
+    expect(visibleFolderOf(f)).toBe(await r.ensureRoot());
     expect(f.thumbnailLink).toBe("data:image/png;base64,iVBORw==");
     const f2 = await r.saveDesign({ ...doc, title: "Launch deck v2" }, { fileId: f.id });
     expect(f2.id).toBe(f.id);
@@ -188,7 +191,12 @@ describe("Drive layout and design CRUD", () => {
     expect(l.folders.map((x) => x.name)).toEqual(["Clients"]);
     expect(l.designs.map((x) => x.id)).toEqual([d.id]);
     await r.move(d.id, b.id);
-    expect(fake.files.get(d.id)!.parents).toEqual([b.id]);
+    // Batch 26: into Acme/.easel/ (created lazily), shown in Acme.
+    const src = fake.files.get(d.id)!.parents![0];
+    expect(fake.files.get(src)).toMatchObject({ name: ".easel", parents: [b.id], appProperties: { easel: "source" } });
+    expect(fake.files.get(d.id)!.appProperties.kanvasFolder).toBe(b.id);
+    expect((await r.listFolder(b.id)).designs.map((x) => x.id)).toEqual([d.id]);
+    expect((await r.listFolder(b.id)).folders).toEqual([]); // .easel/ is never listed
     expect((await r.listFolder(root)).designs).toHaveLength(0);
     await expect(r.move(a.id, a.id)).rejects.toMatchObject({ kind: "invalid" });
     expect((await r.listAllFolders()).map((x) => x.name)).toEqual(["Acme", "Clients"]);
@@ -201,7 +209,7 @@ describe("Drive layout and design CRUD", () => {
     expect(fake.files.get(d.id)!.trashed).toBe(false);
 
     const copy = await r.duplicate(d.id, "Copy of it");
-    expect(fake.files.get(copy.id)).toMatchObject({ name: "Copy of it", parents: [b.id], mimeType: DESIGN_MIME });
+    expect(fake.files.get(copy.id)).toMatchObject({ name: "Copy of it", parents: [src], mimeType: DESIGN_MIME, appProperties: { kanvasFolder: b.id } }); // Batch 26: next to the original, in Acme/.easel/
     await r.trash(copy.id);
     await r.deleteForever(copy.id);
     expect(fake.files.has(copy.id)).toBe(false);

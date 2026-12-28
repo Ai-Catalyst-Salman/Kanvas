@@ -56,6 +56,12 @@ export interface DriveState {
   sync: SyncStatus;
   syncError: string | null;
   lastSavedAt: string | null;
+  /**
+   * Batch 26: the native copy (`<Title>.pptx` / `.pdf` / `.png`) of the open design in its Drive
+   * folder: "syncing", "synced", "retrying" (with the reason) or "failed". Null when none applies
+   * (signed out, not owner, nothing saved yet). Shown next to "Saved to Drive".
+   */
+  native: { state: "syncing" | "synced" | "retrying" | "failed"; ext: string; fileId?: string; error?: string } | null;
 
   /** Bumped after any create / rename / move / trash so open lists reload. */
   listVersion: number;
@@ -84,6 +90,7 @@ export const useDrive = create<DriveState>()((set) => ({
   sync: "local",
   syncError: null,
   lastSavedAt: null,
+  native: null,
   listVersion: 0,
   media: [],
   mediaError: null,

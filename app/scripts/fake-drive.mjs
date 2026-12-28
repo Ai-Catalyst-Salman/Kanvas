@@ -75,12 +75,29 @@ function compileClause(c, ctx) {
   throw Object.assign(new Error(`Unsupported q clause: ${c}`), { status: 400 });
 }
 
-/** Parse multipart/related (JSON metadata part + content part). */
+/**
+ * Batch 26: the magic bytes a real native file starts with. Google Drive itself accepts any bytes,
+ * so this fake is stricter on purpose: a .pptx / .pdf / .png upload that was mangled (e.g. binary
+ * turned into a UTF-8 string, or an empty export) fails the test instead of slipping through.
+ */
+export const NATIVE_MAGIC = {
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": [0x50, 0x4b, 0x03, 0x04],
+  "application/pdf": [0x25, 0x50, 0x44, 0x46, 0x2d],
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+};
+const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+
+/** Parse multipart/related (JSON metadata part + content part), strictly framed as Drive v3 expects. */
 function parseMultipart(contentType, bytes) {
+  if (!/^multipart\/related\s*;/i.test(contentType ?? "")) throw bad("Expected multipart/related");
   const m = /boundary=([^;]+)/.exec(contentType ?? "");
   if (!m) throw Object.assign(new Error("Missing multipart boundary"), { status: 400 });
   const buf = Buffer.from(bytes);
   const delim = Buffer.from(`--${m[1]}`);
+  // Batch 26: RFC 2046 framing: opens with the delimiter + CRLF, closes with CRLF + delimiter + "--".
+  if (!buf.subarray(0, delim.length + 2).equals(Buffer.concat([delim, Buffer.from("\r\n")]))) throw bad("Multipart body must open with --boundary CRLF");
+  const tail = buf.toString("latin1", Math.max(0, buf.length - delim.length - 6));
+  if (!new RegExp(`\r\n--${m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}--(\r\n)?$`).test(tail)) throw bad("Multipart body must close with CRLF --boundary--");
   const parts = [];
   let start = buf.indexOf(delim);
   while (start !== -1) {
@@ -95,7 +112,13 @@ function parseMultipart(contentType, bytes) {
     start = next;
   }
   if (parts.length < 2) throw Object.assign(new Error("Bad multipart body"), { status: 400 });
-  return { meta: JSON.parse(dec.decode(parts[0].body)), type: parts[1].type, content: parts[1].body };
+  if (!/^application\/json$/i.test(parts[0].type)) throw bad("First part must be the JSON metadata");
+  const meta = JSON.parse(dec.decode(parts[0].body));
+  // The native copy Kanvas keeps next to a design (Batch 26 companion) must be the real file.
+  const magic = meta?.appProperties?.easel === "companion" || meta?.appProperties?.kanvasCompanion === "true" ? NATIVE_MAGIC[parts[1].type.toLowerCase()] : null;
+  if (meta?.appProperties?.kanvasCompanion === "true" && !magic) throw bad(`A native copy must be .pptx, .pdf or .png, not ${parts[1].type}`);
+  if (magic && !(parts[1].body.length >= magic.length && magic.every((x, i) => parts[1].body[i] === x))) throw bad(`Corrupt ${parts[1].type} upload (bad magic bytes)`);
+  return { meta, type: parts[1].type, content: parts[1].body };
 }
 
 const FIELDS = ["id", "name", "mimeType", "parents", "trashed", "explicitlyTrashed", "createdTime", "modifiedTime", "appProperties", "description", "thumbnailLink", "size"];

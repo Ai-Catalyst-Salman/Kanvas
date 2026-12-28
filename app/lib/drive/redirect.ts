@@ -40,9 +40,14 @@ export interface RedirectRecord {
   state: string;
   next: string;
   ts: number;
+  /** Batch 26: a silent (`prompt=none`) refresh sign-in started by AuthGate. */
+  silent?: boolean;
 }
 
-export type RedirectResult = { kind: "none" } | { kind: "error"; reason: "state" | "expired" | "denied" | "invalid"; message: string } | { kind: "token"; session: DriveSession; next: string };
+export type RedirectResult =
+  | { kind: "none" }
+  | { kind: "error"; reason: "state" | "expired" | "denied" | "invalid" | "silent"; message: string; next?: string }
+  | { kind: "token"; session: DriveSession; next: string };
 
 const NONE: RedirectResult = { kind: "none" };
 
@@ -77,7 +82,7 @@ export function safeEqual(a: string, b: string): boolean {
 
 export const redirectUriFor = (origin: string) => `${origin}${REDIRECT_PATH}`;
 
-export function buildAuthUrl(o: { clientId: string; redirectUri: string; domain: string; state: string; hint?: string; scopes?: readonly string[] }): string {
+export function buildAuthUrl(o: { clientId: string; redirectUri: string; domain: string; state: string; hint?: string; scopes?: readonly string[]; prompt?: "select_account" | "none" }): string {
   const q = new URLSearchParams({
     client_id: o.clientId,
     redirect_uri: o.redirectUri,
@@ -85,7 +90,8 @@ export function buildAuthUrl(o: { clientId: string; redirectUri: string; domain:
     scope: oauthScopes(o.scopes),
     include_granted_scopes: "true",
     hd: o.domain,
-    prompt: "select_account",
+    // Batch 26: "none" = the silent refresh (no Google UI; login_required if Google has no session).
+    prompt: o.prompt ?? "select_account",
     state: o.state,
   });
   if (o.hint) q.set("login_hint", o.hint);
@@ -109,18 +115,20 @@ const sessionStore = (): Storage | null => {
  */
 export function startRedirectSignIn(
   next: string | null | undefined,
-  o: { clientId: string | null; domain: string; hint?: string; scopes?: readonly string[]; origin?: string; storage?: Storage | null; assign?: (url: string) => void; now?: number },
+  o: { clientId: string | null; domain: string; hint?: string; scopes?: readonly string[]; origin?: string; storage?: Storage | null; assign?: (url: string) => void; now?: number; silent?: boolean },
 ): boolean {
   const storage = o.storage === undefined ? sessionStore() : o.storage;
   if (!o.clientId || !storage) return false;
+  // Batch 26: a silent sign-in must name the account (login_hint); without one it is not attempted.
+  if (o.silent && !o.hint) return false;
   const state = randomState();
-  const record: RedirectRecord = { state, next: safeNextPath(next), ts: o.now ?? Date.now() };
+  const record: RedirectRecord = { state, next: safeNextPath(next), ts: o.now ?? Date.now(), ...(o.silent ? { silent: true } : {}) };
   try {
     storage.setItem(REDIRECT_STATE_KEY, JSON.stringify(record));
   } catch {
     return false;
   }
-  const url = buildAuthUrl({ clientId: o.clientId, redirectUri: redirectUriFor(o.origin ?? window.location.origin), domain: o.domain, state, hint: o.hint, scopes: o.scopes });
+  const url = buildAuthUrl({ clientId: o.clientId, redirectUri: redirectUriFor(o.origin ?? window.location.origin), domain: o.domain, state, hint: o.hint, scopes: o.scopes, prompt: o.silent ? "none" : "select_account" });
   (o.assign ?? redirectNav.assign)(url);
   return true;
 }
@@ -163,6 +171,9 @@ export function consumeRedirectCallback(o: { hash?: string; location?: Pick<Loca
     return { kind: "error", reason: "expired", message: "The sign-in request expired. Please sign in again." };
 
   const error = p.get("error");
+  // Batch 26: the silent refresh found no Google session (login_required / interaction_required /
+  // consent_required …): not an error for the user, just the normal sign-in screen.
+  if (error && saved.silent === true) return { kind: "error", reason: "silent", message: "", next: safeNextPath(saved.next) };
   if (error)
     return {
       kind: "error",

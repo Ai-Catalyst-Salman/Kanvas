@@ -9,9 +9,9 @@ import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from
 import type { EditorDocument, Page } from "@/lib/schema";
 import { OWNER_ONLY_MESSAGE, VIEW_ONLY_SAVE_MESSAGE, activeRoleOf, resolveFileAccessRole, type FileRole } from "@/lib/drive/rbac";
 import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, kanvasViewLink, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
-import { classifyDesignType, designTypeOfFile, type DesignType } from "@/lib/designType";
+import { classifyDesignType, designTypeOfFile, nativeFileFor, type DesignType, type NativeFile } from "@/lib/designType";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
-import { DriveRepo, MY_DRIVE, designName } from "@/lib/drive/repo";
+import { DriveRepo, MY_DRIVE, designName, visibleFolderOf } from "@/lib/drive/repo";
 import { templateDrive } from "@/store/savedTemplates";
 import {
   AuthError,
@@ -33,6 +33,7 @@ import { pullBrand, pullFontRecents, pullRecents, pullStarred, pushBrand, pushFo
 import { useElements } from "@/store/elements";
 import { showToast } from "@/store/app";
 import { DOC_STORAGE_KEY, PREVIEW_STORAGE_KEY } from "@/lib/viewSource";
+import { clearSessionHint, fetchPersistedSession, forgetPersistedSession, persistSession, saveSessionHint } from "@/lib/drive/persist";
 
 /**
  * Batch 5 runtime: the one place that holds the Drive session and runs Drive
@@ -189,7 +190,7 @@ function bind(docId: string | null, file: DriveFile | null) {
   boundDocId = file ? docId : null;
   const before = useDrive.getState().folderId;
   // Batch 25: a teammate's file (ownedByMe false) keeps this account's own folder, never theirs.
-  const parent = file && file.ownedByMe !== false ? file.parents?.[0] : undefined;
+  const parent = file && file.ownedByMe !== false ? (visibleFolderOf(file) ?? undefined) : undefined; // Batch 26: the folder it shows in (not .easel/)
   useDrive.getState().set({ fileId: file?.id ?? null, folderId: parent ?? before });
   writeBinding();
   if (useDrive.getState().folderId !== before || !useDrive.getState().folderName) void syncFolderName();
@@ -340,6 +341,7 @@ export async function grantScopes(scopes: readonly string[]): Promise<AuthErrorK
   }
   session = s;
   saveSession(s, id.email);
+  void persistSession(s); // Batch 26: the refresh-proof copy follows the upgraded token
   return null;
 }
 
@@ -366,6 +368,45 @@ export async function signInWithSession(s: DriveSession): Promise<void> {
   useDrive.getState().set({ status: "connecting", authError: null });
   inflight = new AbortController();
   await connect(s, hint);
+}
+
+let forgetting: Promise<void> = Promise.resolve();
+let restoring: Promise<boolean> | null = null;
+
+/**
+ * Batch 26: after a reload, bring back the session the server kept in the HttpOnly
+ * `kanvas_session` cookie. The token goes through exactly the same connect() as a fresh
+ * sign-in (Drive account, verified @kahanievents.in userinfo, revoke on mismatch), and must
+ * belong to the account the server verified; anything else clears the cookie. Resolves
+ * true when this tab is signed in again. Never throws; one attempt at a time.
+ */
+export function restorePersistedSession(): Promise<boolean> {
+  if (verifiedSession() && useDrive.getState().status === "signedIn") return Promise.resolve(true);
+  restoring ??= (async () => {
+    try {
+      const p = await fetchPersistedSession();
+      if (!p) return false;
+      useDrive.getState().set({ domain: googleConfig().domain });
+      const hint = useDrive.getState().hint;
+      useDrive.getState().set({ status: "connecting", authError: null });
+      inflight = new AbortController();
+      await connect({ accessToken: p.accessToken, expiresAt: p.expiresAt, scope: p.scopes }, hint, { persist: false });
+      if (useDrive.getState().status === "signedIn" && verifiedEmail === p.email) return true;
+      // Not the account the server verified (or the token no longer works): never keep it.
+      if (verifiedEmail && verifiedEmail !== p.email) {
+        teardown();
+        useDrive.getState().set({ status: "signedOut", user: null, fileId: null, access: null, folderId: null, rootId: null, sync: "local" });
+      }
+      await forgetPersistedSession();
+      if (useDrive.getState().status === "connecting") useDrive.getState().set({ status: hint ? "expired" : "signedOut" });
+      return false;
+    } catch {
+      return false;
+    } finally {
+      restoring = null;
+    }
+  })();
+  return restoring;
 }
 
 /**
@@ -410,13 +451,14 @@ function expire() {
   const wasSignedIn = useDrive.getState().status === "signedIn";
   session = null;
   clearSession();
+  void forgetPersistedSession(); // Batch 26: a dead token is never restored on the next reload
   clearTimeout(saveTimer);
   setMediaStore(localMediaStore);
   const d = useDrive.getState();
   d.set({ status: d.hint ? "expired" : "signedOut", sync: d.fileId ? "error" : "local", syncError: d.fileId ? describeDriveError(new DriveError("auth", "")) : null, sessionLost: wasSignedIn || d.sessionLost });
 }
 
-async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>) {
+async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>, o: { persist?: boolean } = {}) {
   // Batch 20: the token is only *pending* here (used for the identity checks below). It reaches the
   // stored session (saveSession, guarded) and the "signedIn" status only after all four checks pass.
   session = s;
@@ -441,6 +483,9 @@ async function connect(s: DriveSession, hint: ReturnType<typeof readAccountHint>
     const newHint = { email: user.emailAddress, name: user.displayName || user.emailAddress };
     saveAccountHint(newHint);
     d.set({ status: "signedIn", user, hint: newHint, authError: null, sessionLost: false });
+    // Batch 26: refresh-proof session (HttpOnly sealed cookie, re-verified by the server) + a token-free hint.
+    saveSessionHint(id.email);
+    if (o.persist !== false) void persistSession(s);
     setMediaStore(driveMediaStore);
     const rootId = await repo.ensureRoot();
     const bound = restoreBinding(user.emailAddress);
@@ -496,7 +541,7 @@ export async function signOut(): Promise<{ saved: boolean }> {
   let saved = true;
   if (isSignedIn()) saved = (await Promise.race([saveNow(), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]).catch(() => false)) !== false;
   const t = teardown();
-  await revokeSession(t);
+  await Promise.all([revokeSession(t), forgetting]);
   // Batch 17: a design already safe in Drive is not left behind in this browser (shared computers).
   if (saved) {
     try {
@@ -506,7 +551,7 @@ export async function signOut(): Promise<{ saved: boolean }> {
       /* storage unavailable */
     }
   }
-  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, access: null, opening: null, viewOnly: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, media: [], dialog: null, sessionLost: false });
+  useDrive.getState().set({ status: "signedOut", user: null, hint: null, authError: null, fileId: null, access: null, opening: null, viewOnly: null, folderId: null, folderName: null, rootId: null, sync: "local", syncError: null, lastSavedAt: null, native: null, media: [], dialog: null, sessionLost: false });
   return { saved };
 }
 
@@ -515,6 +560,9 @@ function teardown(): string | null {
   const t = session?.accessToken ?? null;
   verifiedEmail = null;
   clearSession();
+  // Batch 26: the server-kept session goes with the in-memory one (sign-out, switch, refused account).
+  forgetting = forgetPersistedSession();
+  clearSessionHint();
   inflight.abort();
   inflight = new AbortController();
   session = null;
@@ -526,6 +574,7 @@ function teardown(): string | null {
   clearTimeout(saveTimer);
   clearTimeout(companionTimer);
   companionSynced.clear();
+  companionFailures = 0;
   smtpProbe = null;
   for (const k of Object.keys(syncTimers)) clearTimeout(syncTimers[k]);
   mediaCache.clear();
@@ -642,7 +691,10 @@ export async function saveWithFeedback(): Promise<boolean> {
   }
   showToast("Saving…");
   const ok = await saveNow({ thumbnail: true });
-  if (ok) void syncCompanionNow(); // Batch 25: the native .pptx / .pdf, after the save (never blocks it)
+  if (ok) {
+    companionFailures = 0; // Batch 26: an explicit Save always gets a fresh round of retries
+    void syncCompanionNow();
+  } // Batch 25: the native .pptx / .pdf, after the save (never blocks it)
   const after = useDrive.getState();
   showToast(ok ? `Saved to ${after.folderName ?? "Google Drive"}` : `Save failed: ${after.syncError ?? "Google Drive didn't accept the save."} Your changes are kept in this browser.`);
   return ok;
@@ -733,7 +785,7 @@ async function runSave(forceThumb: boolean): Promise<boolean> {
     });
     if (!fileId || recreated || renamed) useDrive.getState().bumpLists();
     if (changedSince) rerun = true;
-    else scheduleCompanionSync(); // Batch 25: refreshed once the design has been idle for COMPANION_IDLE_MS
+    else scheduleCompanionSync(!fileId || recreated ? FIRST_COMPANION_MS : COMPANION_IDLE_MS); // Batch 26: a new design's native copy within ~2 s; then after COMPANION_IDLE_MS settled
     return true;
   } catch (e) {
     const kind = e instanceof DriveError ? e.kind : "invalid";
@@ -786,7 +838,7 @@ export async function openDesign(fileId: string): Promise<FileRole> {
     lastSavedDoc = doc;
     // Batch 25: a teammate's design lives in their folder, which this account usually can't read;
     // an editor keeps their own Kanvas folder (saves still go to the shared file by id).
-    const folderId = role === "owner" ? (file.parents?.[0] ?? null) : null;
+    const folderId = role === "owner" ? visibleFolderOf(file) : null;
     useDrive.getState().set({ fileId: file.id, access: { fileId: file.id, role }, folderId, sync: "saved", syncError: null, lastSavedAt: file.modifiedTime ?? null });
     writeBinding();
     void syncFolderName();
@@ -827,7 +879,8 @@ export async function saveAs(name: string, folder?: FolderRef | null) {
     const file = await getRepo().saveDesign(copy, { parentId: folder?.id ?? d.folderId ?? d.rootId, thumbnail: await makeThumbnail(copy) });
     noteAccess(file);
     boundDocId = copy.id;
-    useDrive.getState().set({ fileId: file.id, folderId: file.parents?.[0] ?? d.folderId, sync: "saved", lastSavedAt: file.modifiedTime ?? now });
+    // Batch 26: the copy's JSON sits in <folder>/.easel/; the folder the user works in is the visible one.
+    useDrive.getState().set({ fileId: file.id, folderId: visibleFolderOf(file) ?? d.folderId, sync: "saved", lastSavedAt: file.modifiedTime ?? now });
     writeBinding();
     void syncFolderName();
     lastSavedDoc = copy;
@@ -995,6 +1048,8 @@ export async function addPerson(fileId: string, email: string, role: "reader" | 
   await requireOwner(fileId); // Batch 21: only the owner adds people
   const kanvas = await shareEmailCapability();
   const permission = await getRepo().client.createPermission(fileId, { type: "user", role, emailAddress: e }, !kanvas, kanvas ? undefined : driveShareMessage(fileId));
+  // Batch 26: the teammate also sees the real .pptx / .pdf / .png in Drive (same role, no second email).
+  void companionOf(fileId).then((c) => c && getRepo().client.createPermission(c.id, { type: "user", role, emailAddress: e }, false).catch(() => undefined));
   return { ...permission, emailVia: kanvas ? "kanvas" : "drive" };
 }
 
@@ -1030,8 +1085,18 @@ export async function notifyShareEmail(fileId: string, email: string, role: "rea
 
 // ---------------------------------------------------------------- Batch 25: native companion (.pptx / .pdf)
 
-/** Idle time after the last autosave before the companion is refreshed (explicit Save / Share: at once). */
-export const COMPANION_IDLE_MS = 20_000;
+/**
+ * Batch 26: how long the design must stay unchanged after an autosave before its native copy is
+ * re-exported (explicit Save / Ctrl+S / Share: at once). Batch 25 waited 20 s, long enough that
+ * people checked Drive (or reloaded, which ended the timer) first. Still never on the keystroke
+ * path: each edit restarts the wait, and nothing is exported while the design keeps changing.
+ */
+export const COMPANION_IDLE_MS = 4_000;
+/** Batch 26: the first save of a new design gets its native copy this soon. */
+export const FIRST_COMPANION_MS = 1_500;
+/** Batch 26: a failed native sync is retried this long after (twice), then reported as failed. */
+export const COMPANION_RETRY_MS = [10_000, 30_000];
+let companionFailures = 0;
 let companionTimer: ReturnType<typeof setTimeout> | undefined;
 let companionRun: Promise<boolean> | null = null;
 let companionAgain = false;
@@ -1040,19 +1105,30 @@ const companionSynced = new Map<string, EditorDocument>();
 
 /** Builds the native file (replaceable for tests: jsdom has no canvas). Lazy: the exporters load on first use only. */
 export const companionExport = {
-  async build(doc: EditorDocument, type: DesignType): Promise<Blob> {
+  async build(doc: EditorDocument, native: NativeFile): Promise<Blob> {
     const { exportDesign } = await import("@/lib/export");
     const pages = doc.pages.map((_, i) => i);
-    const r = type.key === "presentation" ? await exportDesign(doc, { format: "pptx", pages }) : await exportDesign(doc, { format: "pdf", pages, pdfPreset: "compressed" });
-    return r.blob;
+    if (native.format === "pptx") return (await exportDesign(doc, { format: "pptx", pages })).blob;
+    if (native.format === "png") return (await exportDesign(doc, { format: "png", pages: [0], scale: 1 })).blob;
+    return (await exportDesign(doc, { format: "pdf", pages, pdfPreset: "compressed" })).blob;
   },
 };
 
 /** Refresh the companion once the design has been idle (called after each successful autosave). */
 export function scheduleCompanionSync(delay = COMPANION_IDLE_MS) {
   clearTimeout(companionTimer);
-  companionTimer = setTimeout(() => void syncCompanionNow(), delay);
+  // Batch 26: the background export waits for an idle moment (at most 3 s more), so it never competes with typing or a save.
+  companionTimer = setTimeout(() => {
+    const ric = typeof window !== "undefined" ? window.requestIdleCallback : undefined;
+    if (ric) ric(() => void syncCompanionNow(), { timeout: 3000 });
+    else void syncCompanionNow();
+  }, delay);
 }
+
+// Batch 26: the native-copy status belongs to one file; switching designs (open, new, copy, sign-out) clears it.
+useDrive.subscribe((s, prev) => {
+  if (s.fileId !== prev.fileId && s.native) useDrive.getState().set({ native: null });
+});
 
 /** Refresh the open design's companion now (File › Save, Ctrl+S, Share). Serialized; never throws. */
 export function syncCompanionNow(): Promise<boolean> {
@@ -1095,15 +1171,38 @@ async function runCompanion(): Promise<boolean> {
 export async function syncNativeDriveCopy(doc: EditorDocument, sourceFileId: string, folderId: string): Promise<boolean> {
   if (activeFileRole() !== "owner" || useDrive.getState().fileId !== sourceFileId) return false;
   if (companionSynced.get(sourceFileId) === doc) return true;
+  const type = classifyDesignType(doc.size);
+  const native = nativeFileFor(type, doc.pages.length);
+  const ext = native.ext.slice(1).toUpperCase();
+  const setNative = (v: DriveStateNative) => useDrive.getState().fileId === sourceFileId && useDrive.getState().set({ native: v });
+  setNative({ state: "syncing", ext });
   try {
-    const type = classifyDesignType(doc.size);
-    const content = await companionExport.build(doc, type);
+    const content = await companionExport.build(doc, native);
     if (activeFileRole() !== "owner" || useDrive.getState().fileId !== sourceFileId) return false;
-    await getRepo().saveCompanion({ sourceId: sourceFileId, type, title: doc.title, content, parentId: folderId });
+    const f = await getRepo().saveCompanion({ sourceId: sourceFileId, type, title: doc.title, content, parentId: folderId, native });
     companionSynced.set(sourceFileId, doc);
+    companionFailures = 0;
+    setNative({ state: "synced", ext, fileId: f.id });
     return true;
-  } catch {
+  } catch (e) {
+    // Batch 26: never silent. The reason is shown ("PPTX sync retrying…") and the sync is retried.
+    const error = e instanceof DriveError ? describeDriveError(e) : (e as Error)?.message || "The export failed.";
+    const retry = COMPANION_RETRY_MS[companionFailures];
+    companionFailures++;
+    setNative({ state: retry === undefined ? "failed" : "retrying", ext, error: error.slice(0, 200) });
+    if (retry !== undefined) scheduleCompanionSync(retry);
     return false;
+  }
+}
+
+type DriveStateNative = NonNullable<ReturnType<typeof useDrive.getState>["native"]>;
+
+/** Batch 26: the open design's native copy (for mirroring Share changes), or null. */
+async function companionOf(fileId: string): Promise<DriveFile | null> {
+  try {
+    return (await getRepo().findCompanions(fileId))[0] ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -1132,7 +1231,17 @@ export async function listSharedWithMe(): Promise<SharedDesign[]> {
 
 export async function removePermission(fileId: string, permissionId: string) {
   await requireOwner(fileId); // Batch 21: only the owner removes people
-  return getRepo().client.deletePermission(fileId, permissionId);
+  const client = getRepo().client;
+  const who = (await client.listPermissions(fileId).catch(() => [])).find((p) => p.id === permissionId)?.emailAddress?.toLowerCase();
+  const r = await client.deletePermission(fileId, permissionId);
+  // Batch 26: the native copy loses the same person (best effort).
+  if (who)
+    void companionOf(fileId).then(async (c) => {
+      if (!c) return;
+      const p = (await client.listPermissions(c.id).catch(() => [])).find((x) => x.emailAddress?.toLowerCase() === who && x.role !== "owner");
+      if (p) await client.deletePermission(c.id, p.id).catch(() => undefined);
+    });
+  return r;
 }
 
 // ---------------------------------------------------------------- media library

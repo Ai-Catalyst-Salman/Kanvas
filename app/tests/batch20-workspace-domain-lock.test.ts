@@ -58,20 +58,24 @@ let gisCalls: { scope: string; prompt?: string }[];
 let nextToken: string | null;
 const assigned: string[] = [];
 const realAssign = redirectNav.assign;
-/** Batch 25: every popup sign-in asks for drive.readonly, so the token it gets is the "~ro" one. */
-const LOGIN_TOKEN = `${FAKE_TOKEN}~ro`;
+/** Batch 26: every sign-in asks for `drive` (one-click Can edit), so the token /login gets is the "~rw" one. */
+const LOGIN_TOKEN = `${FAKE_TOKEN}~rw`;
+
+/** Batch 26: scopes unticked on Google's consent screen (granted = requested minus these), e.g. a pre-Batch-26 session without drive. */
+let gisDecline: string[] = [];
 
 function installGis() {
   gisRevoked = [];
   gisCalls = [];
+  gisDecline = [];
   const oauth2: GoogleOAuth2 = {
     initTokenClient(cfg) {
       return {
         requestAccessToken(r) {
           gisCalls.push({ scope: cfg.scope, prompt: r?.prompt });
-          const s = cfg.scope.split(" ");
+          const s = cfg.scope.split(" ").filter((x) => !gisDecline.includes(x));
           const tok = nextToken ?? FAKE_TOKEN + (s.includes(DRIVE_FULL_SCOPE) ? "~rw" : s.includes(DRIVE_READONLY_SCOPE) ? "~ro" : "");
-          setTimeout(() => cfg.callback({ access_token: tok, expires_in: 3599, scope: cfg.scope }), 0);
+          setTimeout(() => cfg.callback({ access_token: tok, expires_in: 3599, scope: s.join(" ") }), 0);
         },
       };
     },
@@ -346,11 +350,19 @@ describe("/view sign-in", () => {
 });
 
 describe("'Edit in Kanvas' scope upgrade", () => {
+  // Batch 26: sign-in now includes drive; these start from a session without it (drive unticked / pre-Batch-26).
+  beforeEach(() => {
+    gisDecline = [DRIVE_FULL_SCOPE];
+  });
+  const upgrade = (scopes: string[]) => {
+    gisDecline = [];
+    return rt.grantScopes(scopes);
+  };
   it("an upgrade answered by a Gmail account is revoked; the company session is kept unchanged", async () => {
     await rt.signIn({ scopes: [DRIVE_READONLY_SCOPE] });
     const before = readSession()!;
     becomeGmail();
-    expect(await rt.grantScopes([DRIVE_FULL_SCOPE])).toBe("account");
+    expect(await upgrade([DRIVE_FULL_SCOPE])).toBe("account");
     expect(gisRevoked).toContain(`${FAKE_TOKEN}~rw`);
     expect(readSession()).toEqual(before);
     expect(readSession()?.email).toBe("mis@kahanievents.in");
@@ -360,7 +372,7 @@ describe("'Edit in Kanvas' scope upgrade", () => {
     await rt.signIn({ scopes: [DRIVE_READONLY_SCOPE] });
     fake.setUserInfo({ sub: "1", email: MIS.emailAddress, email_verified: true, hd: "kahanievents.in" });
     fake.user.emailAddress = GMAIL;
-    expect(await rt.grantScopes([DRIVE_FULL_SCOPE])).toBe("account");
+    expect(await upgrade([DRIVE_FULL_SCOPE])).toBe("account");
     expect(gisRevoked).toContain(`${FAKE_TOKEN}~rw`);
     expect(rt.hasSessionScope(DRIVE_FULL_SCOPE)).toBe(false);
   });
@@ -368,7 +380,7 @@ describe("'Edit in Kanvas' scope upgrade", () => {
   it("an upgrade without the hd claim is revoked", async () => {
     await rt.signIn({ scopes: [DRIVE_READONLY_SCOPE] });
     fake.setUserInfo({ sub: "1", email: MIS.emailAddress, email_verified: true });
-    expect(await rt.grantScopes([DRIVE_FULL_SCOPE])).toBe("account");
+    expect(await upgrade([DRIVE_FULL_SCOPE])).toBe("account");
     expect(rt.hasSessionScope(DRIVE_FULL_SCOPE)).toBe(false);
   });
 });

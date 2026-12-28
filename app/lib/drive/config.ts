@@ -37,11 +37,18 @@ export const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
 /**
  * Batch 17: `openid email` add no data access; they let Kanvas read the
  * signed-in identity from Google's userinfo endpoint (`email_verified`, `hd`)
- * instead of trusting the Drive profile email alone. Batch 25: plus
- * `drive.readonly` for "Shared with me"; writing stays `drive.file` (Kanvas's
- * own files) until the user opens a Can edit design.
+ * instead of trusting the Drive profile email alone.
+ *
+ * Batch 26: `drive` is part of every sign-in. Kanvas is an Internal
+ * @kahanievents.in Workspace app with `drive` enabled on its consent screen, and
+ * asking for it later meant a second Google popup on the click that opens a Can
+ * edit design. Desktop Chrome blocks that popup, which surfaced as "Kanvas doesn't
+ * have permission for this Drive file". `drive` covers `drive.readonly` (Shared with
+ * me). `drive.file` stays listed: the same-tab return requires it. Write access to a
+ * file is still governed by the Batch 21 roles from Drive's own metadata (owner /
+ * editor / viewer), never by the scope.
  */
-export const OAUTH_SCOPES = `${DRIVE_SCOPE} ${DRIVE_READONLY_SCOPE} openid email`;
+export const OAUTH_SCOPES = `${DRIVE_SCOPE} ${DRIVE_FULL_SCOPE} openid email`;
 export type ExtraScope = typeof DRIVE_READONLY_SCOPE | typeof DRIVE_FULL_SCOPE;
 
 /** The scope string for a token request: the base scopes plus any extra ones (deduplicated). */
@@ -89,7 +96,15 @@ export const DESIGN_MIME = "application/vnd.easel.design+json";
 export const SETTINGS_MIME = "application/json";
 
 /** appProperties.easel values: how Easel finds its own files without broader scopes. */
-export type EaselRole = "root" | "uploads" | "system" | "folder" | "design" | "media" | "settings" | "templates" | "template" | "export" | "companion";
+/**
+ * Batch 26: new editable Kanvas sources (the `application/vnd.easel.design+json` file Drive
+ * can only show as "Type: Unknown") live in this internal sub-folder of the folder the user
+ * saved into; the folder itself shows the real native file (`<Title>.pptx` / `.pdf` / `.png`).
+ * Designs saved before Batch 26 stay where they are and keep working.
+ */
+export const SOURCE_FOLDER_NAME = ".easel";
+
+export type EaselRole = "root" | "uploads" | "system" | "folder" | "design" | "media" | "settings" | "templates" | "template" | "export" | "companion" | "source";
 
 /** Batch 7E: exported files saved to Drive keep their real type, so Drive / Slides / PowerPoint open them natively. */
 export const EXPORT_MIME = {

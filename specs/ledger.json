@@ -3445,6 +3445,18 @@
           "typecheck 0; eslint 0/0; vitest 1059 (batch10 3D flake alone 42/42); build: 0 maps, 0 secrets, 0 nodemailer / SMTP_ in client chunks; JS / 572.2, /login 571.4, /view 569.6 KB",
           "live 12/12 (fake Google, 127.0.0.1:3101, SMTP unset); jitter 261 STABLE, CLS 0; smoke 607/607 (B19-7 sign-out history race flaked once in a prior run, clean on rerun)"
         ]
+    },
+    "B26-REFRESH-SESSION-SHARED-EDIT-NATIVE-DRIVE-404": {
+        "title": "Batch 26: F5 keeps the session (HttpOnly AES-256-GCM kanvas_session via /api/auth/session + silent prompt=none fallback), one-click shared Can edit (drive at sign-in, same-tab fallback to /?file=<id>), native Drive files (JSON in <folder>/.easel/, real .pptx / .pdf / .png next to it, magic-checked binary upload, honest status), branded 3 s auto-redirect 404",
+        "completed": "2026-12-28",
+        "spec": "specs/parity/batch26-refresh-shared-native-404.md",
+        "verification": [
+          "new: lib/server/authSession.ts, app/api/auth/session/route.ts, lib/drive/persist.ts, app/not-found.tsx, components/NotFoundRedirect.tsx, tests/batch26-refresh-shared-native-404.test.ts (23 tests; 6 mutants caught: HttpOnly flag, @kahanievents.in server check, binary Blob -> UTF-8 string, Can edit loader, Can view RBAC, 404 auto-redirect)",
+          "modified: lib/drive/{config,redirect,repo}.ts, lib/designType.ts, lib/server/shareEmail.ts (exports only), store/drive.ts, components/auth/AuthGate.tsx, components/editor/{Editor.tsx,drive/driveRuntime.ts,drive/DriveUI.tsx}, components/home/homeActions.ts, components/login/LoginScreen.tsx, components/viewer/SharedDesignView.tsx, scripts/{fake-drive,harness-auth,fake-share-upstream,smoke}.mjs",
+          "tests updated for drive at sign-in (batch19, batch20, batch25), the .easel/ source location (batch5, batch8), the native-copy permission mirror (batch23) and the PNG / 4 s / magic-byte companion (batch25)",
+          "typecheck 0; eslint 0/0; vitest 1082 (batch10 3D flake alone 42/42); build: 0 served maps, 0 secrets, 0 nodemailer / AUTH_SESSION_SECRET / aes-256-gcm in client chunks; JS / 580.0, /login 573.3, /view 571.2 KB",
+          "live 12/12 (fake Google, 127.0.0.1:3101); jitter 261 STABLE, CLS 0; smoke 612/612 (607 + B26-1..5); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+        ]
     }
   }
 }

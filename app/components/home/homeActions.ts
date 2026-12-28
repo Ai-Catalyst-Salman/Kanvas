@@ -8,8 +8,8 @@ import { materializeTemplate, type Template } from "@/lib/templates";
 import { loadDocumentFonts } from "@/lib/fonts";
 import { getMediaStore } from "@/lib/media";
 import { grantScopes, hasSessionScope, newDesign, openDesign, saveNow, type SharedDesign } from "../editor/drive/driveRuntime";
-import { DRIVE_FULL_SCOPE } from "@/lib/drive/config";
-import { DriveError } from "@/lib/drive/client";
+import { DRIVE_FULL_SCOPE, googleConfig } from "@/lib/drive/config";
+import { startRedirectSignIn } from "@/lib/drive/redirect";
 import { confirmReplace } from "../editor/docActions";
 
 /**
@@ -79,8 +79,14 @@ export async function openCard(id: string) {
  * Batch 25: open a card from "Shared with me" (Home or Projects), Batch 21 roles:
  * - Can view → `/view/<id>`, the read-only viewer (never the editor);
  * - Can edit → the editor on that file, role "editor" (edits and autosaves; no sharing admin, no
- *   delete), the same as `/?file=<id>`. Writing a teammate's file needs `drive`: when this tab
- *   doesn't hold it, the consent popup opens on this click (nothing is awaited before it).
+ *   delete), the same as `/?file=<id>` (the editor then keeps that URL, Batch 26).
+ *
+ * Batch 26: every sign-in now holds `drive`, so a Can edit card opens in one click with no
+ * second Google window. A session from before Batch 26 (no `drive`) still gets the consent popup
+ * on this click; if the browser blocks it (desktop Chrome: popup_failed_to_open) or Google's
+ * script isn't ready, sign-in continues in this tab and returns to `/?file=<id>`. Before this,
+ * every refusal was thrown as DriveError("permission") and shown as the generic "Kanvas doesn't
+ * have permission for this Drive file" (describeDriveError ignores a permission error's text).
  * `navigate` is the router's push (client navigation keeps the in-memory session).
  */
 export function openSharedDesign(s: Pick<SharedDesign, "file" | "role">, navigate: (href: string) => void): Promise<void> {
@@ -89,13 +95,22 @@ export function openSharedDesign(s: Pick<SharedDesign, "file" | "role">, navigat
     navigate(`/view/${encodeURIComponent(id)}`);
     return Promise.resolve();
   }
-  const grant = hasSessionScope(DRIVE_FULL_SCOPE) ? null : grantScopes([DRIVE_FULL_SCOPE]);
+  if (hasSessionScope(DRIVE_FULL_SCOPE)) return openCard(id);
+  const grant = grantScopes([DRIVE_FULL_SCOPE]); // on the click's tick: nothing awaited before the popup
   return (async () => {
-    const refused = grant ? await grant : null;
-    if (refused) throw new DriveError("permission", "Kanvas needs permission to edit this shared design. Allow it in the Google window, or open it view-only.");
-    await openCard(id);
+    const refused = await grant;
+    if (!refused) return openCard(id);
+    if (refused === "popup_blocked" || refused === "unavailable") {
+      const { clientId, domain } = googleConfig();
+      const next = `/?file=${encodeURIComponent(id)}`;
+      if (startRedirectSignIn(next, { clientId, domain, hint: useDrive.getState().user?.emailAddress, scopes: [DRIVE_FULL_SCOPE] })) return new Promise<void>(() => {}); // leaving for Google in this tab
+    }
+    throw new Error(refused === "popup_closed" ? SHARED_EDIT_CLOSED : SHARED_EDIT_REFUSED);
   })();
 }
+
+export const SHARED_EDIT_CLOSED = "The Google window closed before edit access was granted. Click the design again, or open it view-only.";
+export const SHARED_EDIT_REFUSED = "Google didn't grant Kanvas edit access for this account. Sign out and sign in again, then allow Google Drive access.";
 
 /** Home › Upload: files go to the upload library (and Drive › Uploads when signed in), then the Uploads drawer opens. */
 export async function uploadFromHome(files: FileList | File[]): Promise<number> {

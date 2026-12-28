@@ -263,7 +263,7 @@ export async function sendShareNotificationEmail(
 
 // ---------------------------------------------------------------- route
 
-type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 export type NotifyDeps = {
   fetch?: FetchLike;
   env?: SmtpEnv;
@@ -277,7 +277,7 @@ export type NotifyDeps = {
 const BEARER = /^Bearer ([A-Za-z0-9._~+/-]{8,4096}=*)$/;
 
 /** The body as text, refusing more than `max` bytes even without (or with a lying) Content-Length. */
-async function readCapped(request: Request, max: number): Promise<string | null> {
+export async function readCapped(request: Request, max: number): Promise<string | null> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > max) return null;
   if (!request.body) return "";
@@ -303,7 +303,7 @@ async function readCapped(request: Request, max: number): Promise<string | null>
   return new TextDecoder("utf-8", { fatal: false }).decode(all);
 }
 
-async function googleJson(f: FetchLike, url: string, token: string, timeoutMs: number): Promise<{ status: number; json: Record<string, unknown> | null }> {
+export async function googleJson(f: FetchLike, url: string, token: string, timeoutMs: number): Promise<{ status: number; json: Record<string, unknown> | null }> {
   let res: Response;
   try {
     res = await f(url, { method: "GET", headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });

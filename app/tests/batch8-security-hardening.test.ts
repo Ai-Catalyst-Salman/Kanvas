@@ -22,7 +22,7 @@ import { parseDocument, parseClipboardElements, serializeDocument } from "@/lib/
 import { SCHEMA_VERSION } from "@/lib/schema";
 import { createShape } from "@/lib/factory";
 import { DriveClient, DriveError, qs } from "@/lib/drive/client";
-import { DriveRepo, MY_DRIVE } from "@/lib/drive/repo";
+import { DriveRepo, MY_DRIVE, visibleFolderOf } from "@/lib/drive/repo";
 import { EXPORT_MIME, FOLDER_MIME, SETTINGS_FILES } from "@/lib/drive/config";
 import { readSession } from "@/lib/drive/auth";
 import { handleImageProxy, isAllowedImageUrl, proxyLimiter, rateLimited } from "@/lib/server/pixabay";
@@ -384,7 +384,10 @@ describe("Drive storage: no root uploads, .easel isolation, folder picker", () =
     expect((await r.listSubfolders(client1.id)).map((f) => f.id)).toEqual([dec.id]);
     expect((await r.getFolder(dec.id)).parents).toEqual([client1.id]);
     const design = await r.saveDesign(useEditor.getState().doc, { parentId: dec.id });
-    expect(design.parents).toEqual([dec.id]);
+    // Batch 26: the editable source is in the chosen folder's .easel/ (hidden from the picker); it shows in the folder.
+    expect(fake.files.get(design.parents![0])).toMatchObject({ name: ".easel", parents: [dec.id], appProperties: { easel: "source" } });
+    expect(visibleFolderOf(design)).toBe(dec.id);
+    expect((await r.listSubfolders(dec.id)).map((f) => f.name)).toEqual([]);
     for (const kind of ["pptx", "pdf", "png", "jpg", "svg"] as const) {
       const f = await r.saveExport({ filename: `Pitch.${kind}`, kind, content: new Blob(["x"]), parentId: dec.id });
       expect(f.parents, kind).toEqual([dec.id]);
@@ -475,13 +478,14 @@ describe("sign-out teardown and 401 recovery (fake GIS + fake Drive runtime)", (
     useEditor.getState().addElement(createShape("rect", 1, 1));
     expect(await rt.saveToFolder({ id: a.id, name: a.name }, { makeDefault: true })).toBe(true);
     const id = useDrive.getState().fileId!;
-    expect(fake.files.get(id)!.parents).toEqual([a.id]);
+    const inFolder = (folder: string) => fake.files.get(fake.files.get(id)!.parents![0])!.parents![0] === folder && fake.files.get(id)!.appProperties.kanvasFolder === folder; // Batch 26: <folder>/.easel/
+    expect(inFolder(a.id)).toBe(true);
     expect(useDrive.getState().folderName).toBe("Client A");
     expect(rt.defaultSaveFolder()).toEqual({ id: a.id, name: "Client A" });
     const b = await r.createFolder("Client B", root);
     expect(await rt.saveToFolder({ id: b.id, name: b.name })).toBe(true);
     expect(useDrive.getState().fileId).toBe(id); // same file, moved
-    expect(fake.files.get(id)!.parents).toEqual([b.id]);
+    expect(inFolder(b.id)).toBe(true);
     const { file, folderId } = await rt.saveExportToDrive({ filename: "Pitch.pptx", kind: "pptx", content: new Blob(["PK"]), folder: { id: a.id, name: "Client A" } });
     expect(file.parents).toEqual([a.id]);
     expect(folderId).toBe(a.id);

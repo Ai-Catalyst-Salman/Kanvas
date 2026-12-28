@@ -2,9 +2,9 @@ import type { EditorDocument } from "../schema";
 import { SCHEMA_VERSION } from "../schema";
 import { parseDocument, serializeDocument } from "../io";
 import { TEMPLATE_FILE_MIME, parseSavedTemplate, serializeSavedTemplate, type SavedTemplate } from "../savedTemplates";
-import { DriveClient, DriveError, qs, type DriveFile } from "./client";
+import { DriveClient, DriveError, isSafeDriveId, qs, type DriveFile } from "./client";
 import { sanitizeFilename } from "../security";
-import { classifyDesignType, type DesignType } from "../designType";
+import { classifyDesignType, hasNativeMagic, nativeFileName, type DesignType, type NativeFile } from "../designType";
 import {
   DESIGN_MIME,
   EXPORT_MIME,
@@ -12,6 +12,7 @@ import {
   ROOT_FOLDER_NAME,
   SETTINGS_FILES,
   SETTINGS_MIME,
+  SOURCE_FOLDER_NAME,
   SYSTEM_FOLDER_NAME,
   TEMPLATES_FOLDER_NAME,
   UPLOADS_FOLDER_NAME,
@@ -47,7 +48,7 @@ export const UNTITLED = "Untitled design";
 /** Drive's alias for the top of "My Drive" (used as an explicit parent). */
 export const MY_DRIVE = "root";
 /** Easel's internal folders: never offered as a save destination. */
-const HIDDEN_ROLES = new Set(["system", "uploads", "templates"]);
+const HIDDEN_ROLES = new Set(["system", "uploads", "templates", "source"]);
 
 export const designName = (title: string) => title.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, MAX_TITLE) || UNTITLED;
 
@@ -72,6 +73,16 @@ const role = (r: EaselRole) => `appProperties has { key='easel' and value='${r}'
  * Drive (`easel = companion`, `kanvasCompanion = "true"`). Never a design in
  * Kanvas: every Kanvas listing drops it.
  */
+/**
+ * Batch 26: the folder a design *shows in* (the user's folder). New designs live in that folder's
+ * internal `.easel/` sub-folder and record it in `appProperties.kanvasFolder`; older designs sit
+ * directly in it (their parent).
+ */
+export const visibleFolderOf = (f: { parents?: string[]; appProperties?: Record<string, string> } | null | undefined): string | null => {
+  const k = f?.appProperties?.kanvasFolder;
+  return isSafeDriveId(k) || k === MY_DRIVE ? k : (f?.parents?.[0] ?? null);
+};
+
 export const isCompanion = (f: { appProperties?: Record<string, string> } | null | undefined) => f?.appProperties?.kanvasCompanion === "true" || f?.appProperties?.easel === "companion";
 const notCompanion = <T extends { appProperties?: Record<string, string> }>(files: T[]) => files.filter((f) => !isCompanion(f));
 
@@ -127,10 +138,41 @@ export class DriveRepo {
     return this.ensure("templates", TEMPLATES_FOLDER_NAME, () => this.ensureSystem());
   }
 
+  private sources = new Map<string, Promise<string>>();
+
+  /**
+   * Batch 26: the internal `.easel/` folder of `parentId` (null when it doesn't exist yet). For
+   * Easel Designs itself that is Easel's existing `.easel` system folder (settings, templates).
+   */
+  async findSourceFolder(parentId: string): Promise<string | null> {
+    const hit = this.sources.get(parentId);
+    if (hit) return hit.catch(() => null);
+    if (parentId === (await this.ensureRoot().catch(() => null))) return this.ensureSourceFolder(parentId);
+    const found = await this.client.list(`${qs(parentId)} in parents and mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role("source")}`, { orderBy: "createdTime", pageSize: 5 });
+    const id = found.files?.[0]?.id ?? null;
+    if (id) this.sources.set(parentId, Promise.resolve(id));
+    return id;
+  }
+
+  /** Batch 26: find or create (lazily, once per session) the internal `.easel/` folder inside `parentId`. */
+  ensureSourceFolder(parentId: string): Promise<string> {
+    const hit = this.sources.get(parentId);
+    if (hit) return hit;
+    const p = (async () => {
+      if (parentId === (await this.ensureRoot())) return this.ensureSystem(); // Easel Designs/.easel/
+      const found = await this.client.list(`${qs(parentId)} in parents and mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role("source")}`, { orderBy: "createdTime", pageSize: 5 });
+      return found.files?.[0]?.id ?? (await this.client.createFolder(SOURCE_FOLDER_NAME, parentId, { easel: "source", kanvasParent: parentId.slice(0, 128) })).id;
+    })();
+    this.sources.set(parentId, p);
+    p.catch(() => this.sources.delete(parentId));
+    return p;
+  }
+
   /** Forget cached ids (after sign-out or if a cached folder was trashed). */
   reset() {
     this.folders.clear();
     this.settingsIds.clear();
+    this.sources.clear();
   }
 
   async createFolder(name: string, parentId: string): Promise<DriveFile> {
@@ -153,12 +195,21 @@ export class DriveRepo {
     return this.client.get(id);
   }
 
-  /** Folders and designs directly inside a folder (newest designs first). */
+  /**
+   * Folders and designs inside a folder (newest designs first). Batch 26: its designs are the
+   * ones in its internal `.easel/` folder plus any saved there directly before Batch 26; the
+   * `.easel/` folder itself and the native .pptx / .pdf / .png copies are never listed.
+   */
   async listFolder(folderId: string): Promise<DesignListing> {
-    const files = await this.client.listAll(`${qs(folderId)} in parents and trashed = false`, { orderBy: "modifiedTime desc" });
+    const [files, src] = await Promise.all([this.client.listAll(`${qs(folderId)} in parents and trashed = false`, { orderBy: "modifiedTime desc" }), this.findSourceFolder(folderId)]);
+    const inner = src ? await this.client.listAll(`${qs(src)} in parents and trashed = false and mimeType = ${qs(DESIGN_MIME)}`, { orderBy: "modifiedTime desc" }) : [];
+    const seen = new Set<string>();
+    const designs = notCompanion([...files.filter((f) => f.mimeType === DESIGN_MIME), ...inner])
+      .filter((f) => !seen.has(f.id) && !!seen.add(f.id))
+      .sort((a, b) => String(b.modifiedTime ?? "").localeCompare(String(a.modifiedTime ?? "")));
     return {
       folders: files.filter((f) => f.mimeType === FOLDER_MIME && f.appProperties?.easel === "folder").sort((a, b) => a.name.localeCompare(b.name)),
-      designs: notCompanion(files.filter((f) => f.mimeType === DESIGN_MIME)),
+      designs,
     };
   }
 
@@ -235,10 +286,13 @@ export class DriveRepo {
         kanvasLabel: type.label,
       },
     };
+    const visible = o.fileId ? null : (o.parentId ?? (await this.ensureRoot()));
+    if (visible) meta.appProperties!.kanvasFolder = visible.slice(0, 128);
     if (o.thumbnail?.length) meta.contentHints = { thumbnail: { image: base64Url(o.thumbnail), mimeType: thumbnailMime(o.thumbnail) } };
     const body = serializeDocument(doc);
     if (o.fileId) return this.client.updateContent(o.fileId, { ...meta, description: designDescription(type, o.fileId) }, body, DESIGN_MIME);
-    const created = await this.client.createFile({ ...meta, mimeType: DESIGN_MIME, parents: [o.parentId ?? (await this.ensureRoot())] }, body, DESIGN_MIME);
+    // Batch 26: the editable source goes into `<folder>/.easel/`; the folder shows the native file.
+    const created = await this.client.createFile({ ...meta, mimeType: DESIGN_MIME, parents: [await this.ensureSourceFolder(visible!)] }, body, DESIGN_MIME);
     return this.client.update(created.id, { description: designDescription(type, created.id) }).catch(() => created);
   }
 
@@ -247,15 +301,46 @@ export class DriveRepo {
    * presentation, `<title>.pdf` otherwise) in `parentId`, linked by `kanvasSourceId`: one per design,
    * updated in place. A type change (e.g. resized from 16:9 to A4) replaces the old file.
    */
-  async saveCompanion(o: { sourceId: string; type: DesignType; title: string; content: Blob; parentId: string }): Promise<DriveFile> {
-    const name = `${sanitizeFilename(designName(o.title), UNTITLED, 180)}${o.type.nativeExt}`;
+  async saveCompanion(o: { sourceId: string; type: DesignType; title: string; content: Blob; parentId: string; native?: NativeFile }): Promise<DriveFile> {
+    const native = o.native ?? { ext: o.type.nativeExt, mime: o.type.nativeMime };
+    // Batch 26: the real bytes or nothing: an empty / wrong export never reaches Drive as a "native" file.
+    const head = new Uint8Array(await o.content.slice(0, 16).arrayBuffer());
+    if (!o.content.size || !hasNativeMagic(head, native.ext)) throw new DriveError("invalid", `The ${native.ext.slice(1).toUpperCase()} export was empty or invalid, so it wasn't uploaded.`);
+    const name = sanitizeFilename(nativeFileName(designName(o.title), native.ext, UNTITLED), UNTITLED, 190);
     const appProperties = { easel: "companion", kanvasCompanion: "true", kanvasSourceId: o.sourceId.slice(0, 64), kanvasType: o.type.key };
-    const content = o.content.type === o.type.nativeMime ? o.content : new Blob([o.content], { type: o.type.nativeMime });
-    const found = await this.client.list(`${role("companion")} and appProperties has { key='kanvasSourceId' and value=${qs(o.sourceId)} } and trashed = false`, { pageSize: 10 });
-    const same = found.files?.find((f) => f.mimeType === o.type.nativeMime);
-    for (const f of found.files ?? []) if (f !== same) await this.client.remove(f.id).catch(() => undefined);
-    if (same) return this.client.updateContent(same.id, { name, appProperties }, content, o.type.nativeMime);
-    return this.client.createFile({ name, mimeType: o.type.nativeMime, parents: [o.parentId], appProperties, description: `Kanvas ${o.type.label} (exported copy) · Open in Kanvas: ${kanvasViewLink(o.sourceId)}` }, content, o.type.nativeMime);
+    const content = o.content.type === native.mime ? o.content : new Blob([o.content], { type: native.mime });
+    const found = await this.findCompanions(o.sourceId);
+    const same = found.find((f) => f.mimeType === native.mime);
+    for (const f of found) if (f !== same) await this.client.remove(f.id).catch(() => undefined);
+    if (same) return this.client.updateContent(same.id, { name, appProperties }, content, native.mime);
+    return this.client.createFile({ name, mimeType: native.mime, parents: [o.parentId], appProperties, description: `Kanvas ${o.type.label} · Open in Kanvas to edit: ${kanvasViewLink(o.sourceId)}` }, content, native.mime);
+  }
+
+  /** Batch 26: the native copies linked to a design (normally one). */
+  async findCompanions(sourceId: string, trashed = false): Promise<DriveFile[]> {
+    if (!isSafeDriveId(sourceId)) return [];
+    const q = `${role("companion")} and appProperties has { key='kanvasSourceId' and value=${qs(sourceId)} }`;
+    const r = await this.client.list(trashed ? `${q} and trashed = true` : `${q} and trashed = false`, { pageSize: 10 });
+    return r.files ?? [];
+  }
+
+  /** Batch 26: a design's native copy follows it to the trash, back out, or away for good (best effort). */
+  private async followCompanions(sourceId: string, act: "trash" | "restore" | "delete" | { moveTo: string }) {
+    try {
+      // A design deleted forever is in the trash, and so is its copy: look in both places then.
+      const list = act === "delete" ? [...(await this.findCompanions(sourceId, true)), ...(await this.findCompanions(sourceId, false))] : await this.findCompanions(sourceId, act === "restore");
+      for (const c of list) {
+        if (act === "trash") await this.client.update(c.id, { trashed: true });
+        else if (act === "restore") await this.client.update(c.id, { trashed: false });
+        else if (act === "delete") await this.client.remove(c.id);
+        else {
+          const from = (c.parents ?? []).filter((p) => p !== act.moveTo).join(",");
+          await this.client.update(c.id, {}, { addParents: act.moveTo, removeParents: from || undefined });
+        }
+      }
+    } catch {
+      /* the native copy is a convenience: never fails the design action */
+    }
   }
 
   /**
@@ -275,23 +360,40 @@ export class DriveRepo {
     return this.client.update(fileId, { name: designName(name) });
   }
 
-  /** Move a design or folder into another folder (single parent). */
+  /**
+   * Move a design or folder into another folder (single parent). Batch 26: a design that lives
+   * in `.easel/` moves into the target's `.easel/` (and records the new visible folder); its
+   * native copy moves into the target folder itself.
+   */
   async move(fileId: string, toFolderId: string): Promise<DriveFile> {
     if (fileId === toFolderId) throw new DriveError("invalid", "A folder can't be moved into itself.");
     const f = await this.client.get(fileId);
-    const from = (f.parents ?? []).filter((p) => p !== toFolderId).join(",");
-    return this.client.update(fileId, {}, { addParents: toFolderId, removeParents: from || undefined });
+    if (f.mimeType !== DESIGN_MIME) {
+      const from = (f.parents ?? []).filter((p) => p !== toFolderId).join(",");
+      return this.client.update(fileId, {}, { addParents: toFolderId, removeParents: from || undefined });
+    }
+    const inSource = !!f.appProperties?.kanvasFolder;
+    const target = inSource ? await this.ensureSourceFolder(toFolderId) : toFolderId;
+    const from = (f.parents ?? []).filter((p) => p !== target).join(",");
+    const moved = await this.client.update(fileId, inSource ? { appProperties: { kanvasFolder: toFolderId.slice(0, 128) } } : {}, { addParents: target, removeParents: from || undefined });
+    await this.followCompanions(fileId, { moveTo: toFolderId });
+    return moved;
   }
 
-  trash(fileId: string) {
-    return this.client.update(fileId, { trashed: true });
+  async trash(fileId: string) {
+    const f = await this.client.update(fileId, { trashed: true });
+    if (f.mimeType === DESIGN_MIME) await this.followCompanions(fileId, "trash");
+    return f;
   }
 
-  restore(fileId: string) {
-    return this.client.update(fileId, { trashed: false });
+  async restore(fileId: string) {
+    const f = await this.client.update(fileId, { trashed: false });
+    if (f.mimeType === DESIGN_MIME) await this.followCompanions(fileId, "restore");
+    return f;
   }
 
-  deleteForever(fileId: string) {
+  async deleteForever(fileId: string) {
+    await this.followCompanions(fileId, "delete");
     return this.client.remove(fileId);
   }
 

@@ -7,6 +7,7 @@ import { useDrive } from "@/store/drive";
 import { googleConfig } from "@/lib/drive/config";
 import { gisReady, loadGis } from "@/lib/drive/auth";
 import { clearRedirectCallback, redirectUriFor, startRedirectSignIn, takeRedirectCallback } from "@/lib/drive/redirect";
+import { clearSessionHint } from "@/lib/drive/persist";
 import { safeNextPath } from "@/lib/security";
 import { initDrive, signIn, signInWithSession } from "@/components/editor/drive/driveRuntime";
 import { GoogleMark } from "./GoogleMark";
@@ -49,13 +50,14 @@ export default function LoginScreen() {
   const params = useSearchParams();
   // Batch 18: a same-tab sign-in that just came back (already scrubbed from the URL and state-checked).
   const [ret] = useState(() => takeRedirectCallback());
-  const next = ret.kind === "token" ? ret.next : safeNextPath(params.get("next"));
+  // Batch 26: a silent refresh sign-in that Google declined keeps its destination for the normal sign-in.
+  const next = ret.kind === "token" ? ret.next : ret.kind === "error" && ret.next ? ret.next : safeNextPath(params.get("next"));
   const signedOut = params.get("signedOut") === "1";
   const unsaved = params.get("unsaved") === "1";
   const [cfg] = useState(() => googleConfig());
   const [busy, setBusy] = useState(ret.kind === "token");
   const [failed, setFailed] = useState(false);
-  const [notice, setNotice] = useState<string | null>(ret.kind === "error" ? ret.message : null);
+  const [notice, setNotice] = useState<string | null>(ret.kind === "error" && ret.reason !== "silent" ? ret.message : null);
   const [leaving, setLeaving] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine !== false);
   const [gis, setGis] = useState<"loading" | "ready" | "failed">(() => (gisReady() ? "ready" : "loading"));
@@ -72,6 +74,7 @@ export default function LoginScreen() {
     if (handled.current || ret.kind === "none") return;
     handled.current = true;
     clearRedirectCallback();
+    if (ret.kind === "error" && ret.reason === "silent") clearSessionHint(); // Google has no session: plain sign-in, no retry loop
     if (ret.kind !== "token") return;
     void signInWithSession(ret.session).then(() => {
       if (useDrive.getState().status === "signedIn") return; // the effect below moves on

@@ -111,6 +111,7 @@ export function SaveStatus({ local }: { local: "saved" | "saving" | "error" }) {
   const sync = useDrive((s) => s.sync);
   const error = useDrive((s) => s.syncError);
   const folderName = useDrive((s) => s.folderName);
+  const native = useDrive((s) => s.native);
   let icon: React.ReactNode;
   let text: string;
   if (status === "signedIn" && sync !== "local") {
@@ -135,10 +136,22 @@ export function SaveStatus({ local }: { local: "saved" | "saving" | "error" }) {
   } else if (local === "saving") [icon, text] = [<Loader2 key="i" size={14} className="animate-spin" />, "Saving…"];
   else if (local === "saved") [icon, text] = [<Check key="i" size={14} />, "Saved in this browser"];
   else [icon, text] = [<CloudOff key="i" size={14} />, "Not saved (design too large for local storage)"];
+  // Batch 26: the native copy's state, honestly (tooltip + screen readers; the visible line keeps its width).
+  const nativeNote =
+    status === "signedIn" && sync === "saved" && native
+      ? native.state === "synced"
+        ? `(${native.ext} synced)`
+        : native.state === "syncing"
+          ? `(${native.ext} syncing…)`
+          : native.state === "retrying"
+            ? `(${native.ext} sync retrying…${native.error ? ` ${native.error}` : ""})`
+            : `(${native.ext} sync failed${native.error ? `: ${native.error}` : ""} — press Ctrl+S to retry)`
+      : null;
   return (
-    <span role="status" title={error ?? text} data-sync={status === "signedIn" ? sync : "local"} className="ml-2 inline-flex w-[200px] shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap text-xs text-white/80">
+    <span role="status" title={error ?? (nativeNote ? `${text} ${nativeNote}` : text)} data-sync={status === "signedIn" ? sync : "local"} data-native={nativeNote ? native!.state : undefined} className="ml-2 inline-flex w-[200px] shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap text-xs text-white/80">
       {icon}
       <span className="truncate">{text}</span>
+      {nativeNote && <span className="sr-only"> {nativeNote}</span>}
     </span>
   );
 }

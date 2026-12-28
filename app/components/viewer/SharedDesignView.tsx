@@ -10,7 +10,7 @@ import { startRedirectSignIn } from "@/lib/drive/redirect";
 import { describeDriveError } from "@/lib/drive/client";
 import { loadSharedDesign, type SharedLoad } from "@/lib/sharedDesign";
 import type { ViewSource } from "@/lib/viewSource";
-import { grantScopes, hasSessionScope, initDrive, saveCopyToDrive, sessionClient, signIn, switchAccount } from "@/components/editor/drive/driveRuntime";
+import { grantScopes, hasSessionScope, initDrive, restorePersistedSession, saveCopyToDrive, sessionClient, signIn, switchAccount } from "@/components/editor/drive/driveRuntime";
 import { GoogleMark } from "@/components/login/GoogleMark";
 import Viewer from "./Viewer";
 import { ViewerCard as GateCard, ViewerSkeleton, barBtn, barPrimary, cardGoogle, cardPrimary, cardSecondary } from "./ViewerChrome";
@@ -50,7 +50,10 @@ export default function SharedDesignView({ fileId }: { fileId: string }) {
   const next = `/view/${encodeURIComponent(fileId)}`;
 
   useEffect(() => {
-    void initDrive().finally(() => setReady(true));
+    // Batch 26: a refresh restores the session the server kept (HttpOnly cookie) before deciding what to show.
+    void initDrive()
+      .then((r) => (r === "restored" ? true : restorePersistedSession()))
+      .finally(() => setReady(true));
     let alive = true;
     loadGis(GIS_TIMEOUT_MS).then(
       () => alive && setGis("ready"),
