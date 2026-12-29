@@ -21,13 +21,11 @@ import {
   Layers,
   Loader2,
   Maximize2,
-  Palette,
   ScanText,
   Scissors,
   Smile,
   SlidersHorizontal,
   Sparkles,
-  Sun,
   SquareDashed,
   Upload,
   Wand2,
@@ -36,7 +34,7 @@ import { useImageTools, isRasterView, type Tier2Id, type ToolView } from "@/stor
 import { useElements } from "@/store/elements";
 import { useActivePage, useEditor } from "@/store/editor";
 import type { Duotone, ImageAdjust } from "@/lib/schema";
-import { ADJUST_CONTROLS, DEFAULT_ADJUST, FILTER_PRESETS, adjustToCssFilter, findPreset, imageCssFilter, isDefaultAdjust } from "@/lib/imageFilters";
+import { DEFAULT_ADJUST, FILTER_PRESETS, adjustToCssFilter, findPreset, imageCssFilter, isDefaultAdjust } from "@/lib/imageFilters";
 import { DEFAULT_CUSTOM_DUOTONE, DUOTONE_PRESETS, presetDuotone } from "@/lib/duotone";
 import { CROP_RATIOS } from "@/lib/crop";
 import { sliderGesture } from "../actions";
@@ -47,7 +45,6 @@ import {
   finishCrop,
   flip,
   lookOf,
-  resetAdjust,
   setAdjust,
   setCropRatio,
   setDuotoneColor,
@@ -81,49 +78,6 @@ function FilterTile({ src, label, adjust, active, onClick }: { src: string; labe
       </span>
       {label}
     </button>
-  );
-}
-
-const GROUP_ICON = { Light: Sun, Colour: Palette, Effects: Sparkles } as const;
-
-function AdjustView({ target, onBack }: { target: ImageTarget; onBack: () => void }) {
-  const look = lookOf(target);
-  const adjust = { ...DEFAULT_ADJUST, ...look.adjust };
-  const groups = [...new Set(ADJUST_CONTROLS.map((c) => c.group))];
-  return (
-    <div className="flex min-h-full flex-col">
-      <div className="mb-3 flex items-center gap-2">
-        <button type="button" aria-label="Go back" onClick={onBack} className="-ml-1 flex h-8 w-8 items-center justify-center rounded-md hover:bg-neutral-100">
-          <ArrowLeft size={18} />
-        </button>
-        <h3 className="text-sm font-semibold">Adjust</h3>
-      </div>
-      <div className="flex-1 space-y-5">
-        {groups.map((g) => {
-          const Icon = GROUP_ICON[g];
-          return (
-            <section key={g} aria-label={g} className="space-y-3">
-              <h4 className="flex items-center gap-2 text-sm font-semibold text-neutral-800">
-                <Icon size={15} /> {g}
-              </h4>
-              {ADJUST_CONTROLS.filter((c) => c.group === g).map((c) => (
-                <SliderField key={c.key} label={c.label} min={c.min} max={c.max} value={adjust[c.key]} onGesture={sliderGesture} onChange={(v) => setAdjust(c.key, v)} />
-              ))}
-            </section>
-          );
-        })}
-      </div>
-      <div className="sticky bottom-0 -mx-4 mt-4 border-t border-neutral-200 bg-white px-4 py-3">
-        <button
-          type="button"
-          disabled={isDefaultAdjust(adjust)}
-          onClick={resetAdjust}
-          className="w-full rounded-lg border border-neutral-300 py-2 text-sm font-medium hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Reset adjustments
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -168,6 +122,16 @@ function ToolButton({ label, Icon, onClick, busy, src, pill, disabled, title }: 
     </button>
   );
 }
+
+/** Batch 31: the Canva-layout Adjust panel (pixel engine included) also loads on first use. */
+const AdjustView = dynamic(() => import("../tools/AdjustPanelView"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-24 items-center justify-center text-xs text-neutral-500" data-tool-loading>
+      <Loader2 size={16} className="mr-1.5 animate-spin" aria-hidden /> Loading Adjust…
+    </div>
+  ),
+});
 
 /** Batch 9: the on-device tool views load on first use (none of their code is in startup JS). */
 const ToolViewHost = dynamic(() => import("./tools/ToolViews"), {

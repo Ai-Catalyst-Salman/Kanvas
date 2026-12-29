@@ -19,6 +19,15 @@ import { dilateMask, downscaleRgba, inpaint as diffusionFill, type Rgba } from "
  * 4. Seam blending: a membrane (Laplace) correction of the colour offset measured along the hole edge,
  *    applied only in a 3 px collar inside the hole, so lighting and gradients join without a seam.
  * 5. Every pixel outside the (dilated) hole is copied byte for byte from the input.
+ *
+ * Batch 31 (border-safe fill): before PatchMatch the hole's perimeter ring (6 working px of known pixels)
+ * is measured: per-channel median, colour spread (90th percentile distance to the median) and luminance
+ * spread. When the perimeter is smooth (a flat / softly textured interior, e.g. beige inside an ornate
+ * frame), source patches must be perimeter-consistent: mean colour near the median, low variance, and
+ * inside a locality band around the hole; the start guess is a harmonic (Laplace) fill, and any filled
+ * pixel far from that harmonic fill is replaced by it. Distant high-contrast frames / borders can no
+ * longer be copied into the middle. Textured perimeters keep the Batch 29 search, with a soft penalty
+ * for source patches whose colour lies outside the perimeter's range.
  */
 
 export interface InpaintEngineOptions {
@@ -135,15 +144,222 @@ function validSources(hole: Uint8Array, w: number, h: number, r: number): Uint8A
   return ok;
 }
 
+/** Perimeter statistics of a hole (working scale). */
+export interface PerimeterStats {
+  median: [number, number, number];
+  /** 90th percentile of the ring's RGB distance to the median. */
+  spread: number;
+  /** Standard deviation of the ring's luminance. */
+  lumaStd: number;
+  smooth: boolean;
+}
+
+/** A perimeter is "smooth" (flat / softly textured) at or below this colour spread. */
+export const SMOOTH_PERIMETER = 30;
+
+/** Chessboard distance (in px) of every pixel from the hole, capped at `cap` (hole = 0). Two-pass chamfer. */
+export function distanceFromHole(hole: Uint8Array, w: number, h: number, cap: number): Uint8Array {
+  const d = new Uint8Array(w * h);
+  const C = Math.min(254, cap);
+  for (let p = 0; p < w * h; p++) d[p] = hole[p] ? 0 : C + 1;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      let v = d[p];
+      if (x > 0) v = Math.min(v, d[p - 1] + 1);
+      if (y > 0) {
+        v = Math.min(v, d[p - w] + 1);
+        if (x > 0) v = Math.min(v, d[p - w - 1] + 1);
+        if (x < w - 1) v = Math.min(v, d[p - w + 1] + 1);
+      }
+      d[p] = v;
+    }
+  for (let y = h - 1; y >= 0; y--)
+    for (let x = w - 1; x >= 0; x--) {
+      const p = y * w + x;
+      let v = d[p];
+      if (x < w - 1) v = Math.min(v, d[p + 1] + 1);
+      if (y < h - 1) {
+        v = Math.min(v, d[p + w] + 1);
+        if (x < w - 1) v = Math.min(v, d[p + w + 1] + 1);
+        if (x > 0) v = Math.min(v, d[p + w - 1] + 1);
+      }
+      d[p] = v;
+    }
+  return d;
+}
+
+/** Median colour, spread and smoothness of the known ring 1..`ring` px around the hole. */
+export function perimeterStats(L: { w: number; h: number; px: Float32Array; hole: Uint8Array }, ring = 6): PerimeterStats | null {
+  const { w, h, px, hole } = L;
+  const d = distanceFromHole(hole, w, h, ring);
+  const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  const idx: number[] = [];
+  for (let p = 0; p < w * h; p++)
+    if (d[p] >= 1 && d[p] <= ring) {
+      idx.push(p);
+      for (let c = 0; c < 3; c++) hist[c][Math.max(0, Math.min(255, Math.round(px[p * 4 + c])))]++;
+    }
+  if (idx.length < 8) return null;
+  const median = hist.map((hc) => {
+    let acc = 0;
+    for (let i = 0; i < 256; i++) {
+      acc += hc[i];
+      if (acc * 2 >= idx.length) return i;
+    }
+    return 255;
+  }) as [number, number, number];
+  const dists = new Float32Array(idx.length);
+  let ls = 0;
+  let ls2 = 0;
+  idx.forEach((p, k) => {
+    const r = px[p * 4];
+    const g = px[p * 4 + 1];
+    const b = px[p * 4 + 2];
+    dists[k] = Math.sqrt((r - median[0]) ** 2 + (g - median[1]) ** 2 + (b - median[2]) ** 2);
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    ls += l;
+    ls2 += l * l;
+  });
+  dists.sort();
+  const spread = dists[Math.min(dists.length - 1, Math.floor(dists.length * 0.9))];
+  const mean = ls / idx.length;
+  const lumaStd = Math.sqrt(Math.max(0, ls2 / idx.length - mean * mean));
+  return { median, spread, lumaStd, smooth: spread <= SMOOTH_PERIMETER };
+}
+
+/** Source gating for one level: which patch centres may be copied, plus a soft colour penalty. */
+interface Gate {
+  valid: Uint8Array;
+  pen: Float32Array | null;
+}
+
+/**
+ * Perimeter-consistent sources. Smooth perimeter: a patch is allowed only if its mean colour is within
+ * `tol` of the perimeter median, its luminance std is low, and it lies within the locality band; if
+ * too few qualify, every valid patch stays allowed with a strong colour penalty. Textured perimeter:
+ * all valid patches, softly penalised by how far their mean colour falls outside the perimeter range.
+ */
+export function perimeterGate(L: Level, r: number, st: PerimeterStats, band: number): Gate {
+  const { w, h, px, hole } = L;
+  const valid = validSources(hole, w, h, r);
+  const W1 = w + 1;
+  const S = [new Float64Array(W1 * (h + 1)), new Float64Array(W1 * (h + 1)), new Float64Array(W1 * (h + 1)), new Float64Array(W1 * (h + 1))];
+  for (let y = 0; y < h; y++) {
+    const row = [0, 0, 0, 0];
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      row[0] += px[i];
+      row[1] += px[i + 1];
+      row[2] += px[i + 2];
+      row[3] += l * l;
+      for (let c = 0; c < 4; c++) S[c][(y + 1) * W1 + x + 1] = S[c][y * W1 + x + 1] + row[c];
+    }
+  }
+  const box = (c: number, x: number, y: number) => S[c][(y + r + 1) * W1 + x + r + 1] - S[c][(y - r) * W1 + x + r + 1] - S[c][(y + r + 1) * W1 + x - r] + S[c][(y - r) * W1 + x - r];
+  const area = (2 * r + 1) * (2 * r + 1);
+  const near = st.smooth ? distanceFromHole(hole, w, h, band) : null;
+  const tol = st.smooth ? Math.max(14, 1.6 * st.spread) : Math.max(40, 1.5 * st.spread);
+  const stdTol = Math.max(10, 2.5 * st.lumaStd);
+  const pen = new Float32Array(w * h);
+  const allowed = new Uint8Array(w * h);
+  let nAllowed = 0;
+  let nValid = 0;
+  for (let y = r; y < h - r; y++)
+    for (let x = r; x < w - r; x++) {
+      const p = y * w + x;
+      if (!valid[p]) continue;
+      nValid++;
+      const mr = box(0, x, y) / area;
+      const mg = box(1, x, y) / area;
+      const mb = box(2, x, y) / area;
+      const md = Math.sqrt((mr - st.median[0]) ** 2 + (mg - st.median[1]) ** 2 + (mb - st.median[2]) ** 2);
+      const over = Math.max(0, md - tol);
+      if (!st.smooth) {
+        pen[p] = 0.5 * over * over;
+        continue;
+      }
+      const ml = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+      const std = Math.sqrt(Math.max(0, box(3, x, y) / area - ml * ml));
+      pen[p] = 2 * over * over;
+      if (over === 0 && std <= stdTol && (near as Uint8Array)[p] <= band) {
+        allowed[p] = 1;
+        nAllowed++;
+      }
+    }
+  if (!st.smooth) return { valid, pen };
+  return nAllowed >= Math.min(8, nValid) && nAllowed > 0 ? { valid: allowed, pen } : { valid, pen };
+}
+
+/** Gauss-Seidel harmonic (Laplace) fill of the hole's RGB, starting from `px` (known pixels fixed). */
+export function harmonicFill(L: Level, iters: number): Float32Array {
+  const { w, h, px, hole } = L;
+  const f = new Float32Array(w * h * 3);
+  for (let p = 0; p < w * h; p++) for (let c = 0; c < 3; c++) f[p * 3 + c] = px[p * 4 + c];
+  const list: number[] = [];
+  for (let p = 0; p < w * h; p++) if (hole[p]) list.push(p);
+  for (let it = 0; it < iters; it++)
+    for (const p of list) {
+      const x = p % w;
+      const y = (p - x) / w;
+      let k = 0;
+      let a0 = 0;
+      let a1 = 0;
+      let a2 = 0;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+        if (q < 0) continue;
+        a0 += f[q * 3];
+        a1 += f[q * 3 + 1];
+        a2 += f[q * 3 + 2];
+        k++;
+      }
+      if (!k) continue;
+      f[p * 3] = a0 / k;
+      f[p * 3 + 1] = a1 / k;
+      f[p * 3 + 2] = a2 / k;
+    }
+  return f;
+}
+
+/**
+ * Cascadic harmonic guide at the base level: solve Laplace at the coarsest level, then upsample into each
+ * finer level's hole and relax. Known pixels of every level are the original ones (PatchMatch only
+ * writes hole pixels), so the result is the smooth interpolation of the hole's boundary.
+ */
+export function harmonicGuide(levels: Level[]): Float32Array {
+  let prev: Float32Array | null = null;
+  let pw = 0;
+  let ph = 0;
+  for (let li = levels.length - 1; li >= 0; li--) {
+    const L = levels[li];
+    const px = Float32Array.from(L.px);
+    if (prev)
+      for (let y = 0; y < L.h; y++)
+        for (let x = 0; x < L.w; x++) {
+          const p = y * L.w + x;
+          if (!L.hole[p]) continue;
+          const q = Math.min(ph - 1, y >> 1) * pw + Math.min(pw - 1, x >> 1);
+          for (let c = 0; c < 3; c++) px[p * 4 + c] = prev[q * 3 + c];
+        }
+    prev = harmonicFill({ ...L, px }, li === levels.length - 1 ? 300 : 40);
+    pw = L.w;
+    ph = L.h;
+  }
+  return prev as Float32Array;
+}
+
 /**
  * One pyramid level of PatchMatch + voting. `px` holds the current estimate (known pixels exact,
  * hole pixels an initial guess); it is updated in place. `nnf` (2 ints per pixel) may carry an
  * upsampled field from the coarser level.
  */
-function patchMatchLevel(L: Level, r: number, emIters: number, pmIters: number, nnf: Int32Array | null, rand: () => number, stop: () => void, finalCopy: boolean, tick: (f: number) => void = () => {}): Int32Array {
+function patchMatchLevel(L: Level, r: number, emIters: number, pmIters: number, nnf: Int32Array | null, rand: () => number, stop: () => void, finalCopy: boolean, tick: (f: number) => void = () => {}, gate: ((L: Level, r: number) => Gate) | null = null): Int32Array {
   const { w, h, px, hole } = L;
   const n = w * h;
-  const valid = validSources(hole, w, h, r);
+  const g = gate ? gate(L, r) : null;
+  const valid = g ? g.valid : validSources(hole, w, h, r);
+  const pen = g?.pen ?? null;
   const srcList: number[] = [];
   for (let p = 0; p < n; p++) if (valid[p]) srcList.push(p);
   const holeList: number[] = [];
@@ -183,9 +399,11 @@ function patchMatchLevel(L: Level, r: number, emIters: number, pmIters: number, 
   const cost = new Float32Array(n).fill(Infinity);
   const tryMatch = (p: number, s: number) => {
     if (s < 0 || !valid[s]) return;
+    const ps = pen ? pen[s] : 0;
+    if (ps >= cost[p]) return;
     const tx = p % w;
     const ty = (p - tx) / w;
-    const d = dist(tx, ty, s % w, (s - (s % w)) / w, cost[p]);
+    const d = dist(tx, ty, s % w, (s - (s % w)) / w, cost[p] - ps) + ps;
     if (d < cost[p]) {
       cost[p] = d;
       field[p * 2] = s % w;
@@ -473,6 +691,16 @@ export function inpaintImage(img: Rgba, mask: Uint8Array, o: InpaintEngineOption
     const filled = diffusionFill(tmp, top.hole, { radius: 4 });
     for (let p = 0; p < top.w * top.h; p++) if (top.hole[p]) for (let c = 0; c < 4; c++) top.px[p * 4 + c] = filled.data[p * 4 + c];
   }
+  // Batch 31: perimeter analysis (working scale) → border-safe source gating per level.
+  const stats = perimeterStats(base, 6);
+  const scaleOf = (li: number) => 2 ** li;
+  const holeSpan = Math.max(hb.x1 - hb.x0 + 1, hb.y1 - hb.y0 + 1) * Math.min(1, k);
+  let harm: Float32Array | null = null;
+  if (stats?.smooth) {
+    // Harmonic start at the coarsest level (smooth interiors: no border colour can seed the search).
+    harm = harmonicFill(top, 300);
+    for (let p = 0; p < top.w * top.h; p++) if (top.hole[p]) for (let c = 0; c < 3; c++) top.px[p * 4 + c] = harm[p * 3 + c];
+  }
   const rand = rng(o.seed ?? 0x5eed);
   const emIters = high ? 2 : 1;
   const pmIters = high ? 3 : 2;
@@ -489,10 +717,24 @@ export function inpaintImage(img: Rgba, mask: Uint8Array, o: InpaintEngineOption
       field = field ? upsampleField(field, levels[li + 1].w, L.w, L.h) : null;
     }
     const share = weights[li] / wsum;
-    field = patchMatchLevel(L, Math.min(r, Math.max(1, Math.floor(Math.min(L.w, L.h) / 4))), li === 0 ? emIters : 2, li === 0 ? pmIters - 1 : pmIters, field, rand, stop, li === 0, (f) => progress(0.95 * (done + share * f)));
+    const rl = Math.min(r, Math.max(1, Math.floor(Math.min(L.w, L.h) / 4)));
+    const band = Math.max(3 * rl + 2, Math.round((0.4 * holeSpan) / scaleOf(li)), 6);
+    const gate = stats ? (G: Level, rr: number) => perimeterGate(G, rr, stats, Math.min(250, band)) : null;
+    field = patchMatchLevel(L, rl, li === 0 ? emIters : 2, li === 0 ? pmIters - 1 : pmIters, field, rand, stop, li === 0, (f) => progress(0.95 * (done + share * f)), gate);
     done += share;
   }
   blendSeams(base, 3);
+  if (stats?.smooth) {
+    // Outlier guard: a filled pixel far from the harmonic (Laplace) interpolation of the smooth perimeter
+    // is a copied foreign structure (border / frame chunk), so it takes the harmonic value instead.
+    const guide = harmonicGuide(levels);
+    const limit = Math.max(30, 2.5 * stats.spread);
+    for (let p = 0; p < base.w * base.h; p++) {
+      if (!base.hole[p]) continue;
+      const e = Math.sqrt((base.px[p * 4] - guide[p * 3]) ** 2 + (base.px[p * 4 + 1] - guide[p * 3 + 1]) ** 2 + (base.px[p * 4 + 2] - guide[p * 3 + 2]) ** 2);
+      if (e > limit) for (let c = 0; c < 3; c++) base.px[p * 4 + c] = guide[p * 3 + c];
+    }
+  }
   stop();
 
   // Write back: hole pixels only (bilinear from the working ROI when scaled).

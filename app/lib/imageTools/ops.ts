@@ -5,6 +5,7 @@ import { matteCutout, type MatteOptions } from "../image/bgMatting";
 import { applyPixelEraser } from "../image/pixelEraser";
 import type { StrokeRec } from "../image/studioCore";
 import { inpaintImage } from "../image/inpaintEngine";
+import { applyAdjustLayers, sanitizeLayers, type AdjustLayers } from "../image/adjustEngine";
 
 /**
  * Batch 9: the operations the image-tools worker runs. One pure dispatcher is
@@ -23,12 +24,14 @@ export type ImageOp =
   | { op: "blur"; img: Rgba; sigma: number }
   | { op: "matte"; img: Rgba; alpha: Float32Array; options: Omit<MatteOptions, "keep" | "drop">; keep?: Uint8ClampedArray | null; drop?: Uint8ClampedArray | null }
   | { op: "pixelErase"; img: Rgba; strokes: StrokeRec[]; srcW: number; srcH: number }
-  | { op: "inpaintPro"; img: Rgba; mask: Uint8Array; quality?: "fast" | "high"; dilate?: number; maxWork?: number };
+  | { op: "inpaintPro"; img: Rgba; mask: Uint8Array; quality?: "fast" | "high"; dilate?: number; maxWork?: number }
+  // Batch 31: the Adjust panel's full-resolution commit (All / Foreground / Background sets; alpha = subject matte).
+  | { op: "adjust"; img: Rgba; layers: AdjustLayers; alpha: Float32Array | null };
 
 /** Batch 16: largest image an op accepts (the tools work on <= 4096 px sources; 4096 x 4096 RGBA = 64 MB). */
 export const MAX_OP_PIXELS = 4096 * 4096;
 
-const OPS = ["autoFocus", "retouch", "sharpen", "inpaint", "upscale", "portionBlur", "blur", "matte", "pixelErase", "inpaintPro"];
+const OPS = ["autoFocus", "retouch", "sharpen", "inpaint", "upscale", "portionBlur", "blur", "matte", "pixelErase", "inpaintPro", "adjust"];
 /** Batch 28: bounds on vector inputs (strokes / shapes) so a malformed message cannot allocate without limit. */
 export const MAX_STROKES = 2000;
 export const MAX_STROKE_POINTS = 20000;
@@ -75,6 +78,7 @@ export function assertImageOp(job: ImageOp): void {
     assertStrokes(o.strokes);
   }
   if (job.op === "pixelErase") assertStrokes(job.strokes);
+  if (job.op === "adjust" && ((job.alpha !== null && (!(job.alpha instanceof Float32Array) || job.alpha.length !== w * h)) || !job.layers || typeof job.layers !== "object")) throw new Error("Invalid adjustment settings.");
   if ((job.op === "portionBlur" || job.op === "pixelErase") && (!finite(job.srcW, 1, 1e5) || !finite(job.srcH, 1, 1e5))) throw new Error("Invalid source size.");
 }
 
@@ -101,5 +105,7 @@ export function runImageOpSync(job: ImageOp, onProgress?: (f: number) => void): 
       return applyPixelEraser(job.img, job.strokes, job.srcW, job.srcH);
     case "inpaintPro":
       return inpaintImage(job.img, job.mask, { quality: job.quality, dilate: job.dilate, maxWork: job.maxWork, onProgress });
+    case "adjust":
+      return applyAdjustLayers(job.img, sanitizeLayers(job.layers), job.alpha);
   }
 }

@@ -3514,6 +3514,21 @@
             "smoke 635 / 636 (B30-1..6 pass; external Google Fonts check passes): the one failure is B27-5's setup precondition (Position trigger within 144 px of the right edge), which encoded the old shrink-to-one-row toolbar; the popover itself stays inside the viewport (left 298, right 586 of 1440, 0 sideways scroll)",
             "env: GEMINI_API_KEY / CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN upserted into gitignored app/.env.local (existing lines kept, Modal / OCR.space placeholders commented), never NEXT_PUBLIC_; 0 key values in logs, specs or tests; our server stopped; D:\\rea-tmp emptied; 0 mojibake"
         ]
+    },
+    "B31-CANVA-ADJUST-PANEL-AND-INPAINT-BORDER-FIX": {
+        "title": "Batch 31: Canva-layout Adjust panel in Edit image (Select area All / Background / Foreground on the cached subject matte, Auto-adjust, White balance / Light / Colour + Invert + Colour edit swatches / Texture, number boxes, double-click reset, one-step Reset) backed by a lazy pixel engine (lib/image/adjustEngine.ts, worker op adjust, non-destructive base + optional adjustments) and border-safe local inpainting (perimeter analysis, perimeter-consistent locality-gated PatchMatch sources, harmonic start + guard) for Magic Grab / Magic Eraser",
+        "completed": "2026-12-29",
+        "spec": "specs/parity/batch31-canva-adjust-and-inpaint-fix.md",
+        "verification": [
+            "new: lib/image/adjustEngine.ts, components/editor/tools/{AdjustPanelView.tsx,adjustActions.ts}, store/adjustPreview.ts, tests/batch31-canva-adjust-and-inpaint-fix.test.ts (36 tests; 6 / 6 mutants killed: hue cutoff, hue falloff shape, Fg/Bg mask isolation, Invert math, perimeter smoothness gate + guard, source gating)",
+            "modified: lib/schema.ts (optional ImageElement.adjustments), specs/document.schema.json (regenerated), lib/imageTools/ops.ts (adjust op), lib/image/inpaintEngine.ts (perimeterStats / perimeterGate / harmonicFill / harmonicGuide), components/editor/{ElementView.tsx (live preview), imageActions.ts (replace clears adjustments), panels/ImagePanels.tsx (lazy AdjustPanelView)}, scripts/smoke.mjs (B27-5 precondition only + B31-1..5)",
+            "behaviour kept: All-area Brightness / Contrast / Saturation stay the CSS adjust (smoke C3, presets, batch3 unchanged); legacy designs without adjustments parse and render identically; adjusted pixels live in src so PNG / JPG / PDF / PPTX, /view and F5 show them",
+            "inpaint proof: dark checkerboard frame + beige interior, 5 geometries fast / high: before 0-82 % of hole pixels > 25 off (max 206), after > 98 % within 25 and 0 border leak, outside pixels byte-identical; Batch 9 / 16 / 29 / 30 inpaint tests 126 / 126",
+            "typecheck 0, lint 0 / 0, vitest 1214 / 1214 (51 files, --no-file-parallelism); in parallel runs batch10 '3D catalogue items' can fail when its lazy 3D chunk resolves early (untouched by B31; 42 / 42 alone)",
+            "build: startup JS / 580.0 KB (+0.0), adjust engine only in lazy chunks; 0 .map files under .next/static; 0 secret values in client chunks (only the two NEXT_PUBLIC_ Google values); package.json and .env.local untouched; no runtime export",
+            "live Chromium (127.0.0.1:3101, fake-Google + fake-AI preloads) 5 / 5: Adjust layout + 13 sliders + boxes + swatches + Reset / 1 Ctrl+Z, Auto-adjust / Invert / Background area / undo / redo / F5, Magic Grab on a framed beige photo (tan checker: the mock subject model keys on the top-left colour), 0 overflow at 1440 / 1024 / 768 / 375, 0 console / CSP errors",
+            "drawer jitter 261 STABLE, CLS 0; smoke 641 / 641; 80 upstream requests all answered by the local preloads, 0 refused; our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+        ]
     }
   }
 }

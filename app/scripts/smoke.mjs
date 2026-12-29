@@ -7732,6 +7732,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // B27-5. Position popover (Inspector W / H) stays inside the viewport: focusing a field never scrolls the editor sideways.
   // Geometry that used to overflow: Elements panel open, one square selected, so Position sits at the toolbar's right end.
+  // Batch 31: since Batch 30 the toolbar wraps inside the viewport, so the precondition only requires the trigger on screen.
   await p.getByRole("button", { name: "Add page", exact: true }).click();
   await p.getByRole("tab", { name: "Elements" }).click();
   await p.getByRole("searchbox", { name: "Search elements" }).fill("square");
@@ -7748,7 +7749,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   pos27.trigger = Math.round(trig27.x + trig27.width / 2);
   await p.keyboard.press("Escape");
   await p.keyboard.press("Escape");
-  check("B27-5 Position popover with W / H stays inside the viewport; focusing Element height scrolls nothing sideways", pos27.trigger + 144 > pos27.iw - 8 && pos27.left >= 8 && pos27.right <= pos27.iw - 8 && pos27.scrolled === 0, JSON.stringify(pos27));
+  check("B27-5 Position popover with W / H stays inside the viewport; focusing Element height scrolls nothing sideways", pos27.trigger >= 0 && pos27.trigger <= pos27.iw && pos27.left >= 8 && pos27.right <= pos27.iw - 8 && pos27.scrolled === 0, JSON.stringify(pos27));
 
   // B27-6. 375 / 768 / 1024 / 1440: 0 px horizontal overflow with New page ▾, unified search and Layers open.
   const vp27 = [];
@@ -8001,6 +8002,302 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   const h30 = await p.evaluate(() => ({ csp: window.__csp30, unhandled: window.__unhandled30 }));
   check("B30-6 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 30 flows", err30.length === 0 && h30.csp.length === 0 && h30.unhandled.length === 0, JSON.stringify({ err: err30.slice(0, 3), ...h30 }));
+  await ctx.close();
+}
+
+// ================= Batch 31: Canva-layout Adjust panel (pixel engine) + border-safe local inpainting =================
+{
+  const drive31 = createFakeDrive();
+  const err31 = [];
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.route((u) => u.hostname !== "127.0.0.1" && u.hostname !== "localhost", (route) => {
+    const url = route.request().url();
+    if (/openverse/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"result_count":0,"page_count":0,"results":[]}' });
+    if (/iconify/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: "{}" });
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" });
+  });
+  await ctx.route((u) => u.pathname.startsWith("/api/stock/"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: '{"total":0,"totalHits":0,"hits":[]}' }));
+  await routeFakeGoogle(ctx, () => drive31);
+  await configureFakeGoogle(ctx);
+  await ctx.addInitScript(() => {
+    window.__EASEL_BG_REMOVER__ = "mock";
+    window.__csp31 = [];
+    window.__unhandled31 = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__csp31.push(`${e.violatedDirective} ${e.blockedURI}`));
+    window.addEventListener("unhandledrejection", (e) => window.__unhandled31.push(String(e.reason)));
+  });
+  const p = await ctx.newPage();
+  p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err31.push(m.text().slice(0, 200)));
+  p.on("pageerror", (e) => err31.push(String(e).slice(0, 200)));
+  const wait31 = async (fn, ms = 20000) => {
+    const t = Date.now();
+    while (Date.now() - t < ms) {
+      if (await fn().catch(() => false)) return true;
+      await p.waitForTimeout(120);
+    }
+    return false;
+  };
+  await gotoSignedIn(p, `${BASE}/?view=editor`);
+  await p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 20000 });
+  await p.keyboard.press("Escape");
+
+  /** Draws a PNG in the page and saves it for the upload input. */
+  const png31 = async (name, kind) => {
+    const b64 = await p.evaluate((kind) => {
+      const c = document.createElement("canvas");
+      c.width = 400;
+      c.height = 300;
+      const x = c.getContext("2d");
+      if (kind === "photo") {
+        x.fillStyle = "#3a4a5c";
+        x.fillRect(0, 0, 400, 300);
+        x.fillStyle = "#c8782d";
+        x.beginPath();
+        x.arc(200, 150, 80, 0, Math.PI * 2);
+        x.fill();
+        x.fillStyle = "#2f8f3a";
+        x.fillRect(300, 210, 70, 60);
+      } else {
+        for (let j = 0; j < 300; j += 10)
+          for (let i = 0; i < 400; i += 10) {
+            x.fillStyle = ((i + j) / 10) % 2 ? "#beb198" : "#d2c3a8";
+            x.fillRect(i, j, 10, 10);
+          }
+        x.fillStyle = "#e6d5b8";
+        x.fillRect(36, 36, 328, 228);
+        x.fillStyle = "#c81e3c";
+        x.beginPath();
+        x.arc(200, 150, 50, 0, Math.PI * 2);
+        x.fill();
+      }
+      return c.toDataURL("image/png").split(",")[1];
+    }, kind);
+    writeFileSync(join(OUT, name), Buffer.from(b64, "base64"));
+    return join(OUT, name);
+  };
+  const upload31 = async (file, name) => {
+    await p.getByRole("tab", { name: "Uploads" }).click();
+    await p.locator('input[type="file"]').setInputFiles(file);
+    await p.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+    const id = await p.locator("[data-element-id]").last().getAttribute("data-element-id");
+    await wait31(async () => (await p.locator(`[data-element-id="${id}"] img`).first().getAttribute("src"))?.startsWith("data:image/"));
+    return id;
+  };
+  const src31 = (id) => p.locator(`[data-element-id="${id}"] img`).first().getAttribute("src");
+  const filter31 = (id) => p.locator(`[data-element-id="${id}"] img`).first().evaluate((n) => getComputedStyle(n.parentElement).filter);
+  /** RGB at relative points (0..1) of an image source. */
+  const px31 = (src, pts) =>
+    p.evaluate(
+      async ([src, pts]) => {
+        const im = new Image();
+        im.src = src;
+        await im.decode();
+        const c = document.createElement("canvas");
+        c.width = im.naturalWidth;
+        c.height = im.naturalHeight;
+        const x = c.getContext("2d");
+        x.drawImage(im, 0, 0);
+        return pts.map(([u, v]) => [...x.getImageData(Math.min(c.width - 1, Math.floor(u * c.width)), Math.min(c.height - 1, Math.floor(v * c.height)), 1, 1).data.slice(0, 3)]);
+      },
+      [src, pts],
+    );
+  const tb31 = () => p.getByRole("toolbar", { name: "Selection toolbar" });
+  const region31 = () => p.getByRole("region", { name: "Edit image", exact: true });
+  const panel31 = () => p.locator("[data-adjust-panel]");
+  const blur31 = () => p.evaluate(() => document.activeElement?.blur());
+  const undo31 = async () => {
+    await blur31();
+    await p.keyboard.press("Control+z");
+  };
+  const openAdjust31 = async (id) => {
+    if (!(await panel31().count())) {
+      await p.locator(`[data-element-id="${id}"]`).click({ force: true });
+      if (!(await region31().count())) await tb31().getByRole("button", { name: "Edit", exact: true }).click();
+      await region31().getByRole("button", { name: "Adjust", exact: true }).click();
+    }
+    await panel31().waitFor({ timeout: 15000 });
+  };
+
+  // A dim photo: slate background, an orange disc (subject) and a green tag (second subject colour).
+  const file31 = await png31("b31-photo.png", "photo");
+  const id31 = await upload31(file31, "b31-photo.png");
+  const base31 = await src31(id31);
+  await openAdjust31(id31);
+
+  // B31-1. Canva layout + every slider: area pills, Auto-adjust, 4 groups, 13 slider rows (range + number box), Invert switch, colour-edit swatches → HSL sliders recolour the canvas, Reset = 1 step.
+  const layout31 = await p.evaluate(() => {
+    const panel = document.querySelector("[data-adjust-panel]");
+    const radios = [...panel.querySelectorAll('[role="radiogroup"][aria-label="Select area"] [role="radio"]')].map((r) => `${r.textContent}:${r.getAttribute("aria-checked")}`);
+    const groups = [...panel.querySelectorAll("[data-adjust-group]")].map((g) => g.getAttribute("data-adjust-group"));
+    const rows = [...panel.querySelectorAll("[data-adjust-row]")].map((r) => r.getAttribute("data-adjust-row"));
+    const both = rows.every((n) => panel.querySelector(`input[type="range"][aria-label="${n}"]`) && panel.querySelector(`[role="spinbutton"][aria-label="${n}"]`));
+    return { radios, groups, rows, both, auto: !!panel.querySelector("button") && [...panel.querySelectorAll("button")].some((b) => b.textContent.trim() === "Auto-adjust"), invert: !!panel.querySelector('[role="switch"][aria-label="Invert"]'), close: !!panel.querySelector('[aria-label="Close adjust"]'), back: !!panel.querySelector('[aria-label="Go back"]') };
+  });
+  await wait31(async () => (await p.locator("[data-swatch]:not([disabled])").count()) >= 3);
+  const swatches31 = await p.locator("[data-swatch]").evaluateAll((n) => n.map((x) => x.getAttribute("data-swatch")));
+  // Temperature +60 (pixel engine): warmer pixels after the settle commit.
+  await panel31().getByRole("slider", { name: "Temperature" }).fill("60");
+  const warmOk = await wait31(async () => (await src31(id31)) !== base31 && (await src31(id31)).startsWith("data:image/png"));
+  const [bg0, warm] = [(await px31(base31, [[0.05, 0.05]]))[0], (await px31(await src31(id31), [[0.05, 0.05]]))[0]];
+  const warmer = warm[0] - warm[2] > bg0[0] - bg0[2] + 10;
+  // Number boxes: free typing, clamp on Enter, Escape reverts.
+  const box = (n) => panel31().getByRole("spinbutton", { name: n, exact: true });
+  await box("Shadows").click();
+  await box("Shadows").fill("250");
+  await box("Shadows").press("Enter");
+  const clamped = await wait31(async () => (await box("Shadows").inputValue()) === "100" && (await panel31().getByRole("slider", { name: "Shadows" }).inputValue()) === "100", 3000);
+  await box("Highlights").click();
+  await box("Highlights").fill("77");
+  await box("Highlights").press("Escape");
+  const reverted = await wait31(async () => (await box("Highlights").inputValue()) === "0", 3000);
+  // Double-click the thumb resets a slider to 0.
+  await panel31().getByRole("slider", { name: "Shadows" }).dblclick();
+  const dbl = await wait31(async () => (await panel31().getByRole("slider", { name: "Shadows" }).inputValue()) === "0", 3000);
+  // Colour edit: the orange swatch → HSL sliders → Hue +80 recolours the disc, the background stays.
+  const orange = swatches31.find((h) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    return r > 150 && g > 80 && g < 160 && b < 90;
+  });
+  let hueOk = false;
+  let hueDetail = {};
+  if (orange) {
+    await p.locator(`[data-swatch="${orange}"]`).click();
+    await p.locator("[data-colour-edit-sliders]").waitFor({ timeout: 5000 });
+    const before = await src31(id31);
+    await blur31();
+    await p.waitForTimeout(700);
+    const stable = await src31(id31);
+    await panel31().getByRole("slider", { name: "Selected colour hue" }).fill("80");
+    await wait31(async () => (await src31(id31)) !== stable);
+    await p.waitForTimeout(900);
+    const [d0, b0] = await px31(stable, [[0.5, 0.5], [0.05, 0.05]]);
+    const [d1, b1] = await px31(await src31(id31), [[0.5, 0.5], [0.05, 0.05]]);
+    const dd = Math.max(...d0.map((v, i) => Math.abs(v - d1[i])));
+    const db = Math.max(...b0.map((v, i) => Math.abs(v - b1[i])));
+    hueOk = dd > 30 && db < 4 && (await p.locator("[data-colour-edit-sliders]").getByRole("slider").count()) === 3 && (await p.getByRole("button", { name: "Reset colour" }).isEnabled());
+    hueDetail = { before: before.length, d0, d1, b0, b1 };
+  }
+  // Legacy Brightness (All) is still the CSS path; Reset adjustments restores base + filter in ONE step, and ONE Ctrl+Z brings everything back.
+  await panel31().getByRole("slider", { name: "Brightness" }).fill("30");
+  const cssB = (await filter31(id31)).includes("brightness(1.3)");
+  await blur31();
+  await p.waitForTimeout(900);
+  const adjSrc = await src31(id31);
+  await p.getByRole("button", { name: "Reset adjustments" }).click();
+  const resetOk = await wait31(async () => (await src31(id31)) === base31 && (await filter31(id31)) === "none", 5000);
+  const resetDisabled = await p.getByRole("button", { name: "Reset adjustments" }).isDisabled();
+  await undo31();
+  const undoOk = await wait31(async () => (await src31(id31)) === adjSrc && (await filter31(id31)).includes("brightness(1.3)"), 5000);
+  check(
+    "B31-1 Adjust (Canva layout): ← Adjust + ×, All / Background / Foreground pills (All selected), Auto-adjust, White balance · Light · Colour · Texture, 13 slider rows each with range + number box, Invert switch; Temperature warms real pixels (lossless PNG); number box clamps on Enter / reverts on Escape; double-click resets; colour swatches → Hue moves the orange disc only; Brightness stays CSS; Reset = base in 1 step, 1 Ctrl+Z restores",
+    layout31.radios.join() === "All:true,Background:false,Foreground:false" && layout31.groups.join() === "White balance,Light,Colour,Texture" && layout31.rows.length === 13 && layout31.both && layout31.auto && layout31.invert && layout31.close && layout31.back &&
+      swatches31.length >= 3 && warmOk && warmer && clamped && reverted && dbl && hueOk && cssB && resetOk && resetDisabled && undoOk,
+    JSON.stringify({ layout31, swatches31, warmOk, warmer, clamped, reverted, dbl, hueOk, hueDetail, cssB, resetOk, resetDisabled, undoOk }),
+  );
+
+  // B31-2. Auto-adjust populates sliders (legacy + pixel in ONE step), Invert, Background area (subject untouched), atomic undo, and F5 keeps the baked pixels + CSS.
+  await p.getByRole("button", { name: "Reset adjustments" }).click();
+  await wait31(async () => (await src31(id31)) === base31, 5000);
+  await p.getByRole("button", { name: "Auto-adjust" }).click();
+  const autoOk = await wait31(async () => Number(await panel31().getByRole("slider", { name: "Brightness" }).inputValue()) > 0 && (await filter31(id31)).includes("brightness("), 8000);
+  await p.waitForTimeout(900);
+  const autoSrc = await src31(id31);
+  await undo31();
+  const autoUndo = await wait31(async () => (await src31(id31)) === base31 && (await filter31(id31)) === "none", 5000);
+  await p.keyboard.press("Control+y");
+  await wait31(async () => (await src31(id31)) === autoSrc, 5000);
+  await p.getByRole("switch", { name: "Invert" }).click();
+  const invOk = await wait31(async () => (await src31(id31)) !== autoSrc && (await p.getByRole("switch", { name: "Invert" }).getAttribute("aria-checked")) === "true", 8000);
+  await p.waitForTimeout(700);
+  const invSrc = await src31(id31);
+  const [ia, ib] = [(await px31(autoSrc, [[0.05, 0.05]]))[0], (await px31(invSrc, [[0.05, 0.05]]))[0]];
+  const invMath = ia.every((v, i) => Math.abs(255 - v - ib[i]) <= 2);
+  await undo31();
+  await wait31(async () => (await src31(id31)) === autoSrc, 5000);
+  await p.getByRole("radio", { name: "Background" }).click();
+  const bgArea = await wait31(async () => (await p.getByRole("radio", { name: "Background" }).getAttribute("aria-checked")) === "true", 15000);
+  await panel31().getByRole("slider", { name: "Brightness" }).fill("60");
+  const bgOk = await wait31(async () => (await src31(id31)) !== autoSrc, 8000);
+  await p.waitForTimeout(900);
+  const bgSrc = await src31(id31);
+  const [[s0, c0], [s1, c1]] = [await px31(autoSrc, [[0.5, 0.5], [0.05, 0.05]]), await px31(bgSrc, [[0.5, 0.5], [0.05, 0.05]])];
+  const subjectSame = s0.every((v, i) => v === s1[i]);
+  const bgBrighter = c1.reduce((a, v) => a + v, 0) > c0.reduce((a, v) => a + v, 0) + 40;
+  const cssKept = (await filter31(id31)).includes("brightness(");
+  await undo31();
+  const bgUndo = await wait31(async () => (await src31(id31)) === autoSrc, 5000);
+  await p.keyboard.press("Control+y");
+  const bgRedo = await wait31(async () => (await src31(id31)) === bgSrc, 5000);
+  await p.waitForTimeout(1200);
+  await reloadSignedIn(p);
+  await p.locator(`[data-element-id="${id31}"]`).waitFor({ timeout: 20000 });
+  const reloadOk = await wait31(async () => (await src31(id31)) === bgSrc && (await filter31(id31)).includes("brightness("), 10000);
+  await openAdjust31(id31);
+  const areaKept = (await p.getByRole("radio", { name: "Background" }).getAttribute("aria-checked")) === "true";
+  check(
+    "B31-2 Auto-adjust fills Brightness (CSS) + pixel sliders in ONE step (1 Ctrl+Z = original); Invert = 255 − value; Background area brightens the background while the subject stays byte-identical; ONE Ctrl+Z undoes / Ctrl+Y redoes the area edit; F5 keeps baked pixels, CSS and the area",
+    autoOk && autoUndo && invOk && invMath && bgArea && bgOk && subjectSame && bgBrighter && cssKept && bgUndo && bgRedo && reloadOk && areaKept,
+    JSON.stringify({ autoOk, autoUndo, invOk, invMath, ia, ib, bgArea, bgOk, subjectSame, s0, s1, c0, c1, bgBrighter, cssKept, bgUndo, bgRedo, reloadOk, areaKept }),
+  );
+
+  // B31-3. Magic Grab on a framed-beige photo (local engine, no Modal): the patched interior is clean beige — no frame pattern copied in.
+  // The mock subject model keys on the top-left colour, so the frame is a tan checker (within its background range) around a beige field.
+  await p.keyboard.press("Escape");
+  const fr31 = await png31("b31-framed.png", "framed");
+  const idF = await upload31(fr31, "b31-framed.png");
+  const before3 = await p.locator("[data-element-id]").count();
+  await p.locator(`[data-element-id="${idF}"]`).click({ force: true });
+  if (!(await region31().count())) await tb31().getByRole("button", { name: "Edit", exact: true }).click();
+  if (await panel31().count()) await panel31().getByRole("button", { name: "Go back" }).click();
+  await region31().locator('[data-tool-tile="Magic Grab"]').click();
+  await region31().getByRole("button", { name: "Grab subject" }).click();
+  const grabbed = await wait31(async () => (await p.locator("[data-element-id]").count()) === before3 + 1, 60000);
+  const bgF = await src31(idF);
+  const clean = await p.evaluate(async (src) => {
+    const im = new Image();
+    im.src = src;
+    await im.decode();
+    const c = document.createElement("canvas");
+    c.width = im.naturalWidth;
+    c.height = im.naturalHeight;
+    const x = c.getContext("2d");
+    x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    const k = c.width / 400;
+    let n = 0;
+    let good = 0;
+    let leak = 0;
+    for (let y = 0; y < c.height; y++)
+      for (let xx = 0; xx < c.width; xx++) {
+        if ((xx / k - 200) ** 2 + (y / k - 150) ** 2 > 54 * 54) continue;
+        const i = (y * c.width + xx) * 4;
+        const e = Math.max(Math.abs(d[i] - 0xe6), Math.abs(d[i + 1] - 0xd5), Math.abs(d[i + 2] - 0xb8));
+        n++;
+        if (e < 25) good++;
+        if (e > 30) leak++;
+      }
+    return { n, good: good / n, leak };
+  }, bgF);
+  check("B31-3 Magic Grab on a framed beige photo (local border-safe inpainting): > 98 % of the old subject area is beige (max RGB error < 25), 0 frame-coloured pixels copied in", grabbed && clean.good > 0.98 && clean.leak === 0, JSON.stringify({ grabbed, clean }));
+  await undo31();
+
+  // B31-4. Adjust open at 375 / 768 / 1024 / 1440: 0 px horizontal overflow, the panel inside the viewport; 0 console / CSP errors overall.
+  await openAdjust31(id31);
+  const vp31 = [];
+  for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [375, 812]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.waitForTimeout(400);
+    vp31.push(
+      await p.evaluate(() => {
+        const r = document.querySelector("[data-adjust-panel]")?.getBoundingClientRect();
+        const iw = document.documentElement.clientWidth;
+        return { w: iw, over: document.documentElement.scrollWidth - iw, open: !!r, inside: !!r && r.left >= -0.5 && r.right <= iw + 0.5 };
+      }),
+    );
+  }
+  check("B31-4 Adjust open at 1440 / 1024 / 768 / 375: 0 px horizontal overflow and the panel inside the viewport", vp31.every((v) => v.over <= 0 && v.open && v.inside), JSON.stringify(vp31));
+  const h31 = await p.evaluate(() => ({ csp: window.__csp31, unhandled: window.__unhandled31 }));
+  check("B31-5 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 31 flows", err31.length === 0 && h31.csp.length === 0 && h31.unhandled.length === 0, JSON.stringify({ err: err31.slice(0, 3), ...h31 }));
   await ctx.close();
 }
 

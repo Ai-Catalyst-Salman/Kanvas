@@ -357,6 +357,50 @@ export const MediaCreditSchema = z.object({
 
 export const BorderStyle = z.enum(["solid", "long-dash", "short-dash", "dots"]);
 
+/**
+ * Batch 31: the Adjust panel's pixel settings (all optional; legacy designs have none). Brightness /
+ * Contrast / Saturation of the "All" area stay in `adjust` (CSS); everything else, and every
+ * Foreground / Background setting, is baked into `src` (lossless PNG) from the untouched `base`.
+ */
+const adj100 = z.number().min(-100).max(100).optional();
+export const ColorEditSchema = z.object({
+  targetHex: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  targetHue: z.number().min(0).max(360),
+  hue: z.number().min(-100).max(100),
+  saturation: z.number().min(-100).max(100),
+  lightness: z.number().min(-100).max(100),
+});
+export const AdjustParamsSchema = z.object({
+  temperature: adj100,
+  tint: adj100,
+  brightness: adj100,
+  contrast: adj100,
+  highlights: adj100,
+  shadows: adj100,
+  whites: adj100,
+  blacks: adj100,
+  vibrance: adj100,
+  saturation: adj100,
+  invert: z.boolean().optional(),
+  colorEdits: z.array(ColorEditSchema).max(5).optional(),
+  sharpness: z.number().min(0).max(100).optional(),
+  clarity: adj100,
+  vignette: z.number().min(0).max(100).optional(),
+});
+export const ImageAdjustmentsSchema = z.object({
+  /** The unadjusted source every re-adjustment starts from (no generational loss). */
+  base: z.string().min(1),
+  baseWidth: z.number().min(1).optional(),
+  baseHeight: z.number().min(1).optional(),
+  /** Fingerprint of the baked `src`; when `src` changes elsewhere (another tool), the settings are stale. */
+  sig: z.string().max(64),
+  /** Last selected area tab. */
+  area: z.enum(["all", "background", "foreground"]).optional(),
+  all: AdjustParamsSchema.optional(),
+  foreground: AdjustParamsSchema.optional(),
+  background: AdjustParamsSchema.optional(),
+});
+
 export const ImageElementSchema = BaseElement.extend({
   type: z.literal("image"),
   src: z.string().min(1),
@@ -382,6 +426,8 @@ export const ImageElementSchema = BaseElement.extend({
   // Batch 6P (optional): BG Remover keeps the source it replaced, for "Restore original".
   originalSrc: z.string().min(1).optional(),
   bgRemoved: z.boolean().optional(),
+  // Batch 31 (optional): pixel adjustments + their unadjusted base.
+  adjustments: ImageAdjustmentsSchema.optional(),
 });
 
 // ---------------------------------------------------------------- frames

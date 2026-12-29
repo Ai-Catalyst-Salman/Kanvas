@@ -20,6 +20,7 @@ import { smoothPath } from "@/lib/draw";
 import { curvedLayer, shadowFilter } from "@/lib/shadow";
 import { ChartView, PhotoGridView, TableView } from "./DataViews";
 import { useId } from "./svgId";
+import { useAdjustPreview } from "@/store/adjustPreview";
 
 
 interface Props {
@@ -508,6 +509,8 @@ function BorderOverlay({ w, h, radius, width, color, style }: { w: number; h: nu
  * present mode and in export.
  */
 function ImageView({ el }: { el: ImageElement }) {
+  // Batch 31: the Adjust panel's live drag preview (a ≤ 720 px proxy) stands in until the commit lands.
+  const preview = useAdjustPreview((s) => (s.id === el.id ? s.src : null));
   const filter = imageCssFilter(el, Math.min(el.width, el.height));
   const cropped = !isFullCrop(el.crop);
   const r = cropped ? croppedImageRect(el.crop, el.width, el.height) : null;
@@ -517,7 +520,7 @@ function ImageView({ el }: { el: ImageElement }) {
       <div className="absolute inset-0" style={{ transform: flipTransform(el.flipX, el.flipY), filter }} data-duotone={el.duotone && el.duotone.intensity > 0 ? el.duotone.preset : undefined}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={el.src}
+          src={preview ?? el.src}
           alt={el.name ?? ""}
           draggable={false}
           className="block select-none"

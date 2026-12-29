@@ -200,7 +200,7 @@ export function fillFrame(frameId: string, asset: Pick<MediaAsset, "src" | "widt
 /** Swap an image element's source, keeping its box; crop resets. One step. */
 export function replaceImage(id: string, asset: Pick<MediaAsset, "src" | "width" | "height">) {
   useEditor.getState().updateElements([id], (e) =>
-    e.type === "image" ? { src: asset.src, naturalWidth: asset.width, naturalHeight: asset.height, crop: { ...FULL_CROP }, fit: "cover", originalSrc: undefined, bgRemoved: undefined } : {},
+    e.type === "image" ? { src: asset.src, naturalWidth: asset.width, naturalHeight: asset.height, crop: { ...FULL_CROP }, fit: "cover", originalSrc: undefined, bgRemoved: undefined, adjustments: undefined } : {},
   );
 }
 
