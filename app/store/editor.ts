@@ -3,8 +3,8 @@
 import { create } from "zustand";
 import { temporal } from "zundo";
 import { useStore } from "zustand";
-import { getPageSize, type EditorDocument, type EditorElement, type Page } from "@/lib/schema";
-import { clonePage, cloneElement, createDocument, createPage } from "@/lib/factory";
+import { getPageSize, type EditorDocument, type EditorElement, type FrameElement, type ImageElement, type ImageFill, type Page } from "@/lib/schema";
+import { clonePage, cloneElement, createDocument, createImage, createImageFill, createPage } from "@/lib/factory";
 import type { Guide } from "@/lib/geometry";
 import { DEFAULT_BRUSHES, type Brush, type BrushSettings } from "@/lib/draw";
 import type { Rect } from "@/lib/imageFilters";
@@ -256,6 +256,41 @@ export interface EditorState {
   // ---- History helpers ----
   beginGesture: () => void;
   endGesture: () => void;
+  /** Batch 32: drop a gesture without recording it (the document goes back to where the gesture started). */
+  cancelGesture: () => void;
+  /** Batch 32: an image dropped on a frame fills it; the standalone image goes, the frame is selected. One step. */
+  dropImageIntoFrame: (imageId: string, frameId: string) => boolean;
+  /** Batch 32: "Delete image": the frame stays (shape, box, rotation, selection), empty. One step. */
+  clearFrameImage: (frameId: string) => boolean;
+  /** Batch 32: "Detach image": the picture becomes its own image over the frame, the frame empties. One step. */
+  detachFrameImage: (frameId: string) => string | null;
+  /** Batch 32 (Delete / Backspace): one filled, unlocked frame loses its picture first; otherwise the selection is deleted. */
+  deleteKey: () => "image" | "elements" | null;
+}
+
+/** The look an image carries into / out of a frame (filters, adjustments, flips, duotone, credit). */
+type Look = Pick<ImageFill, "adjust" | "filter" | "flipX" | "flipY" | "filterIntensity" | "duotone" | "credit">;
+const lookOf = (v: Look): Look => ({
+  adjust: { ...v.adjust },
+  filter: v.filter,
+  flipX: v.flipX,
+  flipY: v.flipY,
+  ...(v.filterIntensity !== undefined ? { filterIntensity: v.filterIntensity } : {}),
+  ...(v.duotone ? { duotone: structuredClone(v.duotone) } : {}),
+  ...(v.credit ? { credit: structuredClone(v.credit) } : {}),
+});
+
+/** A frame fill from an image element: whole source, centred cover fit (crop reset), same look. */
+export function fillFromImage(img: ImageElement): ImageFill {
+  const fill = createImageFill(img.src, img.naturalWidth ?? img.width, img.naturalHeight ?? img.height);
+  return { ...fill, ...lookOf(img) };
+}
+
+/** The standalone image a frame's picture becomes: the picture's aspect, frame-sized, offset 24 px, same look. */
+export function imageFromFill(frame: FrameElement & { image: ImageFill }): ImageElement {
+  const f = frame.image;
+  const img = createImage(f.src, f.naturalWidth, f.naturalHeight, frame.x + frame.width / 2 + 24, frame.y + frame.height / 2 + 24, frame.width / 0.6, frame.height / 0.6);
+  return { ...img, ...lookOf(f), name: "Detached image" };
 }
 
 const clampZoom = (z: number) => Math.min(4, Math.max(0.05, z));
@@ -710,6 +745,56 @@ export const useEditor = create<EditorState>()(
           if (gestureStartDoc) return;
           gestureStartDoc = get().doc;
           t.pause();
+        },
+        cancelGesture: () => {
+          const start = gestureStartDoc;
+          gestureStartDoc = null;
+          if (start && get().doc !== start) set({ doc: start }); // still paused: not recorded
+          useEditor.temporal.getState().resume();
+          set({ guides: [] });
+        },
+        dropImageIntoFrame: (imageId, frameId) => {
+          const page = activePage();
+          const img = page.elements.find((e): e is ImageElement => e.id === imageId && e.type === "image");
+          const frame = page.elements.find((e): e is FrameElement => e.id === frameId && e.type === "frame");
+          if (!img || !frame || img.locked || frame.locked) return false;
+          const image = fillFromImage(img);
+          mapPage(page.id, (p) => ({ ...p, elements: p.elements.filter((e) => e.id !== imageId).map((e) => (e.id === frameId ? ({ ...e, image } as EditorElement) : e)) }));
+          set({ selectedIds: [frameId], editingId: null, panId: null, crop: null });
+          return true;
+        },
+        clearFrameImage: (frameId) => {
+          const page = activePage();
+          const frame = page.elements.find((e): e is FrameElement => e.id === frameId && e.type === "frame");
+          if (!frame || frame.locked || !frame.image) return false;
+          mapPage(page.id, (p) => ({ ...p, elements: p.elements.map((e) => (e.id === frameId ? ({ ...e, image: undefined } as EditorElement) : e)) }));
+          set((s) => ({ panId: s.panId === frameId ? null : s.panId }));
+          return true;
+        },
+        detachFrameImage: (frameId) => {
+          const page = activePage();
+          const frame = page.elements.find((e): e is FrameElement & { image: ImageFill } => e.id === frameId && e.type === "frame" && !!e.image);
+          if (!frame || frame.locked) return null;
+          const img = imageFromFill(frame);
+          mapPage(page.id, (p) => {
+            const elements: EditorElement[] = [];
+            for (const e of p.elements) {
+              if (e.id !== frameId) elements.push(e);
+              else elements.push({ ...e, image: undefined } as EditorElement, img);
+            }
+            return { ...p, elements };
+          });
+          set((s) => ({ selectedIds: [img.id], editingId: null, panId: s.panId === frameId ? null : s.panId }));
+          return img.id;
+        },
+        deleteKey: () => {
+          const s = get();
+          if (!s.selectedIds.length) return null;
+          const page = activePage();
+          const one = s.selectedIds.length === 1 ? page.elements.find((e) => e.id === s.selectedIds[0]) : undefined;
+          if (one?.type === "frame" && one.image && !one.locked && s.clearFrameImage(one.id)) return "image";
+          s.deleteSelected();
+          return "elements";
         },
         endGesture: () => {
           const start = gestureStartDoc;

@@ -221,7 +221,7 @@ function TextView({ el: stored, interactive, editing }: { el: TextElement; inter
           contentEditable
           suppressContentEditableWarning
           data-text-editor={el.id}
-          className="easel-text"
+          className="easel-text select-text"
           style={{ ...textStyle(el), ...fx.text }}
           onKeyDown={(e) => {
             e.stopPropagation();
@@ -369,7 +369,7 @@ function ShapeTextLayer({ el, interactive, editing }: { el: ShapeElement; intera
       data-text-editor={el.id}
       data-shape-text-editor=""
       aria-label={line ? "Line label" : "Text in shape"}
-      className="easel-text"
+      className="easel-text select-text"
       style={style}
       onKeyDown={(e) => {
         e.stopPropagation();

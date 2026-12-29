@@ -18,7 +18,8 @@ interface AppState {
   view: AppView;
   homeMode: HomeMode;
   /** Open canvas context menu (client coordinates of the right-click). */
-  ctxMenu: { x: number; y: number } | null;
+  /** Batch 32: `kind: "page"` = the empty-canvas / pasteboard menu; otherwise the element menu. */
+  ctxMenu: { x: number; y: number; kind?: "page" } | null;
   toast: Toast | null;
   set: (patch: Partial<Omit<AppState, "set">>) => void;
 }

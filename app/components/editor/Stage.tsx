@@ -3,7 +3,7 @@
 import { isPixabayUrl, resolvePixabayUrls } from "@/lib/pixabay";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useActivePage, useEditor, getActivePage, getActivePageSize, useActivePageSize } from "@/store/editor";
+import { useActivePage, useEditor, getActivePage, getActivePageSize, useActivePageSize, fillFromImage } from "@/store/editor";
 import { openElementMenu } from "./ContextMenu";
 import { PageView } from "./PageView";
 import { SelectionOverlay } from "./SelectionOverlay";
@@ -18,7 +18,7 @@ import { CHART_TYPES } from "@/lib/chart";
 import { enterSlotPan, fillSlot, gridSlotAt, startCellEdit, tableCellAt } from "./dataActions";
 import { isImageSrcAllowed, sanitizeElements } from "@/lib/io";
 import { getMediaStore } from "@/lib/media";
-import { ElementAnimationSchema, MediaCreditSchema, ShapeElementSchema, type AnimationKindName, type ChartTypeName, type FrameMaskKind, type MediaCredit, type ShapeElement } from "@/lib/schema";
+import { ElementAnimationSchema, MediaCreditSchema, ShapeElementSchema, type AnimationKindName, type ChartTypeName, type FrameElement, type FrameMaskKind, type ImageFill, type MediaCredit, type ShapeElement } from "@/lib/schema";
 import { frameLayoutFor } from "@/lib/frames";
 import { chartPresetsPack, framePacks, gridLayoutsPack } from "@/lib/lazyPacks";
 import { panFocus } from "@/lib/imageFilters";
@@ -35,6 +35,22 @@ import { useImageTools } from "@/store/imageTools";
 const ImageToolOverlay = dynamic(() => import("./tools/ImageToolOverlay"), { ssr: false });
 
 export const DND_MIME = "application/x-easel-insert+json";
+/** Batch 32: an image dragged from a panel also travels as `{ src, name, width, height }`. */
+export const KANVAS_IMAGE_MIME = "application/x-kanvas-image";
+/** Batch 32: the panel item being dragged in this window (drag data can't be read during dragover). */
+export const panelDrag: { payload: InsertPayload | null } = { payload: null };
+
+/** Top-most visible, unlocked frame under a page point (Batch 32 drop target). */
+export function frameDropTarget(x: number, y: number): FrameElement | null {
+  const els = getActivePage().elements;
+  for (let i = els.length - 1; i >= 0; i--) {
+    const e = els[i];
+    if (e.type !== "frame" || e.locked || e.visible === false) continue;
+    const b = aabb(e);
+    if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY) return e;
+  }
+  return null;
+}
 
 export type InsertPayload =
   | { kind: "shape"; shape: ShapeElement["shape"]; props?: Partial<ShapeElement> }
@@ -250,6 +266,8 @@ export function Stage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const [marquee, setMarquee] = useState<AABB | null>(null);
+  /** Batch 32: the frame an image would drop into (purple ring + "Drop into frame"). */
+  const [dropFrameId, setDropFrameId] = useState<string | null>(null);
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
 
   const toPage = useCallback((clientX: number, clientY: number): [number, number] => {
@@ -375,6 +393,8 @@ export function Stage() {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest("[data-text-editor]") || target.closest("[data-handle]")) return;
+    // Batch 32: pressing / dragging on the canvas never leaves the browser's blue text highlight on other layers.
+    if (!target.closest("input,textarea,[contenteditable='true']")) window.getSelection()?.removeAllRanges();
     const store = useEditor.getState();
     const elNode = target.closest<HTMLElement>("[data-element-id]");
     const [sx, sy] = toPage(e.clientX, e.clientY);
@@ -478,6 +498,28 @@ export function Stage() {
     const extra = { x: rulerGuides.filter((g) => g.axis === "x").map((g) => g.pos), y: rulerGuides.filter((g) => g.axis === "y").map((g) => g.pos) };
     let started = false;
     const pointerId = e.pointerId;
+    // Batch 32: one image dragged over a frame previews inside it (history is paused during the gesture) and drops into it.
+    const dragImg = moving.length === 1 && moving[0].type === "image" ? moving[0] : null;
+    const imgNode = dragImg ? pageRef.current?.querySelector<HTMLElement>(`[data-element-id="${CSS.escape(dragImg.id)}"]`) : null;
+    let drop: { id: string; original: ImageFill | undefined } | null = null;
+    const setDrop = (fid: string | null) => {
+      if ((drop?.id ?? null) === fid) return;
+      const st = useEditor.getState();
+      if (drop) {
+        const restore = drop.original;
+        st.updateElements([drop.id], (cur) => (cur.type === "frame" ? { image: restore } : {}));
+      }
+      drop = null;
+      const fr = fid ? getActivePage().elements.find((x) => x.id === fid) : null;
+      const img = dragImg ? getActivePage().elements.find((x) => x.id === dragImg.id) : null;
+      if (fr?.type === "frame" && img?.type === "image") {
+        drop = { id: fr.id, original: fr.image };
+        const preview = fillFromImage(img);
+        st.updateElements([fr.id], (cur) => (cur.type === "frame" ? { image: preview } : {}));
+      }
+      if (imgNode) imgNode.style.opacity = drop ? "0.35" : "";
+      setDropFrameId(drop?.id ?? null);
+    };
 
     // Capture only once a drag starts: capturing on pointerdown would retarget
     // click/dblclick events to the page container.
@@ -508,13 +550,28 @@ export function Stage() {
         const s0 = starts.get(el.id)!;
         return { x: Math.round((s0.x + dx) * 100) / 100, y: Math.round((s0.y + dy) * 100) / 100 };
       });
+      if (dragImg) setDrop(frameDropTarget(px, py)?.id ?? null);
     };
     // Listen on window: before capture starts, the pointer may leave the page.
-    const up = () => {
+    const up = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
-      if (started) useEditor.getState().endGesture();
+      if (!started) return;
+      if (dragImg && drop && ev.type === "pointerup") {
+        // Drop into the frame: the gesture (move + preview) is discarded and the fill is ONE undo step
+        // (one Ctrl+Z brings back the standalone image where it was and the frame as it was).
+        const frameId = drop.id;
+        drop = null;
+        if (imgNode) imgNode.style.opacity = "";
+        setDropFrameId(null);
+        const st = useEditor.getState();
+        st.cancelGesture();
+        st.dropImageIntoFrame(dragImg.id, frameId);
+        return;
+      }
+      if (dragImg) setDrop(null);
+      useEditor.getState().endGesture();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -595,18 +652,40 @@ export function Stage() {
 
   // ---- Drag & drop: from side panel or from the OS ----
   function onDragOver(e: React.DragEvent) {
-    if (e.dataTransfer.types.includes(DND_MIME) || e.dataTransfer.types.includes("Files")) {
+    const types = e.dataTransfer.types;
+    if (types.includes(DND_MIME) || types.includes(KANVAS_IMAGE_MIME) || types.includes("Files")) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
+      // Batch 32: a picture (panel image, a multi-colour graphic, or files) over a frame lights the frame up.
+      const p = panelDrag.payload;
+      const picture = types.includes("Files") || types.includes(KANVAS_IMAGE_MIME) || p?.kind === "image" || (p?.kind === "svg" && p.recolor === false && !p.animation);
+      const [x, y] = toPage(e.clientX, e.clientY);
+      setDropFrameId(picture ? (frameDropTarget(x, y)?.id ?? null) : null);
     }
+  }
+  function onDragLeave(e: React.DragEvent) {
+    if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setDropFrameId(null);
   }
   async function onDrop(e: React.DragEvent) {
     e.preventDefault();
+    setDropFrameId(null);
     const [x, y] = toPage(e.clientX, e.clientY);
     const raw = e.dataTransfer.getData(DND_MIME);
     if (raw) {
       try {
         void insertPayloadAt(JSON.parse(raw) as InsertPayload, x, y, { drop: true });
+      } catch {
+        /* ignore malformed payload */
+      }
+      return;
+    }
+    const kimg = e.dataTransfer.getData(KANVAS_IMAGE_MIME);
+    if (kimg) {
+      try {
+        const v = JSON.parse(kimg) as { src?: unknown; name?: unknown; width?: unknown; height?: unknown };
+        const w = Number(v.width);
+        const h = Number(v.height);
+        if (typeof v.src === "string" && w > 0 && h > 0) void insertPayloadAt({ kind: "image", src: v.src, width: w, height: h, name: typeof v.name === "string" ? v.name : undefined }, x, y, { drop: true });
       } catch {
         /* ignore malformed payload */
       }
@@ -626,6 +705,8 @@ export function Stage() {
 
   const scaledW = size.width * zoom;
   const scaledH = size.height * zoom;
+  const dropFrame = dropFrameId ? page.elements.find((el) => el.id === dropFrameId) : undefined;
+  const dropBox = dropFrame ? aabb(dropFrame) : null;
 
   return (
     <div ref={wrapRef} className="relative flex min-h-0 flex-1 flex-col">
@@ -633,14 +714,17 @@ export function Stage() {
       <CopyStyleChip />
       <div
         ref={scrollRef}
-        className="relative min-h-0 flex-1 overflow-auto bg-neutral-200/70 [overflow-anchor:none]"
+        className="relative min-h-0 flex-1 select-none overflow-auto bg-neutral-200/70 [overflow-anchor:none] [&_[contenteditable=true]]:select-text [&_input]:select-text [&_textarea]:select-text"
         style={showRulers ? { marginLeft: RULER, marginTop: RULER } : undefined}
+        data-stage-scroll=""
         onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
         onDrop={onDrop}
         onContextMenu={openElementMenu}
         onPointerDown={(e) => {
           // Clicking the grey area outside the page clears the selection.
           if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.stageBackdrop) {
+            window.getSelection()?.removeAllRanges();
             useEditor.getState().cancelCopyStyle();
             useEditor.getState().select([]);
             (document.activeElement as HTMLElement | null)?.blur();
@@ -668,6 +752,15 @@ export function Stage() {
             {cropping && <CropOverlay zoom={zoom} />}
             {toolOverlay && !drawing && !cropping && <ImageToolOverlay zoom={zoom} />}
             {drawing && <DrawLayer zoom={zoom} width={size.width} height={size.height} toPage={toPage} />}
+            {dropBox && (
+              <div
+                data-frame-drop-target={dropFrameId ?? ""}
+                className="pointer-events-none absolute rounded-sm outline outline-[3px] outline-offset-2 outline-violet-600"
+                style={{ left: dropBox.minX * zoom, top: dropBox.minY * zoom, width: (dropBox.maxX - dropBox.minX) * zoom, height: (dropBox.maxY - dropBox.minY) * zoom }}
+              >
+                <span className="absolute left-1/2 top-1 -translate-x-1/2 whitespace-nowrap rounded-full bg-violet-600 px-2 py-0.5 text-xs font-medium text-white shadow">Drop into frame</span>
+              </div>
+            )}
             {marquee && (
               <div
                 className="pointer-events-none absolute border border-violet-500 bg-violet-500/10"

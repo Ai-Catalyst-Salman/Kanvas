@@ -26,7 +26,10 @@ export type CtxActionId =
   | "asBackground"
   | "applyColours"
   | "download"
-  | "info";
+  | "info"
+  // Batch 32: a filled frame's picture
+  | "detachImage"
+  | "deleteImage";
 
 export interface CtxItem {
   id: CtxActionId;
@@ -40,7 +43,7 @@ export interface CtxItem {
 }
 
 export interface CtxGroup {
-  id: "edit" | "layer" | "element" | "image" | "shape" | "graphic";
+  id: "edit" | "layer" | "element" | "image" | "shape" | "graphic" | "frame";
   label: string;
   items: CtxItem[];
 }
@@ -51,6 +54,8 @@ export function contextMenuModel(selection: EditorElement[], o: { canPaste: bool
   const shift = o.mac ? "⇧" : "Shift+";
   const allLocked = selection.length > 0 && selection.every((e) => e.locked);
   const single = selection.length === 1 ? selection[0] : null;
+  // Batch 32: a filled, unlocked frame offers Detach image / Delete image, and Delete removes the frame.
+  const filledFrame = single?.type === "frame" && !!single.image && !single.locked;
   const groups: CtxGroup[] = [
     {
       id: "edit",
@@ -60,7 +65,7 @@ export function contextMenuModel(selection: EditorElement[], o: { canPaste: bool
         { id: "copyStyle", label: "Copy style", shortcut: `${mod}${alt}C`, keys: "Control+Alt+C", disabled: !single },
         { id: "paste", label: "Paste", shortcut: `${mod}V`, keys: "Control+V", disabled: !o.canPaste },
         { id: "duplicate", label: "Duplicate", shortcut: `${mod}D`, keys: "Control+D" },
-        { id: "delete", label: "Delete", shortcut: "Delete", keys: "Delete", danger: true, disabled: allLocked },
+        { id: "delete", label: filledFrame ? "Delete frame" : "Delete", shortcut: filledFrame ? undefined : "Delete", keys: filledFrame ? undefined : "Delete", danger: true, disabled: allLocked },
       ],
     },
     {
@@ -99,6 +104,16 @@ export function contextMenuModel(selection: EditorElement[], o: { canPaste: bool
       ],
     });
   }
+  if (filledFrame) {
+    groups.push({
+      id: "frame",
+      label: "Frame",
+      items: [
+        { id: "detachImage", label: "Detach image" },
+        { id: "deleteImage", label: "Delete image", shortcut: "Delete", keys: "Delete", danger: true },
+      ],
+    });
+  }
   // Batch 6S: a single shape or line downloads exactly as drawn (fill, border, rounding, text, ends, line type).
   if (single?.type === "shape") {
     groups.push({ id: "shape", label: isLineLike(single.shape) ? "Line" : "Shape", items: [{ id: "download", label: "Download selection" }] });
@@ -113,15 +128,81 @@ export function contextMenuModel(selection: EditorElement[], o: { canPaste: bool
 /**
  * Place a menu of size w×h near the pointer: right/below by default, flipped
  * left/up when it would overflow, then clamped inside the viewport margin.
+ * Batch 32: `minTop` keeps it below the top bar (its bottom edge + margin): a
+ * menu never covers the purple navbar or leaves the screen.
  */
-export function placeMenu(x: number, y: number, w: number, h: number, vw: number, vh: number, margin = 8) {
+export function placeMenu(x: number, y: number, w: number, h: number, vw: number, vh: number, margin = 8, minTop = margin) {
   const flipX = x + w + margin > vw;
   const flipY = y + h + margin > vh;
   let left = flipX ? x - w : x;
   let top = flipY ? y - h : y;
+  const lo = Math.max(margin, minTop);
   left = Math.max(margin, Math.min(left, vw - w - margin));
-  top = Math.max(margin, Math.min(top, vh - h - margin));
+  top = Math.max(lo, Math.min(top, vh - h - margin));
   return { left: Math.round(left), top: Math.round(top), flipX, flipY };
+}
+
+// ---------------------------------------------------------------- Batch 32: page (empty canvas / pasteboard) menu
+
+export type PageCtxActionId = "paste" | "selectAll" | "addPage" | "duplicatePage" | "deletePage" | "pageColour" | "detachBg" | "toggleRulers";
+
+export interface PageCtxItem {
+  id: PageCtxActionId;
+  label: string;
+  shortcut?: string;
+  keys?: string;
+  disabled?: boolean;
+  danger?: boolean;
+  /** A toggle (menuitemcheckbox) and its state. */
+  checked?: boolean;
+}
+
+export interface PageCtxGroup {
+  id: "edit" | "pages" | "page";
+  label: string;
+  items: PageCtxItem[];
+}
+
+/** Right-click on the empty page or the grey pasteboard around it. */
+export function pageContextMenuModel(o: { canPaste: boolean; pageCount: number; hasBackgroundImage: boolean; rulers: boolean; mac?: boolean }): PageCtxGroup[] {
+  const mod = o.mac ? "⌘" : "Ctrl+";
+  const shift = o.mac ? "⇧" : "Shift+";
+  return [
+    {
+      id: "edit",
+      label: "Clipboard",
+      items: [
+        { id: "paste", label: "Paste", shortcut: `${mod}V`, keys: "Control+V", disabled: !o.canPaste },
+        { id: "selectAll", label: "Select all", shortcut: `${mod}A`, keys: "Control+A" },
+      ],
+    },
+    {
+      id: "pages",
+      label: "Pages",
+      items: [
+        { id: "addPage", label: "Add page" },
+        { id: "duplicatePage", label: "Duplicate page" },
+        { id: "deletePage", label: "Delete page", danger: true, disabled: o.pageCount <= 1 },
+      ],
+    },
+    {
+      id: "page",
+      label: "Page",
+      items: [
+        { id: "pageColour", label: "Page colour" },
+        ...(o.hasBackgroundImage ? [{ id: "detachBg" as const, label: "Detach background image" }] : []),
+        { id: "toggleRulers", label: "Show rulers & guides", shortcut: `${shift}R`, keys: "Shift+R", checked: o.rulers },
+      ],
+    },
+  ];
+}
+
+/** The page's background image (Set image as background): the bottom, locked image covering the page. */
+export function backgroundImageOf(page: Page, size: { width: number; height: number }): ImageElement | null {
+  const e = page.elements[0];
+  if (!e || e.type !== "image" || !e.locked) return null;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  return near(e.x, 0) && near(e.y, 0) && near(e.width, size.width) && near(e.height, size.height) && !e.rotation ? e : null;
 }
 
 /**

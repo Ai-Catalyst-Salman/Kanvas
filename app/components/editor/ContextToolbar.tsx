@@ -1,6 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlignCenter,
   AlignJustify,
@@ -42,6 +43,7 @@ import { ChartToolbar, GridToolbar, TableToolbar } from "./DataToolbars";
 import { AnimateButton, CommentButton, CopyStyleButton, ShadowsButton } from "./ProButtons";
 import { LayersButton } from "./panels/LayersPanel";
 import { toolbarInsets } from "@/lib/toolbarSafeArea";
+import { placeMenu } from "@/lib/contextMenu";
 
 function NumberField({ label, short, value, min, max, step = 1, onChange, suffix }: { label: string; short?: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; suffix?: string }) {
   return (
@@ -175,7 +177,7 @@ export function ContextToolbar() {
           {locked ? <Lock size={16} /> : <Unlock size={16} />}
         </IconButton>
         <IconButton label="Duplicate (Ctrl+D)" onClick={() => s().duplicateSelected()}><Copy size={16} /></IconButton>
-        <IconButton label="Delete (Del)" onClick={() => s().deleteSelected()}><Trash2 size={16} /></IconButton>
+        <DeleteButton el={first} />
         <CommentButton />
       </Shell>
     );
@@ -500,3 +502,95 @@ function TextControls({
 }
 
 /** Batch 4E-1: one swatch per palette colour of a multi-colour graphic (each pick = one undo step). */
+
+/**
+ * Batch 32: Trash. On a filled, unlocked frame it opens a small menu (Delete image keeps the empty frame, Delete
+ * frame removes it), clamped inside the viewport below the top bar; anything else is deleted at once as before.
+ */
+function DeleteButton({ el }: { el: EditorElement }) {
+  const [open, setOpen] = useState<DOMRect | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const filled = el.type === "frame" && !!el.image && !el.locked;
+  useLayoutEffect(() => {
+    const m = menuRef.current;
+    if (!open || !m) return;
+    const minTop = (document.querySelector("[data-kv-topbar]")?.getBoundingClientRect().bottom ?? 0) + 8;
+    const r = placeMenu(open.left, open.bottom + 4, m.offsetWidth, m.offsetHeight, window.innerWidth, window.innerHeight, 8, minTop);
+    Object.assign(m.style, { left: `${r.left}px`, top: `${r.top}px`, visibility: "visible" });
+    m.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(null);
+    const onDown = (e: PointerEvent) => !menuRef.current?.contains(e.target as Node) && !btnRef.current?.contains(e.target as Node) && close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+        btnRef.current?.focus();
+      }
+    };
+    const unsub = useEditor.subscribe((st, p) => st.selectedIds !== p.selectedIds && close());
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", close);
+    return () => {
+      unsub();
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+  if (!filled)
+    return (
+      <IconButton label="Delete (Del)" onClick={() => useEditor.getState().deleteSelected()}>
+        <Trash2 size={16} />
+      </IconButton>
+    );
+  const item = "flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm outline-none hover:bg-neutral-100 focus:bg-neutral-100";
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        aria-label="Delete (Del)"
+        title="Delete"
+        aria-haspopup="menu"
+        aria-expanded={!!open}
+        onClick={() => setOpen((o) => (o ? null : (btnRef.current?.getBoundingClientRect() ?? null)))}
+        className={cx("inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md", open ? "bg-violet-100 text-violet-700" : "text-neutral-700 hover:bg-neutral-100")}
+      >
+        <Trash2 size={16} />
+      </button>
+      {open &&
+        createPortal(
+          <div ref={menuRef} role="menu" aria-label="Delete options" data-frame-delete-menu="" style={{ position: "fixed", left: open.left, top: open.bottom + 4, visibility: "hidden" }} className="z-[75] w-52 rounded-xl border border-neutral-200 bg-white p-1.5 text-neutral-800 shadow-2xl">
+            <button
+              type="button"
+              role="menuitem"
+              className={item}
+              onClick={() => {
+                setOpen(null);
+                useEditor.getState().clearFrameImage(el.id);
+              }}
+            >
+              Delete image
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={cx(item, "text-red-700")}
+              onClick={() => {
+                setOpen(null);
+                useEditor.getState().deleteSelected();
+              }}
+            >
+              Delete frame
+            </button>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}

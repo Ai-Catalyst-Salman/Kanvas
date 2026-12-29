@@ -9,7 +9,7 @@ import { CLIPBOARD_TEXT_PREFIX } from "@/lib/io";
 import { renderElementToCanvas, renderSelectionToCanvas } from "@/lib/render";
 import { exportFilename } from "@/lib/security";
 import { downloadBlob } from "@/lib/export";
-import { applyPaletteToPage, contextMenuModel, extractPalette, imageAsBackground, imageSource, normalizeLink, placeMenu, type CtxActionId } from "@/lib/contextMenu";
+import { applyPaletteToPage, backgroundImageOf, contextMenuModel, extractPalette, imageAsBackground, imageSource, normalizeLink, pageContextMenuModel, placeMenu, type CtxActionId, type PageCtxActionId } from "@/lib/contextMenu";
 import { openCommentComposer } from "./ProButtons";
 import { cx } from "./ui";
 
@@ -18,20 +18,35 @@ import { cx } from "./ui";
  * is one store update (one undo step); UI-only actions add none.
  */
 
-/** Stage `onContextMenu`: element under the pointer → select it and open the menu; elsewhere keep the browser menu. */
+/** Typing targets keep the browser's own menu (spell check, paste as plain text…). */
+const NATIVE_MENU = "[data-text-editor],[data-cell-editor],input,textarea,select,[contenteditable='true'],[contenteditable='plaintext-only']";
+
+/**
+ * Stage `onContextMenu` (the page and the grey pasteboard around it). An element under the pointer → select it and
+ * open the element menu. Batch 32: anywhere else on the canvas the browser menu never opens: the Page menu does.
+ * Inputs, text areas and the text being edited keep the native menu.
+ */
 export function openElementMenu(e: React.MouseEvent) {
   const s = useEditor.getState();
   const t = e.target as HTMLElement;
-  // Typing in text / a table cell keeps the browser's own menu (spell check, paste as plain text…).
-  if (s.editingId || s.crop || s.drawing || s.presenting || t.closest("[data-text-editor],[data-cell-editor],input,textarea,[contenteditable='true']")) return;
+  if (t.closest(NATIVE_MENU)) return;
+  if (s.crop || s.drawing || s.presenting) return;
   const hit = document.elementsFromPoint(e.clientX, e.clientY).find((n) => (n as HTMLElement).dataset?.elementId) as HTMLElement | undefined;
   const id = hit?.dataset.elementId ?? t.closest<HTMLElement>("[data-element-id]")?.dataset.elementId;
-  if (!id || !getActivePage().elements.some((el) => el.id === id)) return;
   e.preventDefault();
+  e.stopPropagation();
   if (s.styleSource) s.cancelCopyStyle();
-  if (!s.selectedIds.includes(id)) s.select([id]);
-  useApp.getState().set({ ctxMenu: { x: e.clientX, y: e.clientY } });
+  if (s.editingId) (document.activeElement as HTMLElement | null)?.blur();
+  if (id && getActivePage().elements.some((el) => el.id === id)) {
+    if (!s.selectedIds.includes(id)) s.select([id]);
+    useApp.getState().set({ ctxMenu: { x: e.clientX, y: e.clientY } });
+    return;
+  }
+  useApp.getState().set({ ctxMenu: { x: e.clientX, y: e.clientY, kind: "page" } });
 }
+
+/** Lowest top a menu may have: below the editor's top bar (+ 8 px). */
+const menuMinTop = () => Math.max(8, Math.round((document.querySelector("[data-kv-topbar]")?.getBoundingClientRect().bottom ?? 0) + 8));
 
 const closeMenu = () => useApp.getState().set({ ctxMenu: null });
 
@@ -75,6 +90,12 @@ export async function runContextAction(id: CtxActionId, openDialog: (d: DialogKi
       return s.duplicateSelected();
     case "delete":
       return s.deleteSelected();
+    case "deleteImage":
+      if (one?.type === "frame") s.clearFrameImage(one.id);
+      return;
+    case "detachImage":
+      if (one?.type === "frame") s.detachFrameImage(one.id);
+      return;
     case "forward":
     case "backward":
     case "front":
@@ -131,36 +152,89 @@ export async function runContextAction(id: CtxActionId, openDialog: (d: DialogKi
   }
 }
 
+/** Batch 32: one Page-menu action (each canvas change is one store update: one undo step). Exported for tests. */
+export function runPageAction(id: PageCtxActionId) {
+  const s = useEditor.getState();
+  const page = getActivePage();
+  switch (id) {
+    case "paste":
+      return s.pasteElements();
+    case "selectAll":
+      return s.select(page.elements.filter((el) => el.visible !== false).map((el) => el.id));
+    case "addPage":
+      return s.addPage(page.id);
+    case "duplicatePage":
+      return s.duplicatePage(page.id);
+    case "deletePage":
+      if (s.doc.pages.length > 1) s.deletePage(page.id);
+      return;
+    case "pageColour":
+      s.select([]);
+      requestAnimationFrame(() => {
+        const b = document.querySelector<HTMLElement>('[aria-label="Page background"]');
+        b?.focus();
+        b?.click();
+      });
+      return;
+    case "detachBg": {
+      const bg = backgroundImageOf(page, getPageSize(s.doc, page));
+      if (!bg) return;
+      s.updateElements([bg.id], { locked: false, name: bg.name === "Background image" ? "Image" : bg.name });
+      s.select([bg.id]);
+      return;
+    }
+    case "toggleRulers":
+      return s.setView({ rulers: !s.view.rulers });
+  }
+}
+
 export function ElementContextMenu() {
   const at = useApp((s) => s.ctxMenu);
   const [dialog, setDialog] = useState<DialogKind>(null);
   return (
     <>
-      {at && <MenuSurface key={`${at.x},${at.y}`} x={at.x} y={at.y} onDialog={setDialog} />}
+      {at && (at.kind === "page" ? <PageMenu key={`p${at.x},${at.y}`} x={at.x} y={at.y} /> : <ElementMenu key={`${at.x},${at.y}`} x={at.x} y={at.y} onDialog={setDialog} />)}
       {dialog && <ElementDialog d={dialog} onClose={() => setDialog(null)} />}
     </>
   );
 }
 
-function MenuSurface({ x, y, onDialog }: { x: number; y: number; onDialog: (d: DialogKind) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
+const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+function ElementMenu({ x, y, onDialog }: { x: number; y: number; onDialog: (d: DialogKind) => void }) {
   const selectedIds = useEditor((s) => s.selectedIds);
   const canPaste = useEditor((s) => s.clipboard.length > 0);
   const doc = useEditor((s) => s.doc);
   const page = doc.pages.find((p) => p.id === useEditor.getState().activePageId);
   const sel = (page?.elements ?? []).filter((e) => selectedIds.includes(e.id));
-  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-  const groups = contextMenuModel(sel, { canPaste, mac });
+  if (!sel.length) return null;
+  return <MenuSurface x={x} y={y} label="Element actions" groups={contextMenuModel(sel, { canPaste, mac: isMac() })} onRun={(id) => void runContextAction(id as CtxActionId, onDialog)} closeOnEmptySelection />;
+}
 
-  // Measure, then flip / clamp into the viewport (style set directly: no extra render, no layout shift).
+function PageMenu({ x, y }: { x: number; y: number }) {
+  const canPaste = useEditor((s) => s.clipboard.length > 0);
+  const pageCount = useEditor((s) => s.doc.pages.length);
+  const rulers = useEditor((s) => s.view.rulers);
+  const doc = useEditor((s) => s.doc);
+  const page = doc.pages.find((p) => p.id === useEditor.getState().activePageId) ?? doc.pages[0];
+  const groups = pageContextMenuModel({ canPaste, pageCount, rulers, hasBackgroundImage: !!backgroundImageOf(page, getPageSize(doc, page)), mac: isMac() });
+  return <MenuSurface x={x} y={y} label="Page actions" groups={groups} onRun={(id) => runPageAction(id as PageCtxActionId)} page />;
+}
+
+type SurfaceItem = { id: string; label: string; shortcut?: string; keys?: string; disabled?: boolean; danger?: boolean; checked?: boolean };
+
+function MenuSurface({ x, y, label, groups, onRun, page, closeOnEmptySelection }: { x: number; y: number; label: string; groups: { id: string; label: string; items: SurfaceItem[] }[]; onRun: (id: string) => void; page?: boolean; closeOnEmptySelection?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Measure, then flip / clamp into the viewport below the top bar (style set directly: no extra render, no layout shift).
   useLayoutEffect(() => {
     const m = ref.current;
     if (!m) return;
-    const r = placeMenu(x, y, m.offsetWidth, m.offsetHeight, window.innerWidth, window.innerHeight);
+    const r = placeMenu(x, y, m.offsetWidth, m.offsetHeight, window.innerWidth, window.innerHeight, 8, menuMinTop());
     Object.assign(m.style, { left: `${r.left}px`, top: `${r.top}px`, visibility: "visible" });
     m.dataset.flipX = String(r.flipX);
     m.dataset.flipY = String(r.flipY);
-    m.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus({ preventScroll: true });
+    m.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')?.focus({ preventScroll: true });
   }, [x, y]);
 
   // Close: outside press, Escape, wheel / scroll / zoom / resize, page switch, empty selection.
@@ -178,7 +252,7 @@ function MenuSurface({ x, y, onDialog }: { x: number; y: number; onDialog: (d: D
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
-      const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? []);
+      const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ?? []);
       if (!items.length) return;
       const i = items.indexOf(document.activeElement as HTMLElement);
       const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
@@ -186,7 +260,7 @@ function MenuSurface({ x, y, onDialog }: { x: number; y: number; onDialog: (d: D
     };
     const onScroll = (e: Event) => !inside(e.target) && closeMenu();
     const unsub = useEditor.subscribe((s, p) => {
-      if (s.zoom !== p.zoom || s.activePageId !== p.activePageId || s.presenting || (!s.selectedIds.length && p.selectedIds.length)) closeMenu();
+      if (s.zoom !== p.zoom || s.activePageId !== p.activePageId || s.presenting || (closeOnEmptySelection && !s.selectedIds.length && p.selectedIds.length)) closeMenu();
     });
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("keydown", onKey, true);
@@ -203,15 +277,15 @@ function MenuSurface({ x, y, onDialog }: { x: number; y: number; onDialog: (d: D
       window.removeEventListener("resize", closeMenu);
       window.removeEventListener("blur", closeMenu);
     };
-  }, []);
+  }, [closeOnEmptySelection]);
 
-  if (!sel.length) return null;
   return (
     <div
       ref={ref}
       role="menu"
-      aria-label="Element actions"
+      aria-label={label}
       data-context-menu
+      data-page-menu={page ? "" : undefined}
       onContextMenu={(e) => e.preventDefault()}
       style={{ position: "fixed", left: x, top: y, visibility: "hidden" }}
       className="z-[75] w-64 rounded-xl border border-neutral-200 bg-white py-1.5 text-sm text-neutral-800 shadow-2xl"
@@ -221,7 +295,8 @@ function MenuSurface({ x, y, onDialog }: { x: number; y: number; onDialog: (d: D
           {g.items.map((it) => (
             <div
               key={it.id}
-              role="menuitem"
+              role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={it.checked === undefined ? undefined : it.checked}
               aria-label={it.label}
               tabIndex={-1}
               aria-disabled={it.disabled || undefined}
@@ -230,13 +305,13 @@ function MenuSurface({ x, y, onDialog }: { x: number; y: number; onDialog: (d: D
               onClick={() => {
                 if (it.disabled) return;
                 closeMenu();
-                void runContextAction(it.id, onDialog);
+                onRun(it.id);
               }}
               onKeyDown={(e) => {
                 if ((e.key === "Enter" || e.key === " ") && !it.disabled) {
                   e.preventDefault();
                   closeMenu();
-                  void runContextAction(it.id, onDialog);
+                  onRun(it.id);
                 }
               }}
               className={cx(
@@ -245,7 +320,10 @@ function MenuSurface({ x, y, onDialog }: { x: number; y: number; onDialog: (d: D
                 it.danger && !it.disabled && "text-red-700",
               )}
             >
-              <span className="truncate">{it.label}</span>
+              <span className="truncate">
+                {it.checked !== undefined && <span aria-hidden className="mr-1.5 inline-block w-3 text-violet-700">{it.checked ? "✓" : ""}</span>}
+                {it.label}
+              </span>
               {it.shortcut && <kbd className="shrink-0 font-sans text-xs text-neutral-400">{it.shortcut}</kbd>}
             </div>
           ))}

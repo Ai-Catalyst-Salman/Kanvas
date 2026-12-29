@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { ChevronRight, Cloud, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
@@ -26,6 +27,9 @@ import { SharedWithMeList, TypePill, useSharedDesigns } from "../../home/SharedW
  */
 
 type Crumb = { id: string; name: string };
+
+/** Batch 32: Projects › Kahani Team (lazy): the shared company `Kanvas` folders and designs. */
+const TeamProjects = dynamic(() => import("../drive/TeamDrive").then((m) => m.TeamProjects), { ssr: false, loading: () => <p className="h-14 text-sm text-neutral-500">Loading Kahani Team…</p> });
 
 function SignedOut() {
   const status = useDrive((s) => s.status);
@@ -121,13 +125,13 @@ export function ProjectsPanel() {
   const rootId = useDrive((s) => s.rootId);
   const openId = useDrive((s) => s.fileId);
   const [path, setPath] = useState<Crumb[]>([]);
-  const [view, setView] = useState<"designs" | "shared" | "trash">("designs");
+  const [view, setView] = useState<"designs" | "shared" | "team" | "trash">("designs");
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // A path from another session / account (different root) falls back to the root.
   const crumbs = rootId ? (path[0]?.id === rootId ? path : [{ id: rootId, name: ROOT_FOLDER_NAME }]) : [];
   const folderId = crumbs.at(-1)?.id ?? null;
-  const { listing, trash, error, loading, reload } = useListing(status === "signedIn" && view !== "shared" ? folderId : null, view === "trash");
+  const { listing, trash, error, loading, reload } = useListing(status === "signedIn" && view !== "shared" && view !== "team" ? folderId : null, view === "trash");
   const shared = useSharedDesigns(status === "signedIn" && view === "shared");
 
   if (status !== "signedIn") return <SignedOut />;
@@ -145,14 +149,18 @@ export function ProjectsPanel() {
 
   return (
     <div className="space-y-3" data-projects-folder={folderId ?? ""}>
-      <div role="tablist" aria-label="Projects view" className="grid h-9 grid-cols-3 gap-1 rounded-lg bg-neutral-100 p-1">
-        {(["designs", "shared", "trash"] as const).map((v) => (
+      <div role="tablist" aria-label="Projects view" className="grid h-9 grid-cols-4 gap-1 rounded-lg bg-neutral-100 p-1">
+        {(["designs", "shared", "team", "trash"] as const).map((v) => (
           <button key={v} role="tab" type="button" aria-selected={view === v} onClick={() => setView(v)} className={cx("truncate rounded-md px-1 text-sm font-medium", view === v ? "bg-white shadow-sm" : "text-neutral-600 hover:text-neutral-900")}>
             {v === "designs" ? (
               "Designs"
             ) : v === "shared" ? (
               <span>
                 Shared<span className="sr-only"> with me</span>
+              </span>
+            ) : v === "team" ? (
+              <span title="Kahani Team (Kanvas)">
+                <span className="sr-only">Kahani </span>Team
               </span>
             ) : (
               "Trash"
@@ -161,6 +169,7 @@ export function ProjectsPanel() {
         ))}
       </div>
       {view === "shared" && <SharedWithMeList state={shared} layout="rows" />}
+      {view === "team" && <TeamProjects />}
 
       {view === "designs" && (
         <>
@@ -185,12 +194,12 @@ export function ProjectsPanel() {
         </>
       )}
 
-      {view !== "shared" && (
+      {view !== "shared" && view !== "team" && (
       <p role="alert" className="min-h-4 text-xs text-red-600">
         {actionError ?? error}
       </p>
       )}
-      {view === "shared" ? null : loading && !listing && !trash ? (
+      {view === "shared" || view === "team" ? null : loading && !listing && !trash ? (
         <p className="flex h-14 items-center gap-2 text-sm text-neutral-500">
           <Loader2 size={16} className="animate-spin" /> Loading…
         </p>
@@ -286,7 +295,7 @@ export function ProjectsPanel() {
           </ul>
         )
       ) : null}
-      {view !== "shared" && !loading && error && (
+      {view !== "shared" && view !== "team" && !loading && error && (
         <button type="button" onClick={reload} className="text-xs font-medium text-violet-700 hover:underline">
           Try again
         </button>

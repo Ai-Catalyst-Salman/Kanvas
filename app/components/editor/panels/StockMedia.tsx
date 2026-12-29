@@ -6,7 +6,7 @@ import { useEditor } from "@/store/editor";
 import { sanitizeSvg } from "@/lib/sanitize";
 import { svgPalette } from "@/lib/svgPalette";
 import { clearStockCooldown, creditLine, fetchIconSvg, isAbortError, resolveStockPhoto, searchIcons, searchPhotos, snapshotImage, supersededReason, tileSources, type StockIcon, type StockPhoto, type StockStatus } from "@/lib/stock";
-import { DND_MIME, type InsertPayload } from "../Stage";
+import { DND_MIME, panelDrag, type InsertPayload } from "../Stage";
 import { SectionTitle } from "../ui";
 import { STOCK_DEBOUNCE_MS } from "@/lib/elementsSearch";
 import { insertAtCenter, placeMedia } from "./insert";
@@ -154,7 +154,9 @@ function PhotoTile({ photo, onError }: { photo: StockPhoto; onError: (msg: strin
           const payload: InsertPayload = { kind: "image", ...src, name: label, credit: photo.credit };
           e.dataTransfer.setData(DND_MIME, JSON.stringify(payload));
           e.dataTransfer.effectAllowed = "copy";
+          panelDrag.payload = payload; // Batch 32: lights up the frame it is dragged over
         }}
+        onDragEnd={() => (panelDrag.payload = null)}
         onClick={() => void use()}
         className="relative block w-full overflow-hidden rounded-md bg-neutral-100 hover:ring-2 hover:ring-violet-500"
         style={{ aspectRatio: `${Math.max(0.5, Math.min(2, photo.width / photo.height))}` }}

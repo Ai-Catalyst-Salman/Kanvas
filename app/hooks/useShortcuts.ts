@@ -201,7 +201,9 @@ export function useShortcuts() {
         case "Backspace":
           if (s.selectedIds.length) {
             e.preventDefault();
-            s.deleteSelected();
+            // Batch 32 (Canva): on one filled, unlocked frame the first press clears only its picture (the empty frame
+            // stays selected); the next press deletes the frame itself. Each is one undo step.
+            s.deleteKey();
           }
           break;
         case "ArrowUp":

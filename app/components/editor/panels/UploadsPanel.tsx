@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import dynamic from "next/dynamic";
 import { ImagePlus } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
@@ -54,7 +55,43 @@ function DriveMediaTile({ f, local, onError }: { f: DriveFile; local?: MediaAsse
   );
 }
 
+/** Batch 32: Uploads › Kahani Team (lazy) — the universal company `Kanvas/Uploads` every teammate sees. */
+const TeamUploads = dynamic(() => import("../drive/TeamDrive").then((m) => m.TeamUploads), { ssr: false, loading: () => <p className="h-14 text-sm text-neutral-500">Loading Kahani Team…</p> });
+const TAB_KEY = "kanvas.uploads.tab";
+type UploadsTab = "team" | "mine";
+const readTab = (): UploadsTab => {
+  try {
+    return localStorage.getItem(TAB_KEY) === "mine" ? "mine" : "team";
+  } catch {
+    return "team";
+  }
+};
+
 export function UploadsPanel() {
+  const [tab, setTabState] = useState<UploadsTab>(readTab);
+  const setTab = (t: UploadsTab) => {
+    setTabState(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      /* private mode: the choice lasts this session */
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <div role="tablist" aria-label="Uploads library" className="grid h-9 grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1">
+        {(["team", "mine"] as const).map((t) => (
+          <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)} className={tab === t ? "rounded-md bg-white text-sm font-medium shadow-sm" : "rounded-md text-sm font-medium text-neutral-600 hover:text-neutral-900"}>
+            {t === "team" ? "Kahani Team" : "My Drive"}
+          </button>
+        ))}
+      </div>
+      {tab === "team" ? <TeamUploads onUseMyDrive={() => setTab("mine")} /> : <MyUploads />}
+    </div>
+  );
+}
+
+function MyUploads() {
   const allUploads = useEditor((s) => s.uploads);
   const status = useDrive((s) => s.status);
   const media = useDrive((s) => s.media);

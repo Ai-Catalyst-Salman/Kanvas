@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   ChevronLeft,
   ChevronRight,
@@ -71,6 +72,9 @@ const TILE_TINT: Record<string, string> = {
   logo: "bg-amber-100 text-amber-700",
   "youtube-thumbnail": "bg-red-100 text-red-600",
 };
+
+/** Batch 32: Home › Kahani Team (lazy): the shared company `Kanvas` folders and designs. */
+const TeamProjects = dynamic(() => import("../editor/drive/TeamDrive").then((m) => m.TeamProjects), { ssr: false, loading: () => <p className="h-14 text-sm text-neutral-500">Loading Kahani Team…</p> });
 
 // ---------------------------------------------------------------- data: recent Drive designs
 
@@ -289,7 +293,7 @@ export function HomeDashboard() {
 
   const recent = useRecentDesigns(status === "signedIn");
   // Batch 25: My designs | Shared with me (signed in only).
-  const [designsTab, setDesignsTab] = useState<"mine" | "shared">("mine");
+  const [designsTab, setDesignsTab] = useState<"mine" | "shared" | "team">("mine");
   const shared = useSharedDesigns(status === "signedIn");
   const showShared = status === "signedIn" && designsTab === "shared";
   const sharedCount = shared.items?.length ?? 0;
@@ -468,7 +472,7 @@ export function HomeDashboard() {
               </div>
               {status === "signedIn" && (
                 <div role="tablist" aria-label="Your designs" className="mb-3 inline-flex max-w-full rounded-full bg-neutral-100 p-1 text-sm font-medium">
-                  {(["mine", "shared"] as const).map((t) => (
+                  {(["mine", "shared", "team"] as const).map((t) => (
                     <button
                       key={t}
                       type="button"
@@ -480,10 +484,12 @@ export function HomeDashboard() {
                     >
                       {t === "mine" ? (
                         "My designs"
-                      ) : (
+                      ) : t === "shared" ? (
                         <span>
                           Shared<span className="max-sm:sr-only"> with me</span>
                         </span>
+                      ) : (
+                        "Kahani Team"
                       )}
                       {t === "shared" && sharedCount > 0 && (
                         <span data-shared-count={sharedCount} className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-violet-600 px-1.5 text-[11px] text-white">
@@ -494,7 +500,9 @@ export function HomeDashboard() {
                   ))}
                 </div>
               )}
-              {showShared ? (
+              {status === "signedIn" && designsTab === "team" ? (
+                <TeamProjects layout="grid" onOpened={() => goEditor()} />
+              ) : showShared ? (
                 <SharedWithMeList state={shared} layout="grid" />
               ) : (
               <>

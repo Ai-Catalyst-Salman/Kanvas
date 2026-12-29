@@ -3,7 +3,7 @@ import type { MediaAsset } from "@/lib/media";
 import { fillFrame } from "../imageActions";
 import { fillSlot } from "../dataActions";
 import { stageApi } from "../stageApi";
-import { insertPayloadAt, DND_MIME, type InsertPayload } from "../Stage";
+import { insertPayloadAt, DND_MIME, KANVAS_IMAGE_MIME, panelDrag, type InsertPayload } from "../Stage";
 
 /** Insert at the visible centre of the page (click-to-add). */
 export function insertAtCenter(payload: InsertPayload, recent?: { key: string; label: string }) {
@@ -19,8 +19,14 @@ export function dragProps(payload: InsertPayload, recent?: { key: string; label:
     draggable: true,
     onDragStart: (e: React.DragEvent) => {
       e.dataTransfer.setData(DND_MIME, JSON.stringify(payload));
+      // Batch 32: images also carry the plain image payload (Uploads › Kahani Team / My Drive, Photos).
+      if (payload.kind === "image") e.dataTransfer.setData(KANVAS_IMAGE_MIME, JSON.stringify({ src: payload.src, name: payload.name, width: payload.width, height: payload.height }));
       e.dataTransfer.effectAllowed = "copy";
+      panelDrag.payload = payload;
       if (recent) useEditor.getState().pushRecent({ ...recent, payload });
+    },
+    onDragEnd: () => {
+      panelDrag.payload = null;
     },
   };
 }

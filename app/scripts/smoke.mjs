@@ -26,8 +26,12 @@ const browser = await chromium.launch({ channel: "chrome", headless: true });
 // "not configured" (runtime config replaces build-time values); the Batch 5 section opts in with the fake ids.
 {
   const newContext = browser.newContext.bind(browser);
-  browser.newContext = async (opts) => {
-    const ctx = await newContext(opts);
+  browser.newContext = async (opts = {}) => {
+    // Batch 32: Uploads opens on the shared "Kahani Team" library by default; the pre-B32 sections test the personal
+    // "My Drive" uploads, so their contexts keep that tab (a remembered choice); B32 contexts pass teamTab: true.
+    const { teamTab = false, ...rest } = opts;
+    const ctx = await newContext(rest);
+    if (!teamTab) await ctx.addInitScript(() => localStorage.getItem("kanvas.uploads.tab") || localStorage.setItem("kanvas.uploads.tab", "mine"));
     await ctx.addInitScript(() => {
       window.__EASEL_GOOGLE__ ??= {};
       // Batch 0: every unhandled promise rejection is recorded (and must stay at zero).
@@ -3514,14 +3518,18 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await pressUndo();
   check("M6 … and is one undo step", (await doc()).pages[0].elements.at(-1).id === imgId);
 
-  // M7. Right-click away from elements keeps the browser's own menu.
+  // M7. Batch 32 (requirement change): right-click away from elements no longer shows Chrome's menu; it opens the
+  // Kanvas Page menu instead (no element menu). Text fields keep the native menu (B32-5).
   const prevented = await page.evaluate(() => {
     const stage = document.querySelector("main .overflow-auto");
     const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: stage.getBoundingClientRect().left + 3, clientY: stage.getBoundingClientRect().top + 3 });
     stage.dispatchEvent(ev);
     return ev.defaultPrevented;
   });
-  check("M7 right-click on empty canvas: no element menu, native menu kept", !prevented && (await menu().count()) === 0);
+  const pageMenuM7 = page.locator("[data-page-menu]");
+  check("M7 right-click on empty canvas: no element menu; the native menu is replaced by the Kanvas Page menu (B32)", prevented && (await menu().count()) === 0 && (await pageMenuM7.count()) === 1);
+  await page.keyboard.press("Escape");
+  await pageMenuM7.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
   // ================= Batch 6A: Elements shell, Browse categories, search / filters, starred, drill-downs =================
   await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
@@ -8299,6 +8307,317 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const h31 = await p.evaluate(() => ({ csp: window.__csp31, unhandled: window.__unhandled31 }));
   check("B31-5 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 31 flows", err31.length === 0 && h31.csp.length === 0 && h31.unhandled.length === 0, JSON.stringify({ err: err31.slice(0, 3), ...h31 }));
   await ctx.close();
+}
+
+// ================= Batch 32: shared Kahani Team library (Kanvas), Canva frames, no text highlight, frame delete, Page menu =================
+{
+  const TEAM_DIR = process.env.KANVAS_TEAM_DRIVE_LOCAL_DIR;
+  check("B32-0 harness: team library on the local test driver + server-side fake Google", !!TEAM_DIR && !!process.env.KANVAS_FAKE_SHARE_FIXTURES, "start with KANVAS_TEAM_DRIVE_LOCAL_DIR and the fake-share preload");
+  const TOK_A = `${FAKE_TOKEN}-a32`;
+  const TOK_B = `${FAKE_TOKEN}-b32`;
+  const A32 = { displayName: "Salman", emailAddress: "salman@kahanievents.in" };
+  const B32 = { displayName: "Designer", emailAddress: "designer@kahanievents.in" };
+  const who = (u) => ({ email: u.emailAddress, email_verified: true, hd: "kahanievents.in", name: u.displayName });
+  shareFx({ __userinfo_by_token__: { [TOK_A]: who(A32), [TOK_B]: who(B32) } });
+  const folder32 = `B32 Sharma Wedding ${Date.now().toString(36).slice(-5)}`;
+  const err32 = [];
+  const ctx32 = async (user, token, viewport = { width: 1440, height: 900 }) => {
+    const drive = createFakeDrive({ user, tokens: [token] });
+    const c = await browser.newContext({ viewport, teamTab: true });
+    await c.route((u) => u.hostname !== "127.0.0.1" && u.hostname !== "localhost", (route) => {
+      const url = route.request().url();
+      if (/openverse|iconify/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: /openverse/.test(url) ? '{"result_count":0,"page_count":0,"results":[]}' : "{}" });
+      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" });
+    });
+    await c.route((u) => u.pathname.startsWith("/api/stock/"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: '{"total":0,"totalHits":0,"hits":[]}' }));
+    await routeFakeGoogle(c, () => drive);
+    await configureFakeGoogle(c);
+    await c.addInitScript((t) => {
+      window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [], requests: 0 }, { token: t });
+      window.__csp32 = [];
+      document.addEventListener("securitypolicyviolation", (e) => window.__csp32.push(`${e.violatedDirective} ${e.blockedURI}`));
+    }, token);
+    const p = await c.newPage();
+    p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err32.push(m.text().slice(0, 200)));
+    p.on("pageerror", (e) => err32.push(String(e).slice(0, 200)));
+    return { c, p };
+  };
+  /** A viewport point on the grey pasteboard that no element, drawer or overlay covers (scanned in from the corners). */
+  const emptyPoint32 = (p) =>
+    p.evaluate(() => {
+      const el = document.querySelector("[data-stage-scroll]");
+      const sc = el.getBoundingClientRect();
+      const ok = (x, y) => {
+        const t = document.elementFromPoint(x, y);
+        return !!t && (t === el || (el.contains(t) && !!t.dataset.stageBackdrop));
+      };
+      for (let k = 24; k < 260; k += 6)
+        for (const [x, y] of [[sc.right - k, sc.bottom - k], [sc.left + k, sc.bottom - k], [sc.right - k, sc.top + k], [sc.left + k, sc.top + k]]) if (ok(x, y)) return [x, y];
+      return null;
+    });
+  /** Click the grey pasteboard (stage backdrop): nothing selected. */
+  const deselect32 = async (p) => {
+    const [x, y] = await emptyPoint32(p);
+    await p.mouse.click(x, y);
+    await p.waitForTimeout(100);
+  };
+  const wait32 = async (p, fn, ms = 20000) => {
+    const t = Date.now();
+    while (Date.now() - t < ms) {
+      if (await fn().catch(() => false)) return true;
+      await p.waitForTimeout(120);
+    }
+    return false;
+  };
+  const tab32 = async (p, name) => {
+    const t = p.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name, exact: true });
+    if ((await t.getAttribute("aria-selected")) !== "true") await t.click();
+  };
+  const title32 = (p) => p.getByLabel("Design title").inputValue();
+  const pages32 = async (p) => {
+    await p.waitForTimeout(300);
+    return p.evaluate(() => [...document.querySelectorAll('ol[aria-label="Pages"] button[aria-label]')].filter((b) => /^Page \d+(: .*)?$/.test(b.getAttribute("aria-label"))).length);
+  };
+  const api32 = (p, method, path, token) => p.evaluate(async ([m, u, t]) => {
+    const r = await fetch(u, { method: m, credentials: "omit", headers: t ? { authorization: `Bearer ${t}` } : {} });
+    return { status: r.status, cc: r.headers.get("cache-control"), body: (await r.text()).slice(0, 300) };
+  }, [method, path, token]);
+
+  // ---- User A uploads to Kahani Team, makes a team folder and saves a design into it.
+  const A = await ctx32(A32, TOK_A);
+  await gotoSignedIn(A.p, `${BASE}/?view=editor`);
+  await A.p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 20000 });
+  await tab32(A.p, "Uploads");
+  const libTabs = A.p.getByRole("tablist", { name: "Uploads library" });
+  const teamTabSel = await libTabs.getByRole("tab", { name: "Kahani Team" }).getAttribute("aria-selected");
+  const venue32 = `b32-venue-${folder32.slice(-5)}.png`;
+  const png32 = join(OUT, venue32);
+  writeFileSync(png32, makePng(320, 200, [200, 60, 90]));
+  await A.p.getByLabel("Upload images to Kahani Team").setInputFiles(png32);
+  const tileA = A.p.locator("[data-team-upload]").filter({ has: A.p.getByRole("button", { name: `Add ${venue32} from Kahani Team` }) });
+  await tileA.first().waitFor({ timeout: 20000 });
+  const uploadId = await tileA.first().getAttribute("data-team-upload");
+  const aCanDelete = await A.p.getByRole("button", { name: `Delete ${venue32} from Kahani Team` }).count();
+  await tab32(A.p, "Projects");
+  await A.p.getByRole("tablist", { name: "Projects view" }).getByRole("tab", { name: "Kahani Team" }).click();
+  await A.p.locator("[data-team-projects]").waitFor({ timeout: 15000 });
+  await A.p.getByRole("button", { name: "New folder", exact: true }).click();
+  await A.p.getByLabel("New team folder name").fill(folder32);
+  await A.p.getByRole("button", { name: "Create", exact: true }).click();
+  await A.p.getByRole("button", { name: `Open team folder ${folder32}` }).click();
+  await A.p.getByRole("navigation", { name: "Team folder path" }).getByText(folder32, { exact: true }).waitFor({ timeout: 15000 });
+  const titleA = `B32 Mandap moodboard ${folder32.slice(-5)}`;
+  await A.p.getByLabel("Design title").fill(titleA);
+  await A.p.keyboard.press("Enter");
+  await A.p.getByRole("button", { name: "Save to Kahani Team" }).click();
+  await A.p.getByRole("button", { name: `Open team design ${titleA}` }).waitFor({ timeout: 15000 });
+  check("B32-1a User A: Uploads opens on Kahani Team; the PNG upload, a team folder and a saved design land in Kanvas", teamTabSel === "true" && !!uploadId && aCanDelete === 1, JSON.stringify({ teamTabSel, uploadId, aCanDelete, titleA }));
+
+  // ---- User B (another teammate, another browser) sees all of it; can't delete A's items.
+  const B = await ctx32(B32, TOK_B);
+  await gotoSignedIn(B.p, `${BASE}/`);
+  await B.p.getByRole("tab", { name: "Kahani Team" }).first().click();
+  const homeFolder = await B.p.getByRole("button", { name: `Open team folder ${folder32}` }).waitFor({ timeout: 15000 }).then(() => true, () => false);
+  await B.p.goto(`${BASE}/?view=editor`);
+  await B.p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 20000 });
+  await tab32(B.p, "Uploads");
+  const tileB = B.p.locator(`[data-team-upload="${uploadId}"]`);
+  await tileB.waitFor({ timeout: 20000 });
+  const thumbOk = await wait32(B.p, () => tileB.locator("img").evaluate((i) => i.complete && i.naturalWidth === 320));
+  const thumbSrc = await tileB.locator("img").getAttribute("src");
+  const bDeleteBtn = await B.p.getByRole("button", { name: `Delete ${venue32} from Kahani Team` }).count();
+  const uploader = await tileB.locator("[data-uploader]").textContent();
+  const delB = await api32(B.p, "DELETE", `/api/team-drive/item/${uploadId}`, TOK_B);
+  const anon = await api32(B.p, "GET", `/api/team-drive/file/${uploadId}`, null);
+  const anonList = await api32(B.p, "GET", "/api/team-drive/uploads", null);
+  const qsTok = await api32(B.p, "GET", `/api/team-drive/uploads?access_token=${TOK_B}`, null);
+  const cross = await B.p.request.get(`${BASE}/api/team-drive/uploads`, { headers: { authorization: `Bearer ${TOK_B}`, "sec-fetch-site": "cross-site" } });
+  const idor = await api32(B.p, "GET", "/api/team-drive/file/..%2F..%2Fetc%2Fpasswd", TOK_B);
+  const leak = [delB, anon, anonList, qsTok, idor].map((r) => r.body).join(" ");
+  check("B32-1b User B sees A's upload (by Salman, real bytes through the same-origin cookie proxy) and A's folder on Home", homeFolder && thumbOk && thumbSrc === `/api/team-drive/file/${uploadId}` && /Salman/.test(uploader ?? ""), JSON.stringify({ homeFolder, thumbOk, thumbSrc, uploader }));
+  check(
+    "B32-1c API: B can't delete A's upload (403 FORBIDDEN), anonymous 401, ?access_token= ignored, cross-site 403, ../ 400/404, no-store, no leaked tokens",
+    bDeleteBtn === 0 && delB.status === 403 && /FORBIDDEN/.test(delB.body) && anon.status === 401 && anonList.status === 401 && qsTok.status === 401 && cross.status() === 403 && [400, 404].includes(idor.status) && delB.cc === "private, no-store" && !/fake-access-token|eyJ|PRIVATE KEY|at \w+ \(/.test(leak),
+    JSON.stringify({ bDeleteBtn, delB, anon: anon.status, anonList: anonList.status, qsTok: qsTok.status, cross: cross.status(), idor: idor.status }),
+  );
+  await tab32(B.p, "Projects");
+  await B.p.getByRole("tablist", { name: "Projects view" }).getByRole("tab", { name: "Kahani Team" }).click();
+  await B.p.getByRole("button", { name: `Open team folder ${folder32}` }).click();
+  await B.p.getByRole("button", { name: `Open team design ${titleA}` }).click();
+  const openedB = await wait32(B.p, async () => (await title32(B.p)) === titleA);
+  const bDelDesign = await B.p.getByRole("button", { name: `Delete team design ${titleA}` }).count();
+  check("B32-1d B opens A's team design from Kanvas (read-only for B: no delete)", openedB && bDelDesign === 0, JSON.stringify({ openedB, bDelDesign }));
+  await A.c.close();
+
+  // ---- B32-2 Canva frames: click-fill, panel drag-fill, canvas image drag into a frame (ring + preview, 1 undo step).
+  const p = B.p;
+  const elsB = () => p.locator("#canvas [data-element-id]");
+  await p.getByRole("button", { name: "Add page" }).waitFor();
+  await p.keyboard.press("Escape");
+  await tab32(p, "Elements");
+  await p.getByRole("region", { name: "Browse categories" }).getByRole("button", { name: "Frames", exact: true }).click();
+  await p.getByRole("tabpanel", { name: "Elements" }).getByRole("button", { name: "Add Circle frame to the canvas", exact: true }).first().click();
+  const frameId = await elsB().last().getAttribute("data-element-id");
+  const frame = p.locator(`[data-element-id="${frameId}"]`);
+  const n0 = await elsB().count();
+  await tab32(p, "Uploads");
+  await tileB.getByRole("button").first().click();
+  const clickFill = await wait32(p, async () => (await frame.locator('[data-frame="filled"]').count()) === 1);
+  const n1 = await elsB().count();
+  await p.keyboard.press("Control+z");
+  const clickUndo = await wait32(p, async () => (await frame.locator('[data-frame="empty"]').count()) === 1);
+  // drag the team tile from the panel onto the frame
+  await tileB.getByRole("button").first().hover();
+  await wait32(p, async () => (await tileB.getByRole("button").first().getAttribute("draggable")) === "true");
+  await tileB.getByRole("button").first().dragTo(frame, { force: true });
+  const dragFill = await wait32(p, async () => (await frame.locator('[data-frame="filled"]').count()) === 1);
+  const n2 = await elsB().count();
+  await p.keyboard.press("Control+z");
+  await wait32(p, async () => (await frame.locator('[data-frame="empty"]').count()) === 1);
+  check("B32-2a clicking a team upload fills the selected frame; dragging it from the panel onto the frame fills it (1 step each)", clickFill && clickUndo && dragFill && n1 === n0 && n2 === n0, JSON.stringify({ clickFill, clickUndo, dragFill, n0, n1, n2 }));
+  // move the frame off the centre (a click-add over a frame at the centre fills it, since Batch 3), insert a standalone
+  // copy at the centre (nothing selected), then drag that image into the frame
+  let fb = await frame.boundingBox();
+  await p.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(fb.x + fb.width / 2 - 320, fb.y + fb.height / 2, { steps: 8 });
+  await p.mouse.up();
+  await deselect32(p);
+  await tileB.getByRole("button").first().click();
+  const inserted = await wait32(p, async () => (await elsB().count()) === n0 + 1);
+  const imgId = await elsB().last().getAttribute("data-element-id");
+  const img = p.locator(`[data-element-id="${imgId}"]`);
+  fb = await frame.boundingBox();
+  const ib = await img.boundingBox();
+  await p.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2, { steps: 10 });
+  await p.waitForTimeout(150);
+  const mid = await p.evaluate((id) => ({ ring: document.querySelector("[data-frame-drop-target]")?.getAttribute("data-frame-drop-target") ?? null, preview: !!document.querySelector(`[data-element-id="${id}"] [data-frame="filled"]`) }), frameId);
+  await p.mouse.up();
+  const dropped = await wait32(p, async () => (await frame.locator('[data-frame="filled"]').count()) === 1 && (await p.locator(`[data-element-id="${imgId}"]`).count()) === 0);
+  const ringGone = (await p.locator("[data-frame-drop-target]").count()) === 0;
+  await p.keyboard.press("Control+z");
+  const dropUndo = await wait32(p, async () => (await frame.locator('[data-frame="empty"]').count()) === 1 && (await p.locator(`[data-element-id="${imgId}"]`).count()) === 1);
+  check("B32-2b dragging a canvas image over a frame shows the purple ring + live preview; the drop fills it and removes the image (1 undo step)", inserted && mid.ring === frameId && mid.preview && dropped && ringGone && dropUndo, JSON.stringify({ inserted, mid, dropped, ringGone, dropUndo }));
+
+  // ---- B32-3 no blue text highlight while dragging across the stage / pasteboard.
+  const sc = await p.locator("[data-stage-scroll]").boundingBox();
+  await p.mouse.move(sc.x + 6, sc.y + 6);
+  await p.mouse.down();
+  await p.mouse.move(sc.x + sc.width - 20, sc.y + sc.height - 20, { steps: 12 });
+  await p.mouse.up();
+  const sel = await p.evaluate(() => ({ text: getSelection().toString(), us: getComputedStyle(document.querySelector("[data-stage-scroll]")).userSelect }));
+  await deselect32(p);
+  check("B32-3 marquee / drags over the stage never leave a browser text selection (user-select: none on the stage)", sel.text === "" && sel.us === "none", JSON.stringify(sel));
+
+  // ---- B32-4 deleting a filled frame: toolbar popover, Delete key twice, right-click Detach.
+  await img.click({ force: true });
+  await p.keyboard.press("Delete");
+  await wait32(p, async () => (await img.count()) === 0, 4000);
+  await frame.click({ force: true });
+  await tileB.getByRole("button").first().click();
+  await wait32(p, async () => (await frame.locator('[data-frame="filled"]').count()) === 1);
+  const nF = await elsB().count();
+  await p.getByRole("toolbar", { name: "Selection toolbar" }).getByRole("button", { name: "Delete (Del)" }).click();
+  const dm = p.getByRole("menu", { name: "Delete options" });
+  await dm.waitFor({ timeout: 5000 });
+  const dmBox = await dm.boundingBox();
+  const topBar = await p.locator("[data-kv-topbar]").boundingBox();
+  const dmItems = await dm.getByRole("menuitem").allTextContents();
+  await dm.getByRole("menuitem", { name: /Delete image/ }).click();
+  const popImg = (await frame.locator('[data-frame="empty"]').count()) === 1 && (await elsB().count()) === nF;
+  await p.keyboard.press("Control+z");
+  await wait32(p, async () => (await frame.locator('[data-frame="filled"]').count()) === 1);
+  check("B32-4a toolbar Trash on a filled frame: a clamped popover 'Delete image' / 'Delete frame'; Delete image keeps the frame", popImg && dmItems.some((t) => /Delete image/.test(t)) && dmItems.some((t) => /Delete frame/.test(t)) && dmBox.y >= topBar.y + topBar.height + 8 - 0.5, JSON.stringify({ dmItems, dmBox, topBar }));
+  await frame.click({ force: true });
+  await p.keyboard.press("Delete");
+  const key1 = (await frame.locator('[data-frame="empty"]').count()) === 1 && (await p.locator(`[data-element-id="${frameId}"]`).count()) === 1;
+  await p.keyboard.press("Delete");
+  const key2 = (await p.locator(`[data-element-id="${frameId}"]`).count()) === 0;
+  await p.keyboard.press("Control+z");
+  const u1 = await wait32(p, async () => (await p.locator(`[data-element-id="${frameId}"] [data-frame="empty"]`).count()) === 1, 4000);
+  await p.keyboard.press("Control+z");
+  const u2 = await wait32(p, async () => (await p.locator(`[data-element-id="${frameId}"] [data-frame="filled"]`).count()) === 1, 4000);
+  check("B32-4b Delete key: 1st press clears only the image, 2nd deletes the empty frame; each is 1 undo step", key1 && key2 && u1 && u2, JSON.stringify({ key1, key2, u1, u2 }));
+  await frame.click({ button: "right", force: true });
+  const em = p.getByRole("menu", { name: "Element actions" });
+  await em.waitFor({ timeout: 5000 });
+  const emItems = await em.locator('[role^="menuitem"]').evaluateAll((n) => n.map((x) => x.getAttribute("aria-label")));
+  await em.getByRole("menuitem", { name: "Detach image", exact: true }).click();
+  const detached = (await frame.locator('[data-frame="empty"]').count()) === 1 && (await elsB().count()) === nF + 1;
+  await p.keyboard.press("Control+z");
+  const detachUndo = await wait32(p, async () => (await frame.locator('[data-frame="filled"]').count()) === 1 && (await elsB().count()) === nF, 4000);
+  check("B32-4c right-click a filled frame: Detach image / Delete image / Delete frame; Detach = image + empty frame in 1 step", ["Detach image", "Delete image", "Delete frame"].every((l) => emItems.includes(l)) && detached && detachUndo, JSON.stringify({ emItems, detached, detachUndo }));
+
+  // ---- B32-5 the Page menu on the grey pasteboard and the empty page; clamped below the top bar at 1440 and 375.
+  await deselect32(p);
+  await tab32(p, "Uploads"); // toggles the drawer closed: the whole stage is reachable
+  await p.waitForTimeout(300);
+  const pm = p.locator("[data-page-menu]");
+  const openPageMenu = async (x, y) => {
+    const prevented = await p.evaluate(([x, y]) => {
+      const t = document.elementFromPoint(x, y);
+      const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 });
+      t.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    }, [x, y]);
+    await pm.waitFor({ timeout: 5000 }).catch(() => {});
+    return prevented;
+  };
+  const g1 = await emptyPoint32(p);
+  const greyPrevented = await openPageMenu(g1[0], g1[1]);
+  const pmItems = await pm.locator('[role^="menuitem"]').evaluateAll((n) => n.map((x) => `${x.getAttribute("aria-label")}${x.getAttribute("aria-disabled") ? ":off" : ""}`));
+  const fit = async () => {
+    const r = await pm.boundingBox({ timeout: 3000 }).catch(() => null);
+    const tb = await p.locator("[data-kv-topbar]").boundingBox();
+    const vp = p.viewportSize();
+    return !!r && r.y >= tb.y + tb.height + 8 - 0.5 && r.y + r.height <= vp.height - 8 + 0.5 && r.x >= 8 - 0.5 && r.x + r.width <= vp.width - 8 + 0.5;
+  };
+  const fit1440 = await fit();
+  const pages0 = (await pages32(p));
+  await pm.getByRole("menuitem", { name: "Add page", exact: true }).click();
+  const pages1 = (await pages32(p));
+  const pg = await p.evaluate(() => {
+    const r = document.querySelector("[data-stage-scroll] [style*='scale(']")?.getBoundingClientRect();
+    return r ? [r.left + 3, r.top + 3] : null;
+  });
+  const pageHit = await p.evaluate(([x, y]) => !document.elementFromPoint(x, y)?.closest("[data-element-id]"), pg);
+  const pagePrevented = (await openPageMenu(pg[0], pg[1])) && pageHit;
+  const delEnabled = !(await pm.getByRole("menuitem", { name: "Delete page", exact: true }).getAttribute("aria-disabled"));
+  await pm.getByRole("menuitem", { name: "Delete page", exact: true }).click();
+  const pages2 = (await pages32(p));
+  const nativeInInput = await p.evaluate(() => {
+    const i = document.querySelector('input[aria-label="Design title"]');
+    const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    i.dispatchEvent(ev);
+    return !ev.defaultPrevented;
+  });
+  await p.setViewportSize({ width: 375, height: 812 });
+  await p.waitForTimeout(400);
+  await p.keyboard.press("Escape");
+  const g3 = await emptyPoint32(p);
+  const opened375 = !!g3 && (await openPageMenu(g3[0], g3[1]));
+  const fit375 = opened375 && (await pm.count()) === 1 && (await fit());
+  await p.keyboard.press("Escape");
+  check(
+    "B32-5 right-click on the grey pasteboard / empty page: Chrome's menu suppressed, Kanvas Page menu (Paste, Select all, Add / Duplicate / Delete page, Page colour, rulers) clamped at 1440 and 375; inputs keep the native menu",
+    greyPrevented && pagePrevented && ["Paste", "Select all", "Add page", "Duplicate page", "Delete page:off", "Page colour", "Show rulers & guides"].every((l) => pmItems.includes(l) || pmItems.includes(`${l}:off`)) && pmItems.includes("Delete page:off") && fit1440 && fit375 && pages1 === pages0 + 1 && delEnabled && pages2 === pages0 && nativeInInput,
+    JSON.stringify({ greyPrevented, pagePrevented, pmItems, fit1440, fit375, pages: [pages0, pages1, pages2], delEnabled, nativeInInput }),
+  );
+
+  // ---- B32-6 layout + hygiene: Uploads (Kahani Team) open at 375 / 768 / 1024 / 1440 → 0 px overflow; 0 errors / CSP.
+  await tab32(p, "Uploads");
+  const vp32 = [];
+  for (const [w, h] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.waitForTimeout(350);
+    vp32.push(await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth));
+  }
+  const csp32 = await p.evaluate(() => window.__csp32);
+  const unh32 = await p.evaluate(() => window.__unhandled ?? []);
+  check("B32-6 Kahani Team uploads at 375 / 768 / 1024 / 1440: 0 px horizontal overflow; 0 console / CSP errors, 0 unhandled rejections", vp32.every((o) => o <= 0) && err32.length === 0 && csp32.length === 0 && unh32.length === 0, JSON.stringify({ vp32, err: err32.slice(0, 3), csp32, unh32: unh32.slice(0, 2) }));
+  await B.c.close();
 }
 
 {

@@ -9,6 +9,7 @@
  * Batch 23: also the Google endpoints /api/share/notify calls server-side (www.googleapis.com userinfo and Drive
  * files.get), answered from two fixture keys, and a loopback SMTP sink for the branded share email:
  *   "__userinfo__": { email, email_verified, hd, name }   who every fake-access-token* bearer is (default: test.user@)
+ *   "__userinfo_by_token__": { "<token>": { email, … } }  Batch 32: per-token identities (User A / User B)
  *   "__files__":    { "<fileId>": { name, ownedByMe, owners, permissions } }   (404 otherwise)
  *   KANVAS_FAKE_SMTP_PORT=<port> KANVAS_FAKE_SMTP_LOG=<file>   a 127.0.0.1 SMTP listener that accepts any AUTH and
  *   writes one JSON line per message ({ from, to, data }); nothing is relayed anywhere.
@@ -58,7 +59,9 @@ if (FIXTURES) {
       // Batch 23: the notify route's caller check and ownership / recipient check.
       const auth = new Headers(init?.headers).get("authorization") ?? "";
       const known = /^Bearer (fake-access-token\S*|renewed-token)$/.test(auth); // Batch 26: smoke R16 renews the fake GIS token
-      if (u.pathname === "/oauth2/v3/userinfo") return known ? json(200, { sub: "fake", ...(fixtures().__userinfo__ ?? DEFAULT_USER) }) : json(401, { error: "invalid_token" });
+      // Batch 32: "__userinfo_by_token__": { "<fake token>": identity } lets two browsers be two different teammates.
+      const byToken = fixtures().__userinfo_by_token__?.[auth.slice(7)];
+      if (u.pathname === "/oauth2/v3/userinfo") return known ? json(200, { sub: "fake", ...(byToken ?? fixtures().__userinfo__ ?? DEFAULT_USER) }) : json(401, { error: "invalid_token" });
       const fm = /^\/drive\/v3\/files\/([^/]+)$/.exec(u.pathname);
       if (fm) {
         if (!known) return json(401, { error: { code: 401 } });
