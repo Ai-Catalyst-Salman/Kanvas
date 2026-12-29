@@ -14,7 +14,10 @@ import { markConfidence, recognizeLines } from "@/lib/ocr";
 import { applyCutout, restoreOriginal } from "../../BgRemoverButton";
 import { commitGrabText, commitImagePixels, commitMagicGrabLayers } from "../../tools/toolActions";
 import { runMagicGrab } from "@/lib/image/magicGrabRun";
-import { buildTextRemovalMask, mergeOcrBlocks, planGrabTextLayers, prepareOcrImage } from "@/lib/image/grabText";
+import { cloudBlocksToLines, dropGraphicFalsePositives, mergeOcrBlocks, planCheckedGrabText, prepareOcrImage, type GrabLine } from "@/lib/image/grabText";
+import { MAX_UPLOAD_CHARS, cloudGrabText, withCloud } from "@/lib/image/cloudClient";
+import { rgbaToDataUrl, upscaleHybrid } from "@/lib/image/cloudImages";
+import { BgGeneratePanel, EngineBadge, GrabTextBoxes } from "../../tools/CloudAiViews";
 import { BgRefineStudio, DEFAULT_DENOISE, DEFAULT_DETAIL, GrabRefineStudio, MagicRemoverStudio, PixelEraserStudio, PortionBlurStudio, UpscaleCompareStudio } from "../../tools/studioViews";
 import { SliderField, cx } from "../../ui";
 
@@ -241,7 +244,9 @@ function UpscaleView({ el }: { el: ImageElement }) {
       // Batch 28: real pixel upscaler in the worker (Lanczos-3 2× stages + edge-directed refine,
       // flat-zone denoise, luminance-only detail), from the full-resolution source.
       const src = await loadRgba(from, { maxEdge: 4096, signal });
-      const img = await runImageOp({ op: "upscale", img: src, scale: factor, detail, denoise }, signal, (f) => status(`Upscaling on this device… ${Math.round(f * 100)}%`));
+      // Batch 30: Modal Real-ESRGAN first when configured on the server; the on-device upscaler otherwise.
+      const up = await upscaleHybrid(src, factor, { width: plan.width, height: plan.height }, () => runImageOp({ op: "upscale", img: src, scale: factor, detail, denoise }, signal, (f) => status(`Upscaling on this device… ${Math.round(f * 100)}%`)), signal);
+      const img = up.value;
       status("Saving…");
       const enc = encodeRgba(img);
       if (signal.aborted) return;
@@ -252,6 +257,7 @@ function UpscaleView({ el }: { el: ImageElement }) {
     <div className="flex min-h-full flex-col" data-tool-view="upscale">
       <ToolHeader title="Upscale" subtitle="On-device 2× / 4× upscale (max 4096 px)" onBack={back} />
       <div className="flex-1 space-y-4">
+        <EngineBadge action="upscale" />
         <div role="radiogroup" aria-label="Upscale factor" className="flex gap-2">
           {([2, 4] as const).map((f) => (
             <button
@@ -448,6 +454,7 @@ function EraserView({ el }: { el: ImageElement }) {
     <div className="flex min-h-full flex-col" data-tool-view="eraser">
       <ToolHeader title="Magic Eraser" subtitle="Brush over anything to remove it (on this device)" onBack={back} />
       <div className="flex-1 space-y-3">
+        <EngineBadge action="inpaint" />
         <button
           type="button"
           disabled={el.locked}
@@ -491,6 +498,7 @@ function MagicGrabView({ el }: { el: ImageElement }) {
     <div className="flex min-h-full flex-col" data-tool-view="grab">
       <ToolHeader title="Magic Grab" subtitle="Lift the subject onto its own layer" onBack={back} />
       <div className="flex-1 space-y-3">
+        <EngineBadge action="inpaint" />
         <p className="text-sm text-neutral-700">Kanvas finds the main subject, lifts it onto a tightly cropped layer in exactly the same place, and rebuilds the background behind it. Move, resize or restyle the subject on its own afterwards.</p>
         <button type="button" disabled={!!job.busy || el.locked} onClick={grab} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
           <Sparkles size={15} aria-hidden /> Grab subject
@@ -523,17 +531,37 @@ function GrabTextView({ el }: { el: ImageElement }) {
     job.run("Loading text recognition…", async (signal, status) => {
       const from = el.src;
       const img = await loadRgba(from, { maxEdge: 2400, signal });
-      // Batch 29: contrast normalisation + 2× upsampling of small images; boxes map back by 1 / scale.
-      const prep = prepareOcrImage(img);
-      const canvas = rgbaToCanvas(prep.img);
-      const raw = await recognizeLines(canvas, { signal, onProgress: (st, p) => status(st === "recognizing" ? `Reading text… ${Math.round(p * 100)}%` : "Loading text recognition…") });
+      // Batch 30: Cloud AI first (Gemini Vision → OCR.space on the server: readable text only, never artwork),
+      // then the on-device reader below when no provider is configured or the cloud call fails.
+      const local = async (): Promise<GrabLine[]> => {
+        status("Loading text recognition…");
+        // Batch 29: contrast normalisation + 2× upsampling of small images; boxes map back by 1 / scale.
+        const prep = prepareOcrImage(img);
+        const canvas = rgbaToCanvas(prep.img);
+        const raw = await recognizeLines(canvas, { signal, onProgress: (st, p) => status(st === "recognizing" ? `Reading text… ${Math.round(p * 100)}%` : "Loading text recognition…") });
+        const k = 1 / prep.scale;
+        const mapped = raw.map((l) => ({ ...l, bbox: { x0: l.bbox.x0 * k, y0: l.bbox.y0 * k, x1: l.bbox.x1 * k, y1: l.bbox.y1 * k } }));
+        // Batch 29: words → lines / paragraphs, confidence < 35 % and empty text dropped, alignment kept.
+        // Batch 30: then boxes that are really artwork (doves, hands, borders read as junk glyphs) are dropped.
+        return dropGraphicFalsePositives(mergeOcrBlocks(mapped), img.width, img.height);
+      };
+      const read = await withCloud(
+        "grab-text-ocr",
+        async () => {
+          status("Finding text with Cloud AI…");
+          const up = rgbaToDataUrl(img, { maxEdge: 2048, type: "image/jpeg", quality: 0.92 });
+          if (up.dataUrl.length > MAX_UPLOAD_CHARS) return { ok: false, reason: "IMAGE_TOO_LARGE" };
+          const r = await cloudGrabText(up.dataUrl, signal);
+          if (!r?.ok) return r;
+          return { ok: true, provider: r.provider, data: cloudBlocksToLines(r.data.blocks, img.width / r.data.width) };
+        },
+        local,
+        signal,
+      );
       if (signal.aborted) return;
-      const k = 1 / prep.scale;
-      const mapped = raw.map((l) => ({ ...l, bbox: { x0: l.bbox.x0 * k, y0: l.bbox.y0 * k, x1: l.bbox.x1 * k, y1: l.bbox.y1 * k } }));
-      // Batch 29: words → lines / paragraphs, confidence < 35 % and empty text dropped, alignment kept.
-      const clean = mergeOcrBlocks(mapped);
+      const clean = read.value;
       // Batch 10: low-confidence / unreadable lines are kept (visible) but unchecked.
-      setOcr({ targetId: el.id, fromSrc: from, natW: img.width, natH: img.height, lines: markConfidence(clean) });
+      setOcr({ targetId: el.id, fromSrc: from, natW: img.width, natH: img.height, lines: markConfidence(clean), engine: { engine: read.engine, providerLabel: read.providerLabel, fallbackReason: read.fallbackReason } });
       if (!clean.length) return NO_TEXT_FOUND;
     });
   const convert = () =>
@@ -543,13 +571,11 @@ function GrabTextView({ el }: { el: ImageElement }) {
       const chosen = r.lines.filter((l) => l.on);
       if (!chosen.some((l) => l.text.trim())) return "Select at least one line.";
       const full = await loadRgba(r.fromSrc, { maxEdge: 4096, signal });
-      const k = full.width / r.natW;
-      const scaled = chosen.map((l) => ({ ...l, bbox: { x0: l.bbox.x0 * k, y0: l.bbox.y0 * k, x1: l.bbox.x1 * k, y1: l.bbox.y1 * k } }));
-      const plan = planGrabTextLayers(el, full, scaled);
+      // Batch 30: only the ticked blocks (list checkboxes / preview boxes) are planned, erased and converted.
+      const plan = planCheckedGrabText(el, full, r.lines, full.width / r.natW);
       if (!plan.texts.length) return "Nothing to convert.";
       status("Removing the original text…");
-      const mask = buildTextRemovalMask(full, plan.boxes, 3);
-      const cleaned = await runInpaint(full, mask, { signal, dilate: 0, quality: "high", onProgress: (f) => status(`Removing the original text… ${Math.round(f * 100)}%`) });
+      const cleaned = await runInpaint(full, plan.mask, { signal, dilate: 0, quality: "high", onProgress: (f) => status(`Removing the original text… ${Math.round(f * 100)}%`) });
       status("Saving…");
       if (!commitGrabText(el.id, r.fromSrc, encodeRgbaLossless(cleaned), plan.texts)) return "The image changed meanwhile; nothing was applied.";
       setOcr(null);
@@ -563,6 +589,7 @@ function GrabTextView({ el }: { el: ImageElement }) {
     <div className="flex min-h-full flex-col" data-tool-view="grabtext">
       <ToolHeader title="Grab Text" subtitle="Turn text in a photo into editable text" onBack={back} />
       <div className="flex-1 space-y-3">
+        <EngineBadge action="grab-text-ocr" info={res?.engine ?? null} />
         {!res && (
           <button type="button" disabled={!!job.busy} onClick={find} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
             <ScanText size={15} aria-hidden /> Find text
@@ -570,6 +597,7 @@ function GrabTextView({ el }: { el: ImageElement }) {
         )}
         {res && res.lines.length > 0 && (
           <>
+            <GrabTextBoxes src={res.fromSrc} natW={res.natW} natH={res.natH} lines={res.lines} onToggle={toggleLine} />
             <div className="flex items-center justify-between text-xs text-neutral-600">
               <span data-grabtext-count={res.lines.length}>
                 {res.lines.length} block{res.lines.length === 1 ? "" : "s"} found · {on} selected
@@ -635,7 +663,7 @@ function GrabTextView({ el }: { el: ImageElement }) {
             {job.note}
           </p>
         )}
-        <p className="text-xs text-neutral-500">Text recognition runs on this device; the English model loads from Kanvas on first use. Edit any block before converting; colour, weight, size and alignment are matched to the photo.</p>
+        <p className="text-xs text-neutral-500">Cloud AI (when set up on the Kanvas server) reads only real text and skips artwork; otherwise text recognition runs on this device and its English model loads from Kanvas on first use. Edit any block before converting; colour, weight, size and alignment are matched to the photo.</p>
       </div>
     </div>
   );
@@ -660,6 +688,7 @@ function BgRemoverView({ el }: { el: ImageElement }) {
     <div className="flex min-h-full flex-col" data-tool-view="bg-remover">
       <ToolHeader title="BG Remover" subtitle="Remove the background (runs on this device)" onBack={back} />
       <div className="flex-1 space-y-3">
+        <EngineBadge action="remove-bg" />
         <button type="button" disabled={!!job.busy || el.locked} onClick={run} className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-40">
           <Wand2 size={15} aria-hidden /> Remove background
         </button>
@@ -712,8 +741,9 @@ export const TIER2_INFO: Record<Tier2Id, { title: string; what: string }> = {
   "magic-layers": { title: "Magic Layers", what: "Splits a flat image into separate editable layers for every object and text block." },
 };
 
-function Tier2View({ id }: { id: Tier2Id }) {
+function Tier2View({ id, el }: { id: Tier2Id; el: ImageElement | null }) {
   const info = TIER2_INFO[id];
+  const live = id === "bg-generator";
   return (
     <div className="space-y-3" data-tool-view="tier2" data-tier2={id}>
       <ToolHeader title={info.title} onBack={back} />
@@ -721,10 +751,15 @@ function Tier2View({ id }: { id: Tier2Id }) {
         Requires AI API / GPU
       </span>
       <p className="text-sm text-neutral-700">{info.what}</p>
-      <p className="text-sm text-neutral-600">
-        This needs a large generative model: a cloud AI API key or a self-hosted GPU backend. Kanvas&apos;s on-device tools can&apos;t run it in the browser, so it&apos;s planned for Tier 2 and is not available yet.
-      </p>
-      <p className="text-xs text-neutral-500">Nothing is sent anywhere from this sheet.</p>
+      {live ? (
+        <p className="text-sm text-neutral-600">This needs a generative model, so it runs on Cloud AI (Cloudflare Workers AI) through Kanvas&apos;s server when an administrator has set it up.</p>
+      ) : (
+        <p className="text-sm text-neutral-600">
+          This needs a large generative model: a cloud AI API key or a self-hosted GPU backend. Kanvas&apos;s on-device tools can&apos;t run it in the browser, so it&apos;s planned for Tier 2 and is not available yet.
+        </p>
+      )}
+      <p className="text-xs text-neutral-500">Nothing is sent anywhere from this sheet{live ? " until you click Generate" : ""}.</p>
+      {live && <BgGeneratePanel el={el} />}
     </div>
   );
 }
@@ -732,7 +767,7 @@ function Tier2View({ id }: { id: Tier2Id }) {
 // ---------------------------------------------------------------- dispatcher
 
 export default function ToolViewHost({ view, el }: { view: ToolView; el: ImageElement | null }) {
-  if (typeof view === "object") return <Tier2View id={view.info} />;
+  if (typeof view === "object") return <Tier2View id={view.info} el={el} />;
   if (!el)
     return (
       <div className="space-y-3">

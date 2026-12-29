@@ -34,6 +34,7 @@ import { useElements } from "@/store/elements";
 import { showToast } from "@/store/app";
 import { DOC_STORAGE_KEY, PREVIEW_STORAGE_KEY } from "@/lib/viewSource";
 import { clearSessionHint, fetchPersistedSession, forgetPersistedSession, persistSession, saveSessionHint } from "@/lib/drive/persist";
+import { setAiTokenProvider } from "@/lib/image/aiToken";
 
 /**
  * Batch 5 runtime: the one place that holds the Drive session and runs Drive
@@ -73,6 +74,8 @@ let inflight = new AbortController();
 const syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 
 const token = () => (session && session.expiresAt > Date.now() ? session.accessToken : null);
+// Batch 30: the lazy cloud AI client (lib/image/cloudClient) reads the in-memory token through this getter.
+setAiTokenProvider(token);
 
 function makeRepo() {
   return new DriveRepo(new DriveClient({ token, refresh: silentRefresh, signal: () => inflight.signal }));

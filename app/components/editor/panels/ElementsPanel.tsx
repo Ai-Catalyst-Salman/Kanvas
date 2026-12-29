@@ -22,7 +22,7 @@ import { CategoryIcon } from "./elements/CategoryIcons";
 import { CategoryDrillDown } from "./elements/DrillDown";
 import { ElementInfoPopover } from "./elements/InfoTile";
 import { ElementsSearchBar } from "./elements/SearchFilter";
-import { EMPTY_SUGGESTIONS, SECTION_PREVIEW, sectionOf, unifiedSearch } from "@/lib/elementsSearch";
+import { EMPTY_SUGGESTIONS, SECTION_PREVIEW, sectionOf, singular, unifiedSearch } from "@/lib/elementsSearch";
 import { FramesGrid, LinesGrid, NoMatch, PillBar, Section, ShapesGrid, SubHeader, Titled } from "./elements/tiles";
 
 export { ShapeThumb } from "./elements/tiles";
@@ -104,14 +104,18 @@ export function ElementsPanel() {
   const lib3d = useThreeDLibrary(searching).version;
   // Batch 10: and the Tables / Sheets / Forms catalogues.
   const libMods = useModulePresets(searching).version;
-  const hits = useMemo(() => {
+  const unified = useMemo(() => {
     void lib;
     void lib3d;
     void libMods;
-    if (!searching) return [];
     // Batch 27: one unified search over every local catalogue (exact words first, synonyms only when nothing matches).
-    return query.trim() ? unifiedSearch(query, { filters }).groups.flatMap((g) => g.items) : searchCatalog({ query, filters });
+    // Batch 30: then plurals folded ("circles"), then items with the most of the words ("wedding card").
+    return searching && query.trim() ? unifiedSearch(query, { filters }) : null;
   }, [searching, query, filters, lib, lib3d, libMods]);
+  const hits = useMemo(() => (!searching ? [] : unified ? unified.groups.flatMap((g) => g.items) : searchCatalog({ query, filters })), [searching, unified, query, filters]);
+  // Batch 30: the local sub-sections (charts, grids, tables, category chips) search with the words as typed when they
+  // matched exactly (Batch 27 results unchanged), otherwise with the normalized singular words.
+  const localQuery = !unified || unified.tier === "exact" || unified.tier === "none" ? query : unified.terms.map(singular).join(" ");
   const animationHits = useMemo(() => hits.filter((h) => h.kind === "animation"), [hits]);
   const sectionHits = useCallback((id: string) => hits.filter((h) => sectionOf(h) === id), [hits]);
   const moduleHits = useMemo(() => (["tables", "sheets", "forms"] as const).map((c) => ({ c, items: hits.filter((h) => h.category === c && (h.kind === "sheet" || h.kind === "form" || (h.kind === "table" && h.chip !== "basic"))) })).filter((g) => g.items.length), [hits]);
@@ -127,7 +131,7 @@ export function ElementsPanel() {
     const want = new Set(refsOf("frame"));
     return FRAME_MASKS.filter((f) => want.has(f.mask));
   }, [refsOf]);
-  const categoryJumps = useMemo(() => matchingCategories(query), [query]);
+  const categoryJumps = useMemo(() => matchingCategories(localQuery), [localQuery]);
   const pills = useMemo(() => {
     const has: Record<(typeof EXTRA_PILLS)[number]["id"], boolean> = {
       "3d": threeDHits.length > 0,
@@ -200,8 +204,8 @@ export function ElementsPanel() {
     body = <CategoryGrid />;
   } else {
     // ---------------------------------------------------------------- search / filter results
-    const charts = chartHitCount(query, keep);
-    const grids = gridHits(query).filter((l) => !keep || keep(`grid:${l.id}`)).length + tableHits(query).filter((p) => !keep || keep(`table:${p.id}`)).length;
+    const charts = chartHitCount(localQuery, keep);
+    const grids = gridHits(localQuery).filter((l) => !keep || keep(`grid:${l.id}`)).length + tableHits(localQuery).filter((p) => !keep || keep(`table:${p.id}`)).length;
     const iconCount = filterCount ? 0 : (iconSearch.results?.length ?? 0);
     const photoCount = filterCount ? 0 : photoSearch.items.length;
     const what = query.trim() ? query : "these filters";
@@ -212,11 +216,16 @@ export function ElementsPanel() {
         body = (
           <>
             {networkNote}
+            {unified?.tier === "some" && (
+              <p className="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600" data-search-relaxed="">
+                No element matches every word. Showing the closest matches.
+              </p>
+            )}
             {categoryJumps.length > 0 && (
               <section aria-label="Matching categories">
                 <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
                   {categoryJumps.map((c) => (
-                    <button key={c.id} type="button" aria-label={`Open ${c.label}`} title={categoryPath(c.id)} data-jump={c.id} onClick={() => openCategory(c.id, { query: c.status === "ready" ? query : "" })} className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white pl-1 pr-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100">
+                    <button key={c.id} type="button" aria-label={`Open ${c.label}`} title={categoryPath(c.id)} data-jump={c.id} onClick={() => openCategory(c.id, { query: c.status === "ready" ? localQuery : "" })} className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white pl-1 pr-3 text-xs font-medium text-neutral-800 hover:bg-neutral-100">
                       <CategoryIcon id={c.id} size={28} />
                       {isNested(c.id) && <span className="font-normal text-neutral-500">{categoryById(parentOf(c.id))!.label} ›</span>}
                       {c.label}
@@ -274,8 +283,8 @@ export function ElementsPanel() {
                 <FramesGrid items={frameHits.slice(0, 4)} />
               </Titled>
             )}
-            <GridsSection query={query} keep={keep} limit={PREVIEW} onSeeAll={() => setPill("grids")} />
-            <TablesSection query={query} keep={keep} limit={PREVIEW} onSeeAll={() => setPill("tables")} />
+            <GridsSection query={localQuery} keep={keep} limit={PREVIEW} onSeeAll={() => setPill("grids")} />
+            <TablesSection query={localQuery} keep={keep} limit={PREVIEW} onSeeAll={() => setPill("tables")} />
             {moduleHits.map(({ c, items }) => (
               <Titled key={c} title={categoryById(c)!.label} onSeeAll={() => setPill(c)} seeAllLabel={`See all ${categoryById(c)!.label}`}>
                 <div className="grid grid-cols-3 gap-2" data-module-results={c}>
@@ -289,7 +298,7 @@ export function ElementsPanel() {
             ))}
             {charts > 0 && (
               <Titled title="Charts" onSeeAll={() => setPill("charts")} seeAllLabel="See all charts">
-                <ChartResults query={query} limit={6} keep={keep} />
+                <ChartResults query={localQuery} limit={6} keep={keep} />
               </Titled>
             )}
             {total === 0 && !iconSearch.loading && (
@@ -344,14 +353,14 @@ export function ElementsPanel() {
       case "grids":
         body = (
           <>
-            <GridsSection query={query} keep={keep} />
-            <TablesSection query={query} keep={keep} />
+            <GridsSection query={localQuery} keep={keep} />
+            <TablesSection query={localQuery} keep={keep} />
             {none(grids, "grids or tables")}
           </>
         );
         break;
       case "charts":
-        body = !charts ? <NoMatch what="charts" query={what} /> : keep ? <ChartResults query={query} keep={keep} /> : <ChartLibraryBody query={query} />;
+        body = !charts ? <NoMatch what="charts" query={what} /> : keep ? <ChartResults query={localQuery} keep={keep} /> : <ChartLibraryBody query={localQuery} />;
         break;
       case "stickers":
         body = stickerHits.length ? <StickerGrid items={stickerHits} /> : <NoMatch what="stickers" query={what} />;
@@ -370,9 +379,9 @@ export function ElementsPanel() {
         const rich = sectionHits("tables").filter((h) => h.kind !== "table" || h.chip !== "basic");
         body = (
           <>
-            <TablesSection query={query} keep={keep} />
+            <TablesSection query={localQuery} keep={keep} />
             {rich.length > 0 && <CatalogGrid key={`tables|${query}`} items={rich} label="Tables results" aspect="aspect-[4/3]" />}
-            {!rich.length && !tableHits(query).length && <NoMatch what="tables" query={what} />}
+            {!rich.length && !tableHits(localQuery).length && <NoMatch what="tables" query={what} />}
           </>
         );
         break;

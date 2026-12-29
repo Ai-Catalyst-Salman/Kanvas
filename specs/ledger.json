@@ -3497,6 +3497,23 @@
             "drawer jitter 261 STABLE, CLS 0",
             "smoke 629/630 (625 + B29-1..5): every Batch 9 / 10 / 14 / 28 / 29 check passes; the one failure is the global 'no console/page errors' check, hit by a real fonts.googleapis.com stylesheet closed by the network (ERR_CONNECTION_CLOSED, a different family each run; passed in an earlier full run); 0 unhandled rejections; 35 server-side www.googleapis.com fetches answered by the preload (0 leaked); our server stopped; D:\\rea-tmp emptied; 0 mojibake"
         ]
+    },
+    "B30-CLOUD-HYBRID-AI-TOOLBAR-SEARCH-FIX": {
+        "title": "Batch 30: viewport-safe selection toolbar (floating-panel insets, max-w calc(100%-24px), no-shrink controls, press-stable layout), unified Elements search repair (plural / punctuation / 3-D folding, singular-aware synonyms, closest multi-word matches) and the hybrid cloud AI router /api/image-ai (Gemini Vision Grab Text → OCR.space → on-device; Cloudflare FLUX.2 BG Generate; optional Modal GPU for remove-bg / inpaint / upscale / grab-cutout) with honest engine badges and Batch 28/29 local fallbacks",
+        "completed": "2026-12-29",
+        "spec": "specs/parity/batch30-cloud-hybrid-ai-toolbar-search.md",
+        "verification": [
+            "root causes reproduced live on the B29 build: at 768–1023 px the absolute rail panel covered Restore original / Layers / Lock / Duplicate / Delete; a press closing a floating panel re-centred the toolbar before the click; search 'circles' 2 vs 17, 'flowers' / 'squares' / 'wedding card' / 'gold frame' 0",
+            "new: lib/server/imageAi.ts, app/api/image-ai/route.ts, lib/image/{aiToken,cloudClient,cloudImages}.ts, components/editor/tools/CloudAiViews.tsx, lib/toolbarSafeArea.ts, scripts/fake-ai-upstream.mjs, modal/{modal_kanvas_ai.py,README.md}, tests/batch30-cloud-hybrid-ai-toolbar-search.test.ts (28 tests; 7 / 7 mutants killed: workspace domain guard, Modal *.modal.run allowlist, Grab Text checked-box filter, overlay insets, width clamp, plural folding, graphic-box filter)",
+            "modified: ContextToolbar.tsx, ElementsPanel.tsx, ImagePanels.tsx, tools/ToolViews.tsx, drive/driveRuntime.ts (token provider only), lib/{elementsSearch,bgRemover,imageInpaint}.ts, lib/image/{grabText,magicGrabRun}.ts, store/imageTools.ts, scripts/smoke.mjs (+ B30-1..6)",
+            "API security: 405 / 403 cross-site + foreign Origin / 415 / 401 / 413 streamed 6 MB cap with lying Content-Length / 400 action + SVG / HTML / mislabelled / > 4096 px images / 503 BUSY / 403 non-workspace (gmail, unverified, no hd) / 429 + Retry-After (30 and 10 per 10 min); provider failures = bare codes, no upstream body, key or token echoed; redirect: error on every upstream call",
+            "typecheck 0, lint 0 / 0, vitest 1178 / 1178 (50 files)",
+            "build: 0 secret values in .next (only the two NEXT_PUBLIC_ Google values), 0 AI key names in client chunks, 0 .map files under .next/static, package.json untouched, no runtime export; startup JS / 580.0 KB (+0.0)",
+            "live Chromium audit (127.0.0.1:3101, fake-Google + mock-AI preloads, stock and font hosts answered locally) 10 / 10: toolbar 1440 / 1280 / 1024 / 768 (+ Edit image) / 375, search, Grab Text Gemini + 401 fallback, BG Generate + Cloudflare 500, live probes, 0 overflow / console / CSP; mock upstream log: key always in a header, never in a URL",
+            "drawer jitter 261 STABLE, CLS 0",
+            "smoke 635 / 636 (B30-1..6 pass; external Google Fonts check passes): the one failure is B27-5's setup precondition (Position trigger within 144 px of the right edge), which encoded the old shrink-to-one-row toolbar; the popover itself stays inside the viewport (left 298, right 586 of 1440, 0 sideways scroll)",
+            "env: GEMINI_API_KEY / CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN upserted into gitignored app/.env.local (existing lines kept, Modal / OCR.space placeholders commented), never NEXT_PUBLIC_; 0 key values in logs, specs or tests; our server stopped; D:\\rea-tmp emptied; 0 mojibake"
+        ]
     }
   }
 }

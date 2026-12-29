@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   AlignCenter,
   AlignJustify,
@@ -40,6 +41,7 @@ import { LineToolbar, ShapeToolbar } from "./ShapeToolbar";
 import { ChartToolbar, GridToolbar, TableToolbar } from "./DataToolbars";
 import { AnimateButton, CommentButton, CopyStyleButton, ShadowsButton } from "./ProButtons";
 import { LayersButton } from "./panels/LayersPanel";
+import { toolbarInsets } from "@/lib/toolbarSafeArea";
 
 function NumberField({ label, short, value, min, max, step = 1, onChange, suffix }: { label: string; short?: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; suffix?: string }) {
   return (
@@ -253,11 +255,90 @@ export function ContextToolbar() {
   );
 }
 
+/**
+ * Batch 30: the host keeps clear of a rail panel floating over the stage (768–1023 px) instead of sliding the
+ * toolbar under it, and the toolbar is clamped to the host (100% − 24 px). Controls never shrink (a label is never
+ * cut to "Lay…"); when a row is full the next control wraps, so Layers / Lock / Duplicate / Delete stay one click
+ * away at every width. Popovers open from inside the toolbar, so it must not become an overflow scroller.
+ */
+function useOverlayInsets(host: React.RefObject<HTMLDivElement | null>) {
+  const sidePanel = useEditor((st) => st.sidePanel);
+  const railTab = useEditor((st) => st.railTab);
+  const drawer = useEditor((st) => st.drawerOpen);
+  const [insets, setInsets] = useState({ left: 0, right: 0 });
+  // A press inside the toolbar can close a floating panel (outside-press): the toolbar must not move under the
+  // pointer before the click lands, so re-measuring waits until the press is over.
+  const press = useRef({ down: false, pending: false, measure: null as null | (() => void) });
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const down = (e: PointerEvent) => {
+      if (e.target instanceof Node && el.contains(e.target)) press.current.down = true;
+    };
+    const up = () => {
+      if (!press.current.down) return;
+      // The click is dispatched in the same task as pointerup: release after it.
+      setTimeout(() => {
+        press.current.down = false;
+        if (press.current.pending) {
+          press.current.pending = false;
+          press.current.measure?.();
+        }
+      }, 0);
+    };
+    document.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, [host]);
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const measure = () => {
+      if (press.current.down) {
+        press.current.pending = true;
+        return;
+      }
+      const h = el.getBoundingClientRect();
+      const panels = [...document.querySelectorAll<HTMLElement>("[data-kv-panel]")]
+        .filter((p) => {
+          const pos = getComputedStyle(p).position;
+          return pos === "absolute" || pos === "fixed";
+        })
+        .map((p) => p.getBoundingClientRect());
+      const next = toolbarInsets({ left: h.left, right: h.right }, panels);
+      setInsets((cur) => (cur.left === next.left && cur.right === next.right ? cur : next));
+    };
+    press.current.measure = measure;
+    measure();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    document.querySelectorAll("[data-kv-panel]").forEach((p) => ro?.observe(p));
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [host, sidePanel, railTab, drawer]);
+  return insets;
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
   const rulers = useEditor((st) => st.view.rulers);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const insets = useOverlayInsets(hostRef);
   return (
-    <div className={cx("easel-tb-host pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4", rulers ? "top-8" : "top-3")}>
-      <div role="toolbar" aria-label="Selection toolbar" className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-neutral-200 bg-white px-2 py-1 shadow-lg">
+    <div
+      ref={hostRef}
+      data-tb-insets={`${insets.left},${insets.right}`}
+      style={insets.left || insets.right ? { paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right } : undefined}
+      className={cx("easel-tb-host pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4", rulers ? "top-8" : "top-3")}
+    >
+      <div role="toolbar" aria-label="Selection toolbar" className="pointer-events-auto flex min-w-0 max-w-[calc(100%-24px)] flex-wrap items-center gap-0.5 rounded-xl border border-neutral-200 bg-white px-2 py-1 shadow-lg [&>*]:shrink-0">
         {children}
       </div>
     </div>

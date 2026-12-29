@@ -385,7 +385,7 @@ export function ImageEditPanel() {
     if (isRasterView(st.view) && st.targetId !== targetId) st.reset();
   }, [targetId]);
   useEffect(() => () => useImageTools.getState().reset(), []);
-  if (typeof view === "object") return <ToolViewHost view={view} el={null} />;
+  if (typeof view === "object") return <ToolViewHost view={view} el={target?.type === "image" ? target : null} />;
   if (!target) return <ToolsEmptyState />;
   const back = () => setView("root");
   if (view === "adjust") return <AdjustView target={target} onBack={back} />;

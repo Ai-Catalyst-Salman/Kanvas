@@ -7785,6 +7785,225 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await ctx.close();
 }
 
+// ================= Batch 30: viewport-safe toolbar, unified search repair, hybrid cloud AI (mock upstreams only) =================
+{
+  const drive30 = createFakeDrive();
+  const err30 = [];
+  const FX30 = process.env.KANVAS_FAKE_AI_FIXTURES ?? null; // the server's mock-AI fixture file (fake-ai-upstream.mjs), when shared
+  const setFx30 = (o) => FX30 && writeFileSync(FX30, JSON.stringify(o));
+  setFx30({});
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // Hermetic: every non-loopback host is answered locally (registered first, so the Google / Drive fakes win).
+  await ctx.route((u) => u.hostname !== "127.0.0.1" && u.hostname !== "localhost", (route) => {
+    const url = route.request().url();
+    if (/openverse/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"result_count":0,"page_count":0,"results":[]}' });
+    if (/iconify/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: "{}" });
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" });
+  });
+  await ctx.route((u) => u.pathname.startsWith("/api/stock/"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: '{"total":0,"totalHits":0,"hits":[]}' }));
+  await routeFakeGoogle(ctx, () => drive30);
+  await configureFakeGoogle(ctx);
+  await ctx.addInitScript(() => {
+    window.__EASEL_BG_REMOVER__ = "mock";
+    window.__csp30 = [];
+    window.__unhandled30 = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__csp30.push(`${e.violatedDirective} ${e.blockedURI}`));
+    window.addEventListener("unhandledrejection", (e) => window.__unhandled30.push(String(e.reason)));
+  });
+  const p = await ctx.newPage();
+  p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err30.push(m.text().slice(0, 200)));
+  p.on("pageerror", (e) => err30.push(String(e).slice(0, 200)));
+  const ai30 = [];
+  p.on("request", (r) => r.url().startsWith(`${BASE}/api/image-ai`) && ai30.push(r.method()));
+  const wait30 = async (fn, ms = 15000) => {
+    const t = Date.now();
+    while (Date.now() - t < ms) {
+      if (await fn().catch(() => false)) return true;
+      await p.waitForTimeout(120);
+    }
+    return false;
+  };
+
+  // B30-1. /api/image-ai: request faults answered before any provider; GET says only which providers are configured.
+  const probe30 = async (init) => {
+    const r = await fetch(`${BASE}/api/image-ai`, init);
+    return { s: r.status, cc: r.headers.get("cache-control"), ns: r.headers.get("x-content-type-options"), body: await r.text() };
+  };
+  const J30 = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
+  const pr30 = {
+    unauth: await probe30({ method: "POST", headers: J30, body: '{"action":"remove-bg"}' }),
+    cross: await probe30({ method: "POST", headers: { ...J30, "sec-fetch-site": "cross-site", authorization: `Bearer ${FAKE_TOKEN}` }, body: "{}" }),
+    foreignOrigin: await probe30({ method: "POST", headers: { ...J30, origin: "https://evil.example", authorization: `Bearer ${FAKE_TOKEN}` }, body: "{}" }),
+    text: await probe30({ method: "POST", headers: { ...J30, "content-type": "text/plain", authorization: `Bearer ${FAKE_TOKEN}` }, body: "x" }),
+    action: await probe30({ method: "POST", headers: { ...J30, authorization: `Bearer ${FAKE_TOKEN}` }, body: '{"action":"drop-tables"}' }),
+    svg: await probe30({ method: "POST", headers: { ...J30, authorization: `Bearer ${FAKE_TOKEN}` }, body: JSON.stringify({ action: "remove-bg", image: "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+" }) }),
+    put: await probe30({ method: "PUT", headers: J30, body: "{}" }),
+    big: await probe30({ method: "POST", headers: { ...J30, authorization: `Bearer ${FAKE_TOKEN}` }, body: "x".repeat(6 * 1024 * 1024 + 64) }),
+    get: await probe30({ headers: { "sec-fetch-site": "same-origin" } }),
+    getCross: await probe30({ headers: { "sec-fetch-site": "cross-site" } }),
+  };
+  let cfg30 = null;
+  try {
+    cfg30 = JSON.parse(pr30.get.body);
+  } catch {}
+  check(
+    "B30-1 /api/image-ai: unauthenticated 401, cross-site / foreign Origin 403, non-JSON 415, unknown action 400, SVG data URL 400, PUT 405, > 6 MB 413; GET = { configured: booleans } only, private no-store + nosniff; cross-site GET 403",
+    pr30.unauth.s === 401 && pr30.cross.s === 403 && pr30.foreignOrigin.s === 403 && pr30.text.s === 415 && pr30.action.s === 400 && pr30.svg.s === 400 && pr30.put.s === 405 && pr30.big.s === 413 &&
+      pr30.get.s === 200 && !!cfg30 && Object.keys(cfg30).join() === "configured" && Object.keys(cfg30.configured).sort().join() === "cloudflare,gemini,modal,ocrSpace" && Object.values(cfg30.configured).every((v) => typeof v === "boolean") &&
+      pr30.get.cc === "private, no-store" && pr30.get.ns === "nosniff" && pr30.getCross.s === 403,
+    JSON.stringify(Object.fromEntries(Object.entries(pr30).map(([k, v]) => [k, v.s]))),
+  );
+
+  await gotoSignedIn(p, `${BASE}/?view=editor`);
+  await p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 20000 });
+  await p.keyboard.press("Escape");
+  // A 600×300 banner: two words of text and a disc of "artwork".
+  const b64_30 = await p.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 600;
+    c.height = 300;
+    const x = c.getContext("2d");
+    x.fillStyle = "#1e1b4b";
+    x.fillRect(0, 0, 600, 300);
+    x.fillStyle = "#ffffff";
+    x.font = "bold 44px sans-serif";
+    x.fillText("SYMBOL", 60, 80);
+    x.font = "bold 36px sans-serif";
+    x.fillText("MOTIF", 60, 240);
+    x.fillStyle = "#f59e0b";
+    x.beginPath();
+    x.arc(450, 150, 80, 0, Math.PI * 2);
+    x.fill();
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  writeFileSync(join(OUT, "b30-banner.png"), Buffer.from(b64_30, "base64"));
+  await p.getByRole("tab", { name: "Uploads" }).click();
+  await p.locator('input[type="file"]').setInputFiles(join(OUT, "b30-banner.png"));
+  await p.getByRole("button", { name: /b30-banner\.png/ }).first().click();
+  const id30 = await p.locator("[data-element-id]").last().getAttribute("data-element-id");
+  const photo30 = p.locator(`[data-element-id="${id30}"]`);
+  const src30 = () => p.locator(`[data-element-id="${id30}"] img`).first().getAttribute("src");
+  const tb30 = () => p.getByRole("toolbar", { name: "Selection toolbar" });
+  const region30 = () => p.getByRole("region", { name: "Edit image", exact: true });
+
+  // B30-2. With "Restore original" showing, every toolbar control stays visible, unclipped and clickable at 1440 / 1024 / 768 (Edit image floating over the stage) / 375, and Layers opens the Layers manager.
+  await tb30().getByRole("button", { name: "BG Remover", exact: true }).click();
+  await tb30().getByRole("button", { name: "Restore original" }).waitFor({ timeout: 30000 });
+  const tbRows30 = [];
+  for (const [w, h, edit] of [[1440, 900, false], [1024, 768, true], [768, 1024, true], [375, 812, false]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.waitForTimeout(300);
+    if (!(await tb30().getByRole("button", { name: "Restore original" }).count())) {
+      await p.keyboard.press("Escape");
+      await photo30.click({ force: true });
+    }
+    if (edit && !(await region30().count())) await tb30().getByRole("button", { name: "Edit", exact: true }).click();
+    await p.waitForTimeout(250);
+    const m = await p.evaluate(() => {
+      const t = document.querySelector('[role="toolbar"][aria-label="Selection toolbar"]');
+      const ok = (names) => {
+        const b = t && [...t.querySelectorAll("button")].find((x) => names.includes(x.getAttribute("aria-label")));
+        if (!b) return false;
+        const q = b.getBoundingClientRect();
+        const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+        return q.left >= 0 && q.right <= innerWidth && !!hit && (hit === b || b.contains(hit)) && ![...b.querySelectorAll("span")].some((s) => s.scrollWidth > s.clientWidth + 1);
+      };
+      return [["Restore original"], ["Layers"], ["Lock", "Unlock"], ["Duplicate (Ctrl+D)"], ["Delete (Del)"]].map(ok).join("");
+    });
+    const list = p.locator("[data-layers-panel]");
+    if (await list.count()) await tb30().getByRole("button", { name: "Layers", exact: true }).click();
+    await tb30().getByRole("button", { name: "Layers", exact: true }).click();
+    const opens = await wait30(async () => (await list.count()) > 0 && (await list.first().isVisible()), 3000);
+    await tb30().getByRole("button", { name: "Layers", exact: true }).click().catch(() => {});
+    tbRows30.push({ w, m, opens });
+  }
+  check("B30-2 'Restore original' + Layers / Lock / Duplicate / Delete visible, never truncated ('Lay…') and clickable at 1440 / 1024 / 768 (Edit image panel over the stage) / 375; Layers opens the Layers manager",
+    tbRows30.every((r) => r.m === "truetruetruetruetrue" && r.opens), JSON.stringify(tbRows30));
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await p.waitForTimeout(300);
+  await p.keyboard.press("Escape");
+  await photo30.click({ force: true });
+  await tb30().getByRole("button", { name: "Restore original" }).click();
+
+  // B30-3. Unified search: plurals, case, punctuation and multi-word queries answer from the local catalogue.
+  await p.keyboard.press("Escape");
+  const tab30 = p.getByRole("tab", { name: "Elements" });
+  if ((await p.locator("#rail-panel").count()) === 0 || (await tab30.getAttribute("aria-selected")) !== "true") await tab30.click();
+  const q30 = {};
+  for (const q of ["circles", "Flowers", "arrows!", "3-D", "wedding card", "gold frame"]) {
+    await p.getByRole("searchbox", { name: "Search elements" }).fill(q);
+    await p.waitForTimeout(450);
+    q30[q] = await p.locator("#elements-results [data-catalog-item], #elements-results [data-frame-tile], #elements-results [data-tile]").count();
+  }
+  await p.getByRole("button", { name: "Clear", exact: true }).first().click();
+  check("B30-3 Elements search: 'circles', 'Flowers', 'arrows!', '3-D', 'wedding card', 'gold frame' all list local elements (plural / punctuation folding, closest matches for multi-word)", Object.values(q30).every((n) => n > 0), JSON.stringify(q30));
+  await p.keyboard.press("Escape");
+
+  // B30-4. Grab Text: cloud first, honest badge, numbered preview boxes; an unticked box is never converted or erased; ONE undo.
+  const gemini30 = !!FX30;
+  setFx30({ gemini: { blocks: [{ text: "SYMBOL", box_2d: [140, 90, 290, 330], colorHex: "#ffffff", fontWeight: "bold" }, { text: "MOTIF", box_2d: [680, 90, 820, 300], colorHex: "#ffffff", fontWeight: "bold" }] } });
+  await photo30.click({ force: true });
+  if (!(await region30().count())) await tb30().getByRole("button", { name: "Edit", exact: true }).click();
+  await region30().waitFor();
+  if (await region30().getByRole("button", { name: "Go back" }).count()) await region30().getByRole("button", { name: "Go back" }).first().click();
+  await region30().locator('[data-tool-tile="Grab Text"]').click();
+  const gt30 = region30().locator("[data-tool-view='grabtext']");
+  await gt30.getByRole("button", { name: "Find text" }).click();
+  await wait30(async () => (await gt30.locator("[data-grabtext-count]").count()) === 1, 120000);
+  const g30 = {
+    lines: Number((await gt30.locator("[data-grabtext-count]").getAttribute("data-grabtext-count").catch(() => "0")) ?? 0),
+    badge: await gt30.locator("[data-engine-badge]").first().getAttribute("data-engine-label").catch(() => null),
+    boxes: await gt30.locator("[data-grabtext-box]").count(),
+  };
+  const orig30 = await src30();
+  const n30 = await p.locator("[data-element-id]").count();
+  if (g30.boxes >= 2) await gt30.locator('[data-grabtext-box="1"]').click();
+  g30.rows = await gt30.getByRole("list", { name: "Detected text" }).locator("li").evaluateAll((ns) => ns.map((n) => !!n.querySelector("input[type=checkbox]")?.checked));
+  const want30 = g30.rows.filter(Boolean).length;
+  await gt30.getByRole("button", { name: "Convert to editable text" }).click();
+  await wait30(async () => (await p.locator("[data-element-id]").count()) === n30 + want30, 30000);
+  g30.made = (await p.locator("[data-element-id]").count()) - n30;
+  g30.texts = (await p.locator("[data-element-id] .easel-text").allInnerTexts()).slice(-2);
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Control+z");
+  g30.undone = await wait30(async () => (await p.locator("[data-element-id]").count()) === n30 && (await src30()) === orig30, 5000);
+  check(
+    gemini30
+      ? "B30-4 Grab Text (mocked Gemini): 'Cloud AI · Gemini' badge, numbered preview boxes = lines; unticking box 2 keeps 'MOTIF' out of the conversion; Convert = 1 layer; ONE Ctrl+Z"
+      : "B30-4 Grab Text (no cloud fixture: Gemini 401): honest 'Local mode' badge, numbered preview boxes = lines, ticked lines converted; ONE Ctrl+Z",
+    g30.lines >= 1 && g30.boxes === g30.lines && g30.made === want30 && want30 >= 1 && g30.undone &&
+      (gemini30 ? g30.badge === "Cloud AI · Gemini" && g30.lines === 2 && want30 === 1 && !g30.texts.some((t) => /MOTIF/.test(t)) : g30.badge === "Local mode"),
+    JSON.stringify(g30),
+  );
+  setFx30({});
+
+  // B30-5. BG Generator: 0 requests while the sheet is open; Generate (mock Cloudflare) → preview → Apply in place; ONE undo.
+  await photo30.click({ force: true });
+  if (!(await region30().count())) await tb30().getByRole("button", { name: "Edit", exact: true }).click();
+  if (await region30().getByRole("button", { name: "Go back" }).count()) await region30().getByRole("button", { name: "Go back" }).first().click();
+  const ai0 = ai30.length;
+  await region30().locator('[data-tool-tile="BG Generator"]').click();
+  const sheet30 = region30().locator("[data-tool-view='tier2']");
+  await sheet30.waitFor();
+  await p.waitForTimeout(400);
+  const quiet30 = ai30.length === ai0;
+  await sheet30.getByRole("textbox", { name: "Background prompt" }).fill("soft marigold bokeh");
+  const before30 = await src30();
+  await sheet30.getByRole("button", { name: "Generate", exact: true }).click();
+  const prev30 = await wait30(async () => (await sheet30.locator('[data-bg-generate-preview="after"]').count()) === 1 || (await sheet30.locator("[data-bg-generate-error]").count()) === 1, 40000);
+  const genErr30 = await sheet30.locator("[data-bg-generate-error]").innerText().catch(() => null);
+  if (!genErr30) await sheet30.getByRole("button", { name: "Apply", exact: true }).click();
+  const applied30 = await wait30(async () => (await src30()) !== before30, 10000);
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Control+z");
+  const undone30 = await wait30(async () => (await src30()) === before30, 5000);
+  check("B30-5 BG Generator: honest Tier-2 sheet, 0 requests on open; Generate (mock Cloudflare) → before / after preview → Apply replaces the image in place; ONE Ctrl+Z restores", quiet30 && prev30 && !genErr30 && applied30 && undone30, JSON.stringify({ quiet30, prev30, genErr30, applied30, undone30 }));
+
+  const h30 = await p.evaluate(() => ({ csp: window.__csp30, unhandled: window.__unhandled30 }));
+  check("B30-6 0 console / page errors, 0 CSP violations, 0 unhandled rejections across the Batch 30 flows", err30.length === 0 && h30.csp.length === 0 && h30.unhandled.length === 0, JSON.stringify({ err: err30.slice(0, 3), ...h30 }));
+  await ctx.close();
+}
+
 {
   const unhandledEnd = await page.evaluate(() => window.__unhandled?.slice() ?? []).catch(() => []);
   check("no unhandled promise rejections (Batch 0)", unhandledEnd.length === 0, unhandledEnd.slice(0, 2).join(" | "));

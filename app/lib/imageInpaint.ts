@@ -9,11 +9,16 @@ import { runImageOp } from "./imageTools/runner";
  * coarse-to-fine exemplar texture + diffusion start + seam blending), on the hole's region of
  * interest (≤ 2048 px); only the dilated hole is written back, every other pixel is unchanged.
  */
-export function runInpaint(
+export async function runInpaint(
   img: Rgba,
   mask: Uint8Array,
-  opts: { signal?: AbortSignal; maxWork?: number; dilate?: number; quality?: "fast" | "high"; onProgress?: (f: number) => void } = {},
+  opts: { signal?: AbortSignal; maxWork?: number; dilate?: number; quality?: "fast" | "high"; onProgress?: (f: number) => void; cloud?: boolean } = {},
 ): Promise<Rgba> {
-  if (mask.length !== img.width * img.height) return Promise.reject(new Error("The mask does not match the image size."));
-  return runImageOp({ op: "inpaintPro", img, mask, quality: opts.quality ?? "high", maxWork: opts.maxWork ?? 2048, dilate: opts.dilate ?? 2 }, opts.signal, opts.onProgress);
+  if (mask.length !== img.width * img.height) throw new Error("The mask does not match the image size.");
+  const local = () => runImageOp({ op: "inpaintPro", img, mask, quality: opts.quality ?? "high", maxWork: opts.maxWork ?? 2048, dilate: opts.dilate ?? 2 }, opts.signal, opts.onProgress);
+  // Batch 30: optional Modal GPU (LaMa) first when the server has it configured; pasted back inside the dilated
+  // mask only, so outside pixels stay byte-identical. Unconfigured / failed → the local engine, as before.
+  if (typeof window === "undefined" || opts.cloud === false) return local();
+  const { inpaintHybrid } = await import("./image/cloudImages");
+  return inpaintHybrid(img, mask, opts.dilate ?? 2, local, opts.signal);
 }

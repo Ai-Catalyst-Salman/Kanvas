@@ -3,7 +3,7 @@ import { resizeMask, type Rgba } from "../imageTools/core";
 import { encodeRgba, encodeRgbaLossless, loadRgba, type EncodedImage } from "../imageTools/raster";
 import { runImageOp } from "../imageTools/runner";
 import { subjectMaskProblem } from "../imageTools/geometry";
-import { getSubjectMask } from "../imageMaskCache";
+import { cachedMask, getSubjectMask, putMask } from "../imageMaskCache";
 import { runInpaint } from "../imageInpaint";
 import { DEFAULT_DECONTAMINATE } from "./bgMatting";
 import { guidedRadiusFor } from "./bgCutout";
@@ -29,6 +29,11 @@ export interface GrabResult {
 export type GrabStage = "Finding subject…" | "Cleaning background…" | "Separating layers…";
 
 export async function loadGrabSource(src: string, signal?: AbortSignal): Promise<{ full: Rgba; alpha: Float32Array }> {
+  // Batch 30: the Modal grab-cutout subject when the server has it configured (cached like a BG Remover mask).
+  if (!cachedMask(src) && typeof window !== "undefined") {
+    const cloud = await (await import("./cloudImages")).grabCutoutAlpha(src, signal);
+    if (cloud) putMask(src, cloud);
+  }
   const m = await getSubjectMask(src, { signal });
   const problem = subjectMaskProblem(m.alpha);
   if (problem) throw new Error(problem);

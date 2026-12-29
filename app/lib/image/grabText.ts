@@ -109,6 +109,62 @@ export function mergeOcrBlocks(items: OcrLine[], opts: { minConfidence?: number 
   return merged;
 }
 
+/**
+ * Batch 30: drop OCR "text" that is really artwork (a dove, a handshake, a border read as junk glyphs), so Grab
+ * Text never offers it and never erases it:
+ * - any box over 45 % of the image with fewer than 8 letters / digits;
+ * - symbol-heavy text (no letters / digits, or under 40 % of its characters) whose box is graphic-sized:
+ *   taller than 2.2 × the median readable line, or over 6 % of the image;
+ * - a low-confidence (< 50 %) fragment of ≤ 2 letters / digits covering over 3 % of the image.
+ * Small low-confidence fragments (Batch 10's "® |") stay listed, unticked.
+ */
+export function dropGraphicFalsePositives<T extends OcrLine>(lines: T[], imgW: number, imgH: number): T[] {
+  const area = Math.max(1, imgW * imgH);
+  const stats = lines.map((l) => {
+    const chars = l.text.replace(/\s+/g, "");
+    const alnum = (l.text.match(/[\p{L}\p{N}]/gu) ?? []).length;
+    const w = Math.max(0, l.bbox.x1 - l.bbox.x0);
+    const h = Math.max(0, l.bbox.y1 - l.bbox.y0);
+    return { l, alnum, ratio: alnum / Math.max(1, chars.length), h, share: (w * h) / area };
+  });
+  const readable = stats.filter((s) => s.alnum >= 2 && s.l.confidence >= 60).map((s) => s.h).sort((a, b) => a - b);
+  const medianH = readable.length ? readable[readable.length >> 1] : 0;
+  return stats
+    .filter((s) => {
+      if (s.share > 0.45 && s.alnum < 8) return false;
+      if ((s.alnum === 0 || s.ratio < 0.4) && ((medianH > 0 && s.h > 2.2 * medianH) || s.share > 0.06)) return false;
+      if (s.l.confidence < 50 && s.alnum <= 2 && s.share > 0.03) return false;
+      return true;
+    })
+    .map((s) => s.l);
+}
+
+/** Batch 30: cloud text blocks (pixels of the uploaded copy) → Grab Text lines in source pixels (× k). */
+export function cloudBlocksToLines(blocks: readonly { text: string; x: number; y: number; w: number; h: number; align?: "left" | "center" | "right"; confidence: number }[], k: number): GrabLine[] {
+  return blocks
+    .filter((b) => typeof b.text === "string" && b.text.trim() && [b.x, b.y, b.w, b.h].every((n) => Number.isFinite(n)) && b.w > 0 && b.h > 0)
+    .map((b) => ({
+      text: sanitizeOcrText(b.text),
+      confidence: Number.isFinite(b.confidence) ? b.confidence : 90,
+      bbox: { x0: b.x * k, y0: b.y * k, x1: (b.x + b.w) * k, y1: (b.y + b.h) * k },
+      align: b.align ?? "left",
+    }))
+    .filter((l) => l.text)
+    .sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
+}
+
+/**
+ * Batch 30: the convert plan of Grab Text from the reviewed list: ONLY ticked blocks become text layers and only
+ * their glyphs go into the removal mask (an unticked box, e.g. one drawn around artwork, is never erased).
+ * `k` maps the OCR image's pixels to `full`'s.
+ */
+export function planCheckedGrabText(el: ImageElement, full: Rgba, lines: readonly (OcrLine & { on: boolean; align?: "left" | "center" | "right" })[], k: number, fontFamily?: string) {
+  const chosen = lines.filter((l) => l.on);
+  const scaled = chosen.map((l) => ({ ...l, bbox: { x0: l.bbox.x0 * k, y0: l.bbox.y0 * k, x1: l.bbox.x1 * k, y1: l.bbox.y1 * k } }));
+  const plan = planGrabTextLayers(el, full, scaled, fontFamily);
+  return { ...plan, mask: buildTextRemovalMask(full, plan.boxes, 3) };
+}
+
 /** Otsu threshold of a luma histogram. */
 export function otsu(values: number[]): number {
   const hist = new Float64Array(256);

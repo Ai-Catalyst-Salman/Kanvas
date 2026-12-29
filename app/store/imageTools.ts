@@ -33,6 +33,8 @@ export interface OcrResult {
   natH: number;
   /** Batch 29: `align` from the paragraph layout; `text` is editable before converting. */
   lines: (OcrLine & { on: boolean; align?: "left" | "center" | "right" })[];
+  /** Batch 30: which engine read the text (Gemini / OCR.space / local), for the honest badge. */
+  engine?: { engine: "cloud" | "local"; providerLabel: string; fallbackReason?: string };
 }
 
 interface ImageToolsState {

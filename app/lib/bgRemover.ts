@@ -262,8 +262,11 @@ export async function removeImageBackground(src: string, opts: BgRemoveOptions =
   const { signal } = opts;
   if (signal?.aborted) throw aborted(signal);
   const run = (async () => {
-    const input = await sourceBlob(src, signal);
-    const out = await pickImpl()(input, opts);
+    const impl = pickImpl();
+    // Batch 30: the optional Modal GPU cut-out (BiRefNet / withoutBG) when the server has it configured; the
+    // on-device model otherwise or on any failure. Injected / mock removers (tests, smoke) never go to the cloud.
+    const cloud = impl === libraryImpl && typeof window !== "undefined" ? await (await import("./image/cloudImages")).removeBgViaCloud(src, signal) : null;
+    const out = cloud ?? (await impl(await sourceBlob(src, signal), opts));
     if (signal?.aborted) throw aborted(signal);
     if (!out || !out.size) throw new Error("Background removal returned no image.");
     if (opts.matte) {
