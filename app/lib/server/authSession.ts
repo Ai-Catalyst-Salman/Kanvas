@@ -31,6 +31,7 @@ import { USERINFO_URL, isAllowedWorkspaceEmail, isAllowedWorkspaceIdentity, norm
 import { RateLimiter, clientKey } from "../security";
 import { crossSite } from "./pixabay";
 import { googleJson, readCapped, type FetchLike } from "./shareEmail";
+import { recentlyLoggedIn, recordAuditEvent } from "./auditLog";
 
 export const SESSION_COOKIE = "kanvas_session";
 export const SESSION_HEADER = "x-kanvas-session";
@@ -222,6 +223,9 @@ export async function handleAuthSession(request: Request, deps: SessionDeps = {}
     const s: PersistedSession = { accessToken: token, expiresAt, email: id.email, name: typeof who.json.name === "string" ? who.json.name.slice(0, 200) : "", picture: safeAvatarUrl(who.json.picture), scopes };
     const sealed = sealSession(s, key);
     if (sealed.length > MAX_COOKIE_VALUE) return reply(200, { persisted: false, mode: "too_large" });
+    // Batch 33: admin activity log (identity only, never the token or cookie); an hourly token renewal isn't a new login.
+    if (!recentlyLoggedIn(id.email)) recordAuditEvent({ actorEmail: id.email, actorName: s.name, category: "auth", action: "login", summary: "Signed in to Kanvas" });
+
     return reply(200, { persisted: true, email: id.email, expiresAt }, { "set-cookie": sessionCookie(sealed, (expiresAt - now) / 1000, secure) });
   } catch {
     return fail(500, "INTERNAL");

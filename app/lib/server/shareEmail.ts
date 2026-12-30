@@ -35,6 +35,7 @@ import nodemailer from "nodemailer";
 import { InFlightLimiter, RateLimiter, clientKey } from "../security";
 import { DRIVE_API, KANVAS_APP_ORIGIN, USERINFO_URL, WORKSPACE_DOMAIN, isAllowedWorkspaceEmail, isAllowedWorkspaceIdentity, normalizeEmail } from "../drive/config";
 import { crossSite } from "./pixabay";
+import { recordAuditEvent } from "./auditLog";
 
 export const NOTIFY_MAX_BYTES = 8 * 1024;
 export const NOTIFY_FILE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -405,7 +406,12 @@ export async function handleShareNotifyRequest(request: Request, deps: NotifyDep
       const designTitle = cleanDesignTitle(typeof file.json.name === "string" && file.json.name.trim() ? file.json.name : input.value.designTitle);
       const sharerName = headerSafe(who.json.name, 80) || sender;
       const out = await sendShareNotificationEmail({ to: recipientEmail, replyTo: sender, designTitle, sharerName, sharerEmail: sender, role, shareUrl }, { env, transport: deps.transport });
-      if (out.sent) return reply(200, { sent: true });
+      if (out.sent) {
+        // Batch 33: admin activity log (design title + recipient count + role; never the email body or an address).
+        recordAuditEvent({ actorEmail: sender, actorName: sharerName, category: "share", action: "share_email", summary: `Shared "${designTitle}" with 1 teammate by email (${role})`, targetName: designTitle, targetId: fileId, meta: { recipients: 1, role } });
+        return reply(200, { sent: true });
+      }
+
       return out.code === "SMTP_NOT_CONFIGURED" ? notifyError(503, "SMTP_NOT_CONFIGURED") : notifyError(502, "SEND_FAILED");
     } finally {
       release();

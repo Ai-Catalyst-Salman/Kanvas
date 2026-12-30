@@ -3543,6 +3543,18 @@
             "live Chromium (127.0.0.1:3101, fake-Google + fake-AI + SMTP-sink preloads, KANVAS_TEAM_DRIVE_LOCAL_DIR) B32 13 / 13: User A uploads / makes a team folder / saves a design, User B sees them (Home, Uploads, Projects) through the cookie proxy and can't delete them, API negatives, click / panel-drag / canvas-drag into a frame with ring + preview + 1-step undo, no selection after stage drags, delete popover + Delete twice + Detach, Page menu at 1440 and 375, 0 overflow at 375 / 768 / 1024 / 1440, 0 console / CSP errors",
             "drawer jitter 261 STABLE, CLS 0; smoke 654 / 654; 77 upstream requests all answered by the local preloads, 0 refused; our server stopped; 0 mojibake"
         ]
+    },
+    "B33-OAUTH-TEAM-DRIVE-AND-ADMIN-AUDIT-LOGS": {
+        "title": "Batch 33: Universal `Kanvas` Shared Drive through an OAuth refresh token (no Service Account key; local → OAuth → Service Account driver order; cached, de-duplicated, sanitized token refresh) with a zero-dependency token mint script, a non-blocking audit log stored in the hidden `_kanvas_system` folder of the same library, and an admin-only plain-English Team Activity dashboard (/admin) with CSV export",
+        "completed": "2026-12-30",
+        "spec": "specs/parity/batch33-oauth-drive-and-admin-logs.md",
+        "verification": [
+            "new: lib/server/auditLog.ts, lib/server/adminLogs.ts, app/api/admin/{status,logs}/route.ts (no runtime export), app/admin/page.tsx, components/admin/{ClientAdmin,AdminDashboard,AdminLink}.tsx, scripts/mint-team-drive-token.mjs, tests/batch33-oauth-drive-and-admin-logs.test.ts (16 tests; 6 / 6 mutants killed: admin gate, fail-closed admin list, _kanvas_system guard, CSV neutralization, OAuth cache, OAuth error sanitization)",
+            "modified: lib/server/teamDrive.ts (OAuthRefreshTokens, oauthTeamConfig, driver order, teamDriveMode, system-item guards, audit hooks), lib/server/{imageAi,shareEmail,authSession}.ts (one non-blocking audit call each), components/editor/TopBar.tsx, components/home/HomeDashboard.tsx (conditional AdminLink), scripts/smoke.mjs (B33-0..3); package.json and .env.local untouched",
+            "typecheck 0, lint 0 / 0, vitest 1251 / 1251 (53 files, --no-file-parallelism); the 15 unhandled-rejection reports from batch8 / batch22 / batch24 mocks are identical on the stashed B32 tree",
+            "build: 0 .map files, 0 secret / env names in client chunks; startup JS by fetch-sum 580.1 / 573.3 / 571.2 KB, identical to the stashed B32 build measured the same way (+0.0 KB)",
+            "drawer jitter 261 STABLE, CLS 0; smoke 661 / 661 on 127.0.0.1:3101 (fake-Google + fake-AI + SMTP sink + local team store + KANVAS_TEAM_ADMIN_EMAILS): non-admin gets no link and the 403 'Admin Access Only' gate, admin timeline / chips / pills / search / details / CSV, hidden _kanvas_system, 0 px overflow at 375 / 768 / 1024 / 1440, 0 console / CSP / unhandled; 89 upstream requests all answered by the local fakes, 0 refused; server stopped; 0 mojibake"
+        ]
     }
   }
 }

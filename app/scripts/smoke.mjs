@@ -1,7 +1,7 @@
 // Browser smoke test for Milestone 1 + Batch 2 (left-rail creative tools) + Batch 3 (images, frames, templates) + Batch 4 (export, present, view-only) + 4A (pro canvas) + 4B (tables, grids, charts) + 4C (animations, transitions) + 4D (find & replace, stock media, presenter view, SVG / GIF export) + 4E-1 (Elements pills, graphics library, stickers, recents) + 4E-2/4E-3 (font drawer, extended Google Fonts catalogue). Usage: node scripts/smoke.mjs [baseUrl]
 // Uses the locally installed Google Chrome (channel "chrome") with a throwaway profile.
 import { chromium } from "@playwright/test";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { join } from "node:path";
 import { createFakeDrive, FAKE_API_KEY, FAKE_CLIENT_ID, FAKE_TOKEN } from "./fake-drive.mjs";
@@ -8618,6 +8618,226 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const unh32 = await p.evaluate(() => window.__unhandled ?? []);
   check("B32-6 Kahani Team uploads at 375 / 768 / 1024 / 1440: 0 px horizontal overflow; 0 console / CSP errors, 0 unhandled rejections", vp32.every((o) => o <= 0) && err32.length === 0 && csp32.length === 0 && unh32.length === 0, JSON.stringify({ vp32, err: err32.slice(0, 3), csp32, unh32: unh32.slice(0, 2) }));
   await B.c.close();
+}
+
+// ================= Batch 33: admin activity dashboard (/admin), audit capture, hidden _kanvas_system store =================
+// (The OAuth refresh-token Drive driver is proven against a mocked token endpoint in tests/batch33-*.test.ts.)
+{
+  const TEAM_DIR = process.env.KANVAS_TEAM_DRIVE_LOCAL_DIR;
+  const ADMIN33 = "salman.shaikh@kahanievents.in";
+  check("B33-0 harness: local team store + server-side fake Google (server started with KANVAS_TEAM_ADMIN_EMAILS=" + ADMIN33 + ")", !!TEAM_DIR && !!process.env.KANVAS_FAKE_SHARE_FIXTURES, "start with KANVAS_TEAM_DRIVE_LOCAL_DIR, the fake-share preload and KANVAS_TEAM_ADMIN_EMAILS");
+  const TOK_D = `${FAKE_TOKEN}-d33`;
+  const TOK_S = `${FAKE_TOKEN}-s33`;
+  const D33 = { displayName: "Designer", emailAddress: "designer@kahanievents.in" };
+  const S33 = { displayName: "Salman Shaikh", emailAddress: ADMIN33 };
+  const who = (u) => ({ email: u.emailAddress, email_verified: true, hd: "kahanievents.in", name: u.displayName });
+  shareFx({ __userinfo_by_token__: { [TOK_D]: who(D33), [TOK_S]: who(S33) } });
+  const FX33 = process.env.KANVAS_FAKE_AI_FIXTURES ?? null;
+  if (FX33) writeFileSync(FX33, JSON.stringify({ gemini: { blocks: [{ text: "Udaipur Gala", box_2d: [100, 100, 300, 800] }] } }));
+  const sfx = Date.now().toString(36).slice(-5);
+  const err33 = [];
+  const ctx33 = async (user, token, viewport = { width: 1440, height: 900 }) => {
+    const drive = createFakeDrive({ user, tokens: [token] });
+    const c = await browser.newContext({ viewport, teamTab: true, acceptDownloads: true });
+    await c.route((u) => u.hostname !== "127.0.0.1" && u.hostname !== "localhost", (route) => {
+      const url = route.request().url();
+      if (/openverse|iconify/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: /openverse/.test(url) ? '{"result_count":0,"page_count":0,"results":[]}' : "{}" });
+      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" });
+    });
+    await c.route((u) => u.pathname.startsWith("/api/stock/"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: '{"total":0,"totalHits":0,"hits":[]}' }));
+    await routeFakeGoogle(c, () => drive);
+    await configureFakeGoogle(c);
+    await c.addInitScript((t) => {
+      window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [], requests: 0 }, { token: t });
+      window.__csp33 = [];
+      window.__unh33 = [];
+      document.addEventListener("securitypolicyviolation", (e) => window.__csp33.push(`${e.violatedDirective} ${e.blockedURI}`));
+      window.addEventListener("unhandledrejection", (e) => window.__unh33.push(String(e.reason).slice(0, 160)));
+    }, token);
+    const p = await c.newPage();
+    p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err33.push(m.text().slice(0, 200)));
+    p.on("pageerror", (e) => err33.push(String(e).slice(0, 200)));
+    return { c, p };
+  };
+  const tab33 = async (p, name) => {
+    const t = p.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name, exact: true });
+    if ((await t.getAttribute("aria-selected")) !== "true") await t.click();
+  };
+  const api33 = (p, method, path, token, body) =>
+    p.evaluate(async ([m, u, t, b]) => {
+      const h = t ? { authorization: `Bearer ${t}` } : {};
+      if (b !== null) h["content-type"] = "application/json";
+      const r = await fetch(u, { method: m, credentials: "omit", headers: h, body: b === null ? undefined : JSON.stringify(b) });
+      return { status: r.status, cc: r.headers.get("cache-control"), text: await r.text() };
+    }, [method, path, token, body ?? null]);
+  const statusOf = (p) => p.waitForResponse((r) => new URL(r.url()).pathname === "/api/admin/status", { timeout: 30000 }).then(async (r) => ({ status: r.status(), json: await r.json().catch(() => null) })).catch(() => null);
+  const overflow33 = (p) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+  // ---- Designer (regular teammate): no Admin link; /admin shows "Admin Access Only" (403 from the API, no data).
+  const D = await ctx33(D33, TOK_D);
+  const dStatusP = statusOf(D.p);
+  await gotoSignedIn(D.p, `${BASE}/?view=editor`);
+  await D.p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 20000 });
+  const dStatus = await dStatusP;
+  await D.p.waitForTimeout(300);
+  const dLinks = await D.p.locator("[data-admin-link]").count();
+  // Activity: upload a PNG to Kahani Team, create "Udaipur Gala", run cloud Grab Text, plus a formula-named folder.
+  await tab33(D.p, "Uploads");
+  const decor = `b33-stage-decor-${sfx}.png`;
+  const png33 = join(OUT, decor);
+  writeFileSync(png33, makePng(240, 160, [40, 120, 200]));
+  await D.p.getByLabel("Upload images to Kahani Team").setInputFiles(png33);
+  await D.p.getByRole("button", { name: `Add ${decor} from Kahani Team` }).waitFor({ timeout: 20000 });
+  const gala = `Udaipur Gala ${sfx}`;
+  await tab33(D.p, "Projects");
+  await D.p.getByRole("tablist", { name: "Projects view" }).getByRole("tab", { name: "Kahani Team" }).click();
+  await D.p.locator("[data-team-projects]").waitFor({ timeout: 15000 });
+  await D.p.getByRole("button", { name: "New folder", exact: true }).click();
+  await D.p.getByLabel("New team folder name").fill(gala);
+  await D.p.getByRole("button", { name: "Create", exact: true }).click();
+  await D.p.getByRole("button", { name: `Open team folder ${gala}` }).waitFor({ timeout: 15000 });
+  const projText = await D.p.locator("[data-team-projects]").innerText();
+  const formula = `=SUM(1+1) ${sfx}`;
+  const fRes = await api33(D.p, "POST", "/api/team-drive/folders", TOK_D, { name: formula });
+  const ocrImg = `data:image/png;base64,${makePng(320, 120, [250, 250, 250]).toString("base64")}`;
+  const aiRes = await api33(D.p, "POST", "/api/image-ai", TOK_D, { action: "grab-text-ocr", image: ocrImg });
+  const dLogs = await api33(D.p, "GET", "/api/admin/logs", TOK_D);
+  const dLogsAnon = await api33(D.p, "GET", "/api/admin/logs", null);
+  const dFolders = await api33(D.p, "GET", "/api/team-drive/folders", TOK_D);
+  const dUploads = await api33(D.p, "GET", "/api/team-drive/uploads", TOK_D);
+  const dLogsResp = D.p.waitForResponse((r) => new URL(r.url()).pathname === "/api/admin/logs", { timeout: 30000 }).then((r) => r.status()).catch(() => null);
+  await gotoSignedIn(D.p, `${BASE}/admin`);
+  await D.p.locator("[data-admin-gate]").waitFor({ timeout: 20000 });
+  const dGate = await D.p.locator("[data-admin-gate]").innerText();
+  const dGateStatus = await dLogsResp;
+  const dBody = await D.p.locator("body").innerText();
+  check(
+    "B33-1a regular teammate: /api/admin/status {isAdmin:false}, no Admin link; /admin shows 'Admin Access Only' + Back to Kanvas (API 403 ADMIN_ONLY, anonymous 401, no log data)",
+    dStatus?.status === 200 && dStatus.json?.isAdmin === false && Object.keys(dStatus.json).length === 1 && dLinks === 0 && /Admin Access Only/.test(dGate) && /Back to Kanvas/.test(dGate) && dGateStatus === 403 && dLogs.status === 403 && /ADMIN_ONLY/.test(dLogs.text) && dLogsAnon.status === 401 && !/Udaipur|stage-decor|salman/i.test(dBody),
+    JSON.stringify({ dStatus, dLinks, dGate: dGate.slice(0, 80), dGateStatus, dLogs: dLogs.status, anon: dLogsAnon.status }),
+  );
+
+  // ---- Admin: Admin link on Home and in the editor; the timeline shows the designer's actions in plain English.
+  const S = await ctx33(S33, TOK_S);
+  const sStatusP = statusOf(S.p);
+  await gotoSignedIn(S.p, `${BASE}/`);
+  const sStatus = await sStatusP;
+  const railLink = S.p.locator("[data-home] [data-admin-link]");
+  const railShown = await railLink.waitFor({ timeout: 15000 }).then(() => true, () => false);
+  const sFolders = await api33(S.p, "GET", "/api/team-drive/folders", TOK_S);
+  const sUploads = await api33(S.p, "GET", "/api/team-drive/uploads", TOK_S);
+  const apiAll = await api33(S.p, "GET", "/api/admin/logs?range=7d&limit=500", TOK_S);
+  const all = JSON.parse(apiAll.text);
+  await railLink.click();
+  await S.p.waitForURL((u) => u.pathname === "/admin", { timeout: 15000 });
+  await S.p.locator("[data-admin-dashboard]").waitFor({ timeout: 20000 });
+  const feed = S.p.locator("[data-admin-feed] > li");
+  await feed.first().waitFor({ timeout: 20000 });
+  const summaries = await S.p.locator("[data-admin-feed] [data-summary]").allInnerTexts();
+  const chip = S.p.locator('[data-person-chip="designer@kahanievents.in"]');
+  const chipCount = Number(await chip.locator("[data-person-count]").innerText());
+  const apiDesigner = all.people?.find((x) => x.email === "designer@kahanievents.in")?.count;
+  const cards = await S.p.locator("[data-admin-card]").allInnerTexts();
+  const health = await S.p.locator("[data-health]").allInnerTexts();
+  const wantSummaries = [`Uploaded "${decor}" to Kahani Team`, `Created team folder "${gala}"`];
+  const aiRow = summaries.find((s) => /^Used Grab Text|^Grab Text/.test(s));
+  check(
+    "B33-1b admin: status {isAdmin:true}, Admin link on Home → /admin; summary cards + health pills; the designer's upload, 'Udaipur Gala' folder and Grab Text run are in the plain-English feed; chip count = API count",
+    sStatus?.json?.isAdmin === true && railShown && apiAll.status === 200 && apiAll.cc === "private, no-store" && wantSummaries.every((w) => summaries.includes(w)) && !!aiRow && chipCount === apiDesigner && chipCount >= 3 && cards.length === 4 && /Active teammates today/.test(cards[0]) && health.length === 4 && /Universal Drive\s*Local test store/.test(health[0]) && !/AIza|Bearer|fake-access-token|kanvasroot|SECRET/i.test(apiAll.text),
+    JSON.stringify({ sStatus, railShown, top: summaries.slice(0, 6), aiRow, chipCount, apiDesigner, cards, health, ai: aiRes.status }),
+  );
+
+  // ---- Filters: person chip, category pills, search; a row expands into readable details.
+  await chip.click();
+  await S.p.waitForTimeout(700);
+  const actors = await S.p.locator("[data-admin-feed] > li").evaluateAll((n) => n.map((x) => x.getAttribute("data-actor")));
+  await S.p.getByRole("group", { name: "Category" }).getByRole("button", { name: "Uploads", exact: true }).click();
+  await S.p.waitForTimeout(700);
+  const upActions = await S.p.locator("[data-admin-feed] > li").evaluateAll((n) => n.map((x) => x.getAttribute("data-admin-event")));
+  await S.p.getByRole("group", { name: "Category" }).getByRole("button", { name: "AI Tools", exact: true }).click();
+  await S.p.waitForTimeout(700);
+  const aiActions = await S.p.locator("[data-admin-feed] > li").evaluateAll((n) => n.map((x) => x.getAttribute("data-admin-event")));
+  await S.p.getByRole("group", { name: "Category" }).getByRole("button", { name: "All", exact: true }).click();
+  await S.p.getByLabel("Search activity").fill(gala);
+  await S.p.waitForTimeout(1100);
+  const searched = await S.p.locator("[data-admin-feed] [data-summary]").allInnerTexts();
+  await S.p.locator("[data-admin-feed] > li button").first().click();
+  const details = await S.p.locator("[data-admin-details]").innerText().catch(() => "");
+  check(
+    "B33-1c filters: the designer chip shows only the designer's rows; Uploads / AI Tools pills filter by category; search finds the 'Udaipur Gala' row; a row expands into readable details",
+    actors.length > 0 && actors.every((a) => a === "designer@kahanievents.in") && upActions.length > 0 && upActions.every((a) => a === "upload_image" || a === "delete_item") && aiActions.length > 0 && aiActions.every((a) => /^ai_/.test(a)) && searched.length === 1 && searched[0] === `Created team folder "${gala}"` && /Item:\s*Udaipur Gala/.test(details) && /Exact time:/.test(details),
+    JSON.stringify({ actors: [...new Set(actors)], upActions: [...new Set(upActions)], aiActions: [...new Set(aiActions)], searched, details: details.slice(0, 120) }),
+  );
+
+  // ---- Download CSV: a real attachment, formula cells neutralized.
+  await S.p.getByLabel("Search activity").fill("");
+  await S.p.waitForTimeout(1100);
+  const dl = S.p.waitForEvent("download", { timeout: 20000 });
+  await S.p.getByRole("button", { name: "Download CSV" }).click();
+  const file = await dl;
+  const csvPath = join(OUT, "b33-activity.csv");
+  await file.saveAs(csvPath);
+  const csv = readFileSync(csvPath, "utf8").replace(/^\uFEFF/, "");
+  const lines = csv.split("\r\n").filter(Boolean);
+  const cells = lines.flatMap((l) => l.slice(1, -1).split('","'));
+  check(
+    "B33-1d Download CSV: kanvas-activity-logs.csv with a header + the designer's rows; the '=SUM(1+1)' folder name is neutralized ('=…); no cell starts with = + - @",
+    file.suggestedFilename() === "kanvas-activity-logs.csv" && fRes.status === 200 && /^"Time \(IST\)","Time \(UTC\)","Person","Email"/.test(lines[0]) && csv.includes(`Uploaded ""${decor}"" to Kahani Team`) && csv.includes(`"'${formula}"`) && cells.every((c) => !/^[=+\-@]/.test(c)),
+    JSON.stringify({ name: file.suggestedFilename(), lines: lines.length, head: lines[0]?.slice(0, 60), formula: csv.includes(`"'${formula}"`) }),
+  );
+
+  // ---- Live Check 2: the hidden system store exists but nobody sees it (Projects / Uploads, both users, API + UI).
+  const sysOnDisk = (() => {
+    try {
+      return readdirSync(join(TEAM_DIR, "items")).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(readFileSync(join(TEAM_DIR, "items", n), "utf8"))).filter((m) => m.name === "_kanvas_system" || m.name === "_kanvas_audit_log.json").map((m) => `${m.name}:${m.kind}`);
+    } catch {
+      return [];
+    }
+  })();
+  const hiddenApi = [dFolders, dUploads, sFolders, sUploads].every((r) => r.status === 200 && !/_kanvas_system|_kanvas_audit_log/.test(r.text));
+  const sysId = (() => {
+    try {
+      return readdirSync(join(TEAM_DIR, "items")).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(readFileSync(join(TEAM_DIR, "items", n), "utf8"))).find((m) => m.name === "_kanvas_audit_log.json")?.id ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  const delSys = sysId ? await api33(S.p, "DELETE", `/api/team-drive/item/${sysId}`, TOK_S) : null;
+  const getSys = sysId ? await api33(S.p, "GET", `/api/team-drive/file/${sysId}`, TOK_S) : null;
+  check(
+    "B33-2 _kanvas_system / _kanvas_audit_log.json exist in the team store but never appear in Projects or Uploads (designer + admin, API and UI); DELETE / GET on them → 403 even for an admin",
+    sysOnDisk.includes("_kanvas_system:system") && sysOnDisk.includes("_kanvas_audit_log.json:system") && hiddenApi && !/_kanvas/.test(projText) && delSys?.status === 403 && getSys?.status === 403,
+    JSON.stringify({ sysOnDisk, hiddenApi, delSys: delSys?.status, getSys: getSys?.status }),
+  );
+
+  // ---- Live Check 4: /admin and / at 375 / 768 / 1024 / 1440 → 0 px horizontal overflow; Admin link in the editor top bar; 0 errors / CSP.
+  const vpAdmin = [];
+  for (const [w, h] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+    await S.p.setViewportSize({ width: w, height: h });
+    await S.p.waitForTimeout(350);
+    vpAdmin.push(await overflow33(S.p));
+  }
+  await S.p.getByRole("link", { name: /Back to Kanvas/ }).first().click();
+  await S.p.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
+  await S.p.locator("[data-home]").waitFor({ timeout: 20000 }).catch(() => {});
+  const vpHome = [];
+  for (const [w, h] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+    await S.p.setViewportSize({ width: w, height: h });
+    await S.p.waitForTimeout(350);
+    vpHome.push(await overflow33(S.p));
+  }
+  await gotoSignedIn(S.p, `${BASE}/?view=editor`);
+  const topLink = await S.p.locator("[data-kv-topbar] [data-admin-link]").waitFor({ timeout: 15000 }).then(() => true, () => false);
+  const csp33 = [...(await D.p.evaluate(() => window.__csp33)), ...(await S.p.evaluate(() => window.__csp33))];
+  const unh33 = [...(await D.p.evaluate(() => window.__unh33)), ...(await S.p.evaluate(() => window.__unh33))];
+  check(
+    "B33-3 /admin and / at 375 / 768 / 1024 / 1440: 0 px horizontal overflow; the admin also gets the Admin link in the editor top bar; 0 console / CSP errors, 0 unhandled rejections",
+    vpAdmin.every((o) => o <= 0) && vpHome.every((o) => o <= 0) && topLink && err33.length === 0 && csp33.length === 0 && unh33.length === 0,
+    JSON.stringify({ vpAdmin, vpHome, topLink, err: err33.slice(0, 3), csp33, unh33: unh33.slice(0, 2) }),
+  );
+  if (FX33) writeFileSync(FX33, "{}");
+  await D.c.close();
+  await S.c.close();
 }
 
 {

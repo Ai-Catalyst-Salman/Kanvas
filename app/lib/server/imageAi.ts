@@ -15,6 +15,7 @@ import { InFlightLimiter, RateLimiter, clientKey, sniffImageMime } from "../secu
 import { USERINFO_URL, isAllowedWorkspaceIdentity } from "../drive/config";
 import { googleJson, readCapped, type FetchLike } from "./shareEmail";
 import { crossSite } from "./pixabay";
+import { recordAuditEvent, type AuditAction } from "./auditLog";
 
 export const IMAGE_AI_ACTIONS = ["grab-text-ocr", "remove-bg", "inpaint", "upscale", "grab-cutout", "generate-bg"] as const;
 export type ImageAiAction = (typeof IMAGE_AI_ACTIONS)[number];
@@ -571,6 +572,24 @@ export function handleImageAiStatus(request: Request, deps: ImageAiDeps = {}): A
   }
 }
 
+// Batch 33: the admin activity log entry of one cloud AI run (action, engine and provider names only, never image data or prompt).
+const AI_AUDIT: Record<ImageAiAction, [AuditAction, string]> = {
+  "grab-text-ocr": ["ai_grab_text", "Grab Text"],
+  "generate-bg": ["ai_bg_generate", "BG Generate"],
+  "remove-bg": ["ai_remove_bg", "BG Remover"],
+  inpaint: ["ai_inpaint", "Magic Eraser"],
+  upscale: ["ai_upscale", "Upscaler"],
+  "grab-cutout": ["ai_grab_cutout", "Magic Grab"],
+};
+const PROVIDER_NAME: Record<string, string> = { gemini: "Gemini", ocrspace: "OCR.space", cloudflare: "Cloudflare", modal: "Modal GPU" };
+
+function auditAi(email: string, name: unknown, action: ImageAiAction, r: { ok: true; provider: string } | { ok: false; code: string }) {
+  const [tag, label] = AI_AUDIT[action];
+  const who = { actorEmail: email, actorName: typeof name === "string" ? name : "", category: "ai" as const, action: tag };
+  if (r.ok) recordAuditEvent({ ...who, summary: `Used ${label} (Cloud AI · ${PROVIDER_NAME[r.provider] ?? r.provider})`, meta: { engine: "cloud", provider: PROVIDER_NAME[r.provider] ?? r.provider } });
+  else recordAuditEvent({ ...who, status: "error", summary: `${label}: cloud AI unavailable, the in-browser engine was used`, meta: { engine: "local-fallback", code: r.code } });
+}
+
 /** POST /api/image-ai. Gate order: method, site, burst, type, token, size, JSON, input, in-flight, identity, quota, provider. */
 export async function handleImageAiRequest(request: Request, deps: ImageAiDeps = {}): Promise<AiResult> {
   try {
@@ -610,18 +629,23 @@ export async function handleImageAiRequest(request: Request, deps: ImageAiDeps =
         const g = (deps.generateLimiter ?? generateLimiter).check(`gen:${id.email}`);
         if (!g.ok) return aiError(429, "RATE_LIMITED", { "retry-after": String(g.retryAfter) });
         const r = await runCloudflareGenerateBg(v.prompt, v.width, v.height, { fetch: f, env });
+        auditAi(id.email, who.json.name, v.action, r);
         return r.ok ? reply(200, { ok: true, engine: "cloud", provider: r.provider, ...r.value }) : providerFailed(r.code);
       }
       if (v.action === "grab-text-ocr") {
         const g = await runGeminiGrabText(v.image.dataUrl, v.image.width, v.image.height, { fetch: f, env });
+        if (g.ok) auditAi(id.email, who.json.name, v.action, g);
         if (g.ok) return reply(200, { ok: true, engine: "cloud", provider: g.provider, width: v.image.width, height: v.image.height, blocks: g.value });
         const o = await runOcrSpaceBackup(v.image.dataUrl, v.image.width, v.image.height, { fetch: f, env });
+        auditAi(id.email, who.json.name, v.action, o.ok ? o : { ok: false, code: g.code === "PROVIDER_NOT_CONFIGURED" ? o.code : g.code });
         if (o.ok) return reply(200, { ok: true, engine: "cloud", provider: o.provider, width: v.image.width, height: v.image.height, blocks: o.value, fallbackReason: g.code });
         return providerFailed(g.code === "PROVIDER_NOT_CONFIGURED" ? o.code : g.code);
       }
       const payload = v.action === "inpaint" ? { image: v.image.dataUrl, mask: v.mask.dataUrl } : v.action === "upscale" ? { image: v.image.dataUrl, scale: v.scale } : { image: v.image.dataUrl };
       const r = await runModalGpuAction(v.action, payload, { fetch: f, env });
-      return r.ok ? reply(200, { ok: true, engine: "cloud", provider: r.provider, ...r.value }) : providerFailed(r.code);
+      auditAi(id.email, who.json.name, v.action, r);
+      return r.ok
+ ? reply(200, { ok: true, engine: "cloud", provider: r.provider, ...r.value }) : providerFailed(r.code);
     } finally {
       release();
     }

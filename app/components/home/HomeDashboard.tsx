@@ -38,6 +38,7 @@ import type { Unit } from "@/lib/units";
 import { CUSTOM_MAX, CUSTOM_MIN, QUICK_CREATE, homeDesigns, initials, matchesQuery, parseCustomSize, type DesignCard } from "@/lib/home";
 import { TEMPLATES, TEMPLATE_CATEGORIES, type Template, type TemplateCategory } from "@/lib/templates";
 import { ScaledPage } from "../editor/PageView";
+import { AdminLink } from "../admin/AdminLink";
 import { cx } from "../editor/ui";
 import { DriveThumb } from "../editor/drive/DriveUI";
 import { AccountPopover, useDismiss } from "../editor/drive/AccountPopover";
@@ -350,6 +351,8 @@ export function HomeDashboard() {
         <RailButton label="Templates" icon={LayoutTemplate} active={mode === "templates"} onClick={() => setMode("templates")} />
         <RailButton label="Brand" icon={Palette} onClick={() => goEditor("brand")} />
         <div className="flex-1" />
+        <AdminLink variant="rail" />
+
         <Popover open={accountOpen} onClose={closeAccount}>
           <button
             type="button"

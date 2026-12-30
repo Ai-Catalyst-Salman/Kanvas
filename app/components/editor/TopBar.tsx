@@ -14,6 +14,7 @@ import { openSaveTemplateDialog } from "@/store/savedTemplates";
 import { goHome } from "../home/homeActions";
 import { newDesign } from "./drive/driveRuntime";
 import { useDrive } from "@/store/drive";
+import { AdminLink } from "../admin/AdminLink";
 
 /** New design: into the current Drive folder when signed in (no confirm: the open one is saved there). */
 function startNew(w: number, h: number) {
@@ -206,7 +207,9 @@ export function TopBar() {
           <CommentsButton />
           <PresentSplit />
           <ShareButton />
+          <AdminLink variant="topbar" />
           <AccountBadge />
+
         </div>
       </div>
       {guidesDialog && <AddGuidesDialog onClose={() => setGuidesDialog(false)} />}

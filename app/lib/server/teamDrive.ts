@@ -5,12 +5,21 @@
  * team folders / designs (`*.kanvas.json`). Every verified @kahanievents.in employee reads the same library; only
  * the creator of an item (appProperties.kanvasUploaderEmail) or a team admin (KANVAS_TEAM_ADMIN_EMAILS) deletes it.
  *
- * Drivers (same interface, same security checks above them):
- * - Google: a Service Account signs its own RS256 JWT with node:crypto, swaps it for an access token at
- *   oauth2.googleapis.com (cached, refreshed 5 min early) and calls Drive v3 with native fetch
- *   (supportsAllDrives, `redirect: "error"`, AbortSignal.timeout). Env (server-only, never NEXT_PUBLIC_):
- *   KANVAS_DRIVE_ROOT_FOLDER_ID, KANVAS_DRIVE_SA_EMAIL, KANVAS_DRIVE_SA_PRIVATE_KEY (PEM; real or escaped \n).
- * - Local: KANVAS_TEAM_DRIVE_LOCAL_DIR, a flat directory store for tests and local runs (ignored on Vercel).
+ * Drivers (same interface, same security checks above them), chosen in this order:
+ * 1. Local: KANVAS_TEAM_DRIVE_LOCAL_DIR, a flat directory store for tests and local runs (refused on Vercel).
+ * 2. Google, OAuth refresh token (Batch 33, "oauth"): a Workspace Manager of the `Kanvas` Shared Drive mints a
+ *    refresh token once (scripts/mint-team-drive-token.mjs); the server swaps it for access tokens at
+ *    oauth2.googleapis.com (cached, refreshed 5 min early, one exchange in flight). No Service Account key is
+ *    needed, so the `iam.managed.disableServiceAccountKeyCreation` org policy doesn't block it. Env:
+ *    KANVAS_DRIVE_ROOT_FOLDER_ID, KANVAS_DRIVE_REFRESH_TOKEN, KANVAS_DRIVE_OAUTH_CLIENT_ID (else GOOGLE_CLIENT_ID,
+ *    else NEXT_PUBLIC_GOOGLE_CLIENT_ID: a client id is public anyway), KANVAS_DRIVE_OAUTH_CLIENT_SECRET (else
+ *    GOOGLE_CLIENT_SECRET; never a NEXT_PUBLIC_ value).
+ * 3. Google, Service Account ("service-account"): signs its own RS256 JWT with node:crypto for the same token
+ *    endpoint. Env: KANVAS_DRIVE_ROOT_FOLDER_ID, KANVAS_DRIVE_SA_EMAIL, KANVAS_DRIVE_SA_PRIVATE_KEY (PEM).
+ * Both Google modes call Drive v3 with native fetch (supportsAllDrives, `redirect: "error"`, AbortSignal.timeout).
+ *
+ * Batch 33: `_kanvas_system/` (the admin audit log) is internal: hidden from every listing, and no team-drive
+ * route reads, streams, overwrites or deletes it (403 FORBIDDEN); folder names starting `_kanvas_` are reserved.
  *
  * Every id / parentId is checked against /^[A-Za-z0-9_-]{8,128}$/ and then proven to live under the root by
  * walking its parents (depth <= 8, cycle-safe) before anything is read, streamed, created in, updated or deleted.
@@ -25,6 +34,7 @@ import { USERINFO_URL, isAllowedWorkspaceEmail, isAllowedWorkspaceIdentity, norm
 import { SESSION_COOKIE, openSession, readCookie, sessionKey, type SessionEnv } from "./authSession";
 import { googleJson, readCapped, type FetchLike } from "./shareEmail";
 import { imageSize, notSameOrigin } from "./imageAi";
+import { recordAuditEvent, type AuditCategory } from "./auditLog";
 
 // ---------------------------------------------------------------- limits and codes
 
@@ -67,6 +77,7 @@ export type TeamCode =
   | "METHOD_NOT_ALLOWED"
   | "UNSUPPORTED_MEDIA_TYPE"
   | "UPSTREAM_ERROR"
+  | "OAUTH_REFRESH_FAILED"
   | "INTERNAL";
 
 export class TeamDriveError extends Error {
@@ -203,21 +214,116 @@ export interface GoogleTeamConfig {
   privateKey: string;
 }
 
-export type TeamDriveConfig = { driver: "google"; google: GoogleTeamConfig } | { driver: "local"; dir: string } | null;
+/** Batch 33: a Workspace user's OAuth refresh token (Manager of the `Kanvas` Shared Drive) instead of a key file. */
+export interface OAuthTeamConfig {
+  rootId: string;
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+}
 
-/** Which driver this server runs (Google when its three values are valid; the local dir never on Vercel). */
+export type TeamDriveConfig =
+  | { driver: "google"; auth: "service-account"; google: GoogleTeamConfig }
+  | { driver: "google"; auth: "oauth"; oauth: OAuthTeamConfig }
+  | { driver: "local"; dir: string }
+  | null;
+
+/** The public, secret-free name of the storage mode (admin health pill; never an email, id or key). */
+export type TeamDriveMode = "oauth" | "service-account" | "local" | "none";
+
+const CLIENT_ID_RE = /^[0-9A-Za-z][0-9A-Za-z._-]{4,150}\.apps\.googleusercontent\.com$/;
+const REFRESH_TOKEN_RE = /^[A-Za-z0-9._~+/-]{20,1024}$/;
+const firstSet = (...v: (string | undefined)[]) => v.map((x) => (x ?? "").trim()).find((x) => x.length > 0) ?? "";
+
+/** The OAuth refresh-token settings when all four are present and well-formed (secrets never from NEXT_PUBLIC_*). */
+export function oauthTeamConfig(env: Env = process.env): OAuthTeamConfig | null {
+  const rootId = (env.KANVAS_DRIVE_ROOT_FOLDER_ID ?? "").trim();
+  const refreshToken = (env.KANVAS_DRIVE_REFRESH_TOKEN ?? "").trim();
+  const clientId = firstSet(env.KANVAS_DRIVE_OAUTH_CLIENT_ID, env.GOOGLE_CLIENT_ID, env.NEXT_PUBLIC_GOOGLE_CLIENT_ID);
+  const clientSecret = firstSet(env.KANVAS_DRIVE_OAUTH_CLIENT_SECRET, env.GOOGLE_CLIENT_SECRET);
+  if (!TEAM_ID_RE.test(rootId) || !REFRESH_TOKEN_RE.test(refreshToken) || !CLIENT_ID_RE.test(clientId) || clientSecret.length < 8 || clientSecret.length > 256 || /\s/.test(clientSecret)) return null;
+  return { rootId, clientId, clientSecret, refreshToken };
+}
+
+/**
+ * Which driver this server runs. Order: the local dir (never on Vercel), then the OAuth refresh token, then the
+ * Service Account (each only when all its values are valid), else null.
+ */
 export function teamDriveConfig(env: Env = process.env): TeamDriveConfig {
+  const dir = (env.KANVAS_TEAM_DRIVE_LOCAL_DIR ?? "").trim();
+  if (dir && env.VERCEL !== "1") return { driver: "local", dir };
+  const oauth = oauthTeamConfig(env);
+  if (oauth) return { driver: "google", auth: "oauth", oauth };
   const rootId = (env.KANVAS_DRIVE_ROOT_FOLDER_ID ?? "").trim();
   const clientEmail = (env.KANVAS_DRIVE_SA_EMAIL ?? "").trim();
   const privateKey = env.KANVAS_DRIVE_SA_PRIVATE_KEY ?? "";
-  if (TEAM_ID_RE.test(rootId) && /^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(clientEmail) && privateKey.includes("PRIVATE KEY")) return { driver: "google", google: { rootId, clientEmail, privateKey } };
-  const dir = (env.KANVAS_TEAM_DRIVE_LOCAL_DIR ?? "").trim();
-  if (dir && env.VERCEL !== "1") return { driver: "local", dir };
+  if (TEAM_ID_RE.test(rootId) && /^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(clientEmail) && privateKey.includes("PRIVATE KEY")) return { driver: "google", auth: "service-account", google: { rootId, clientEmail, privateKey } };
   return null;
 }
 
+export function teamDriveMode(env: Env = process.env): TeamDriveMode {
+  const c = teamDriveConfig(env);
+  return !c ? "none" : c.driver === "local" ? "local" : c.auth;
+}
+
+/** Something that hands out a Drive access token (cached). */
+export interface AccessTokenSource {
+  get(): Promise<string>;
+}
+
+/**
+ * Batch 33: access tokens from the OAuth refresh token (`grant_type=refresh_token`), cached in memory and refreshed
+ * 5 minutes before they expire; concurrent callers share one exchange. A refused grant (revoked / expired token,
+ * wrong client) becomes the bare code OAUTH_REFRESH_FAILED and is not retried for 30 s; Google's answer, the
+ * refresh token and the client secret never leave this class.
+ */
+export class OAuthRefreshTokens implements AccessTokenSource {
+  private cached: { token: string; exp: number } | null = null;
+  private pending: Promise<string> | null = null;
+  private failedUntil = 0;
+  constructor(
+    private readonly cfg: OAuthTeamConfig,
+    private readonly fetchFn: FetchLike,
+    private readonly now: () => number = Date.now,
+  ) {}
+  async get(): Promise<string> {
+    if (this.cached && this.cached.exp - 5 * 60_000 > this.now()) return this.cached.token;
+    if (this.failedUntil > this.now()) throw err("OAUTH_REFRESH_FAILED", 503);
+    this.pending ??= this.exchange().finally(() => (this.pending = null));
+    return this.pending;
+  }
+  private async exchange(): Promise<string> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(GOOGLE_TOKEN_URL, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: this.cfg.refreshToken, client_id: this.cfg.clientId, client_secret: this.cfg.clientSecret }).toString(),
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.timeout(DRIVE_TIMEOUT_MS),
+      });
+    } catch {
+      throw err("STORAGE_ERROR", 502);
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        this.failedUntil = this.now() + 30_000; // invalid_grant / invalid_client: a new token is needed, don't hammer Google
+        throw err("OAUTH_REFRESH_FAILED", 503);
+      }
+      throw err("STORAGE_ERROR", 502);
+    }
+    const j = (await res.json().catch(() => null)) as { access_token?: unknown; expires_in?: unknown } | null;
+    if (!j || typeof j.access_token !== "string" || !j.access_token) throw err("STORAGE_ERROR", 502);
+    const ttl = Number(j.expires_in);
+    this.cached = { token: j.access_token, exp: this.now() + (Number.isFinite(ttl) && ttl > 0 ? ttl : 3600) * 1000 };
+    return j.access_token;
+  }
+}
+
 /** Service Account access token, cached in memory and refreshed 5 minutes before it expires. */
-export class ServiceAccountTokens {
+export class ServiceAccountTokens implements AccessTokenSource {
   private cached: { token: string; exp: number } | null = null;
   private pending: Promise<string> | null = null;
   constructor(
@@ -355,13 +461,17 @@ function concat(parts: Uint8Array[], n = parts.reduce((a, p) => a + p.byteLength
 
 export class GoogleTeamDriver implements TeamDriveDriver {
   readonly kind = "google" as const;
-  private readonly tokens: ServiceAccountTokens;
+  /** Batch 33: how this driver authenticates (same Drive v3 calls either way). */
+  readonly auth: "oauth" | "service-account";
+  readonly tokens: AccessTokenSource;
   constructor(
-    private readonly cfg: GoogleTeamConfig,
+    private readonly cfg: GoogleTeamConfig | OAuthTeamConfig,
     private readonly fetchFn: FetchLike = fetch as FetchLike,
     now: () => number = Date.now,
   ) {
-    this.tokens = new ServiceAccountTokens(cfg, fetchFn, now);
+    const oauth = "refreshToken" in cfg;
+    this.auth = oauth ? "oauth" : "service-account";
+    this.tokens = oauth ? new OAuthRefreshTokens(cfg, fetchFn, now) : new ServiceAccountTokens(cfg, fetchFn, now);
   }
   async rootId() {
     return this.cfg.rootId;
@@ -594,6 +704,12 @@ export class LocalTeamDriver implements TeamDriveDriver {
 
 // ---------------------------------------------------------------- the service (every security rule)
 
+/** Batch 33: the internal system folder / audit file inside the `Kanvas` root (admin-only data). */
+export const SYSTEM_FOLDER_NAME = "_kanvas_system";
+export const AUDIT_FILE_NAME = "_kanvas_audit_log.json";
+/** Internal items: never listed, read, streamed, overwritten or deleted through /api/team-drive/**. */
+export const isSystemItem = (i: Pick<TeamItem, "kind" | "name">) => i.kind === "system" || i.name === SYSTEM_FOLDER_NAME || i.name === AUDIT_FILE_NAME;
+
 export interface Caller {
   email: string;
   name: string;
@@ -623,7 +739,7 @@ export type PublicItem = {
 };
 
 /** The first-created of several same-named folders (ties broken by id), so every instance picks the same one. */
-const oldest = (items: TeamItem[]): TeamItem | null => items.reduce<TeamItem | null>((best, i) => (!best || i.createdTime < best.createdTime || (i.createdTime === best.createdTime && i.id < best.id) ? i : best), null);
+export const oldest = (items: TeamItem[]): TeamItem | null => items.reduce<TeamItem | null>((best, i) => (!best || i.createdTime < best.createdTime || (i.createdTime === best.createdTime && i.id < best.id) ? i : best), null);
 const byNewest = (a: TeamItem, b: TeamItem) => (b.modifiedTime || b.createdTime).localeCompare(a.modifiedTime || a.createdTime);
 export const designTitle = (name: string) => (name.endsWith(DESIGN_SUFFIX) ? name.slice(0, -DESIGN_SUFFIX.length) : name);
 
@@ -632,7 +748,7 @@ export class TeamDriveService {
   constructor(public readonly driver: TeamDriveDriver) {}
 
   canDelete(item: TeamItem, caller: Caller): boolean {
-    return item.kind !== "system" && (caller.admin || (!!item.creatorEmail && item.creatorEmail === caller.email));
+    return !isSystemItem(item) && (caller.admin || (!!item.creatorEmail && item.creatorEmail === caller.email));
   }
 
   toPublic(item: TeamItem, caller: Caller): PublicItem {
@@ -698,14 +814,14 @@ export class TeamDriveService {
   private async folderTarget(parentId: unknown): Promise<TeamItem> {
     const root = await this.driver.rootId();
     const target = await this.verifyInsideRoot(parentId === undefined || parentId === null || parentId === "" ? root : parentId);
-    if (target.id !== root && (target.kind !== "folder" || target.mimeType !== FOLDER_MIME)) throw err("FORBIDDEN", 403);
+    if (target.id !== root && (target.kind !== "folder" || target.mimeType !== FOLDER_MIME || isSystemItem(target))) throw err("FORBIDDEN", 403);
     return target;
   }
 
   async listUploads(caller: Caller): Promise<PublicItem[]> {
     const items = await this.driver.list(await this.uploadsId());
     return items
-      .filter((i) => i.kind === "upload" && (TEAM_IMAGE_MIMES as readonly string[]).includes(i.mimeType))
+      .filter((i) => i.kind === "upload" && !isSystemItem(i) && (TEAM_IMAGE_MIMES as readonly string[]).includes(i.mimeType))
       .sort(byNewest)
       .slice(0, 500)
       .map((i) => this.toPublic(i, caller));
@@ -722,6 +838,7 @@ export class TeamDriveService {
   /** Raw bytes of a team upload (re-sniffed: only a real raster image ever leaves). */
   async readUpload(id: unknown): Promise<{ bytes: Uint8Array; mime: TeamImageMime; name: string }> {
     const item = await this.verifyInsideRoot(id);
+    if (isSystemItem(item)) throw err("FORBIDDEN", 403);
     if (item.kind !== "upload") throw err("NOT_FOUND", 404);
     const { bytes } = await this.driver.read(item.id, TEAM_UPLOAD_MAX_BYTES);
     const mime = sniffImageMime(bytes);
@@ -733,7 +850,7 @@ export class TeamDriveService {
     const folder = await this.folderTarget(folderId);
     const root = await this.driver.rootId();
     const uploads = await this.uploadsId();
-    const children = (await this.driver.list(folder.id)).filter((c) => c.id !== uploads && c.kind !== "system");
+    const children = (await this.driver.list(folder.id)).filter((c) => c.id !== uploads && !isSystemItem(c));
     const breadcrumbs: { id: string; name: string }[] = [];
     let cur: TeamItem | null = folder;
     for (let i = 0; cur && i <= TEAM_MAX_DEPTH + 1; i++) {
@@ -754,7 +871,7 @@ export class TeamDriveService {
 
   async createFolder(parentId: unknown, rawName: unknown, caller: Caller): Promise<PublicItem> {
     const name = cleanTeamName(rawName);
-    if (!name) throw err("INVALID_FOLDER_NAME", 400);
+    if (!name || name.toLowerCase().startsWith("_kanvas_")) throw err("INVALID_FOLDER_NAME", 400); // reserved for the system folder
     const parent = await this.folderTarget(parentId);
     return this.toPublic(await this.driver.createFolder(parent.id, name, { kind: "folder", creatorEmail: caller.email, creatorName: caller.name }), caller);
   }
@@ -777,6 +894,7 @@ export class TeamDriveService {
 
   async updateDesign(id: unknown, rawTitle: unknown, doc: unknown, caller: Caller): Promise<PublicItem> {
     const item = await this.verifyInsideRoot(id);
+    if (isSystemItem(item)) throw err("FORBIDDEN", 403);
     if (item.kind !== "design") throw err("NOT_FOUND", 404);
     if (!this.canDelete(item, caller)) throw err("FORBIDDEN", 403); // only its creator (or an admin) overwrites a team design
     const bytes = TeamDriveService.designBytes(doc);
@@ -786,6 +904,7 @@ export class TeamDriveService {
 
   async readDesign(id: unknown, caller: Caller): Promise<{ item: PublicItem; doc: unknown; canEdit: boolean }> {
     const item = await this.verifyInsideRoot(id);
+    if (isSystemItem(item)) throw err("FORBIDDEN", 403);
     if (item.kind !== "design") throw err("NOT_FOUND", 404);
     const { bytes } = await this.driver.read(item.id, TEAM_DESIGN_MAX_BYTES);
     let json: unknown;
@@ -799,15 +918,16 @@ export class TeamDriveService {
     return { item: this.toPublic(item, caller), doc: parsed.data, canEdit: this.canDelete(item, caller) };
   }
 
-  /** Creator / admin only; never the root or Uploads; a non-empty folder only by an admin. */
-  async deleteItem(id: unknown, caller: Caller): Promise<void> {
+  /** Creator / admin only; never the root, Uploads or a system item; a non-empty folder only by an admin. Returns what went. */
+  async deleteItem(id: unknown, caller: Caller): Promise<TeamItem> {
     if (!isTeamId(id)) throw err("INVALID_ID", 400);
     const root = await this.driver.rootId();
     if (id === root || id === (await this.uploadsId())) throw err("FORBIDDEN", 403);
     const item = await this.verifyInsideRoot(id);
-    if (item.kind === "system" || !this.canDelete(item, caller)) throw err("FORBIDDEN", 403);
+    if (isSystemItem(item) || !this.canDelete(item, caller)) throw err("FORBIDDEN", 403);
     if (item.kind === "folder" && !caller.admin && (await this.driver.list(item.id)).length > 0) throw err("FOLDER_NOT_EMPTY", 409);
     await this.driver.remove(item.id);
+    return item;
   }
 }
 
@@ -815,17 +935,27 @@ export class TeamDriveService {
 
 const services = new Map<string, TeamDriveService>();
 
+const fp = (v: string) => createHash("sha256").update(v).digest("hex").slice(0, 16);
+
 export function teamDriveService(env: Env = process.env, fetchFn?: FetchLike): TeamDriveService | null {
   const cfg = teamDriveConfig(env);
   if (!cfg) return null;
-  const key = cfg.driver === "local" ? `local:${cfg.dir}` : `google:${cfg.google.rootId}:${cfg.google.clientEmail}:${createHash("sha256").update(cfg.google.privateKey).digest("hex").slice(0, 16)}`;
-  if (fetchFn) return new TeamDriveService(cfg.driver === "local" ? new LocalTeamDriver(cfg.dir) : new GoogleTeamDriver(cfg.google, fetchFn));
+  const key = cfg.driver === "local" ? `local:${cfg.dir}` : cfg.auth === "oauth" ? `oauth:${cfg.oauth.rootId}:${cfg.oauth.clientId}:${fp(cfg.oauth.refreshToken)}` : `google:${cfg.google.rootId}:${cfg.google.clientEmail}:${fp(cfg.google.privateKey)}`;
+  const make = (f?: FetchLike) => new TeamDriveService(cfg.driver === "local" ? new LocalTeamDriver(cfg.dir) : new GoogleTeamDriver(cfg.auth === "oauth" ? cfg.oauth : cfg.google, f));
+  if (fetchFn) return make(fetchFn);
   let s = services.get(key);
   if (!s) {
-    s = new TeamDriveService(cfg.driver === "local" ? new LocalTeamDriver(cfg.dir) : new GoogleTeamDriver(cfg.google));
+    s = make();
     services.set(key, s);
   }
   return s;
+}
+
+/** Batch 33: an access token from the configured OAuth refresh token (cached; same instance the Drive calls use). */
+export async function getOAuthRefreshAccessToken(env: Env = process.env, fetchFn?: FetchLike): Promise<string> {
+  const d = teamDriveService(env, fetchFn)?.driver;
+  if (!(d instanceof GoogleTeamDriver) || d.auth !== "oauth") throw err("TEAM_DRIVE_NOT_CONFIGURED", 503);
+  return d.tokens.get();
 }
 
 // ---------------------------------------------------------------- identity
@@ -981,6 +1111,10 @@ export async function handleTeamDrive(request: Request, route: TeamRoute, id: st
     if (!release) return teamFail(503, "BUSY", { "retry-after": "2" });
     try {
       return await dispatch(request, route, method, id, svc, caller);
+    } catch (e) {
+      // Batch 33: a refused attempt (someone else's item, the system folder, outside the library) is audited.
+      if (e instanceof TeamDriveError && (e.code === "FORBIDDEN" || e.code === "OUTSIDE_ROOT")) auditBlocked(caller, route, method, id);
+      throw e;
     } finally {
       release();
     }
@@ -988,6 +1122,20 @@ export async function handleTeamDrive(request: Request, route: TeamRoute, id: st
     if (e instanceof TeamDriveError) return teamFail(e.status, e.code);
     return teamFail(502, "STORAGE_ERROR");
   }
+}
+
+// ---------------------------------------------------------------- Batch 33: audit events (never blocking, never secret)
+
+const KIND_WORD: Record<TeamKind, string> = { upload: "upload", folder: "folder", design: "design", system: "item" };
+const KIND_CATEGORY: Record<TeamKind, AuditCategory> = { upload: "upload", folder: "folder", design: "design", system: "security" };
+const BLOCKED_WHAT: Record<TeamRoute, string> = { uploads: "uploading to the team library", folders: "creating a team folder there", designs: "saving a design there", design: "opening or changing that team design", file: "opening that file", item: "deleting an item they don't own" };
+
+function audit(caller: Caller, category: AuditCategory, action: Parameters<typeof recordAuditEvent>[0]["action"], summary: string, item?: { id: string; name: string }, meta?: Record<string, string | number>) {
+  recordAuditEvent({ actorEmail: caller.email, actorName: caller.name, category, action, summary, ...(item ? { targetName: item.name, targetId: item.id } : {}), ...(meta ? { meta } : {}) });
+}
+
+function auditBlocked(caller: Caller, route: TeamRoute, method: string, id: string | null) {
+  recordAuditEvent({ actorEmail: caller.email, actorName: caller.name, category: "security", action: "blocked_access", status: "blocked", summary: `Was blocked from ${BLOCKED_WHAT[route]}`, ...(id ? { targetId: id } : {}), meta: { kind: `${method} ${route}` } });
 }
 
 async function dispatch(request: Request, route: TeamRoute, method: string, id: string | null, svc: TeamDriveService, caller: Caller): Promise<TeamResult> {
@@ -1005,7 +1153,9 @@ async function dispatch(request: Request, route: TeamRoute, method: string, id: 
       } catch {
         name = "image";
       }
-      return teamReply(200, { ok: true, upload: await svc.uploadImage(bytes, type, name, caller) });
+      const upload = await svc.uploadImage(bytes, type, name, caller);
+      audit(caller, "upload", "upload_image", `Uploaded "${upload.name}" to Kahani Team`, upload, { sizeKb: Math.max(1, Math.round(upload.size / 1024)), format: upload.mimeType.replace("image/", "").toUpperCase(), ...(upload.width ? { width: upload.width } : {}), ...(upload.height ? { height: upload.height } : {}) });
+      return teamReply(200, { ok: true, upload });
     }
     case "folders": {
       if (method === "GET") {
@@ -1014,21 +1164,28 @@ async function dispatch(request: Request, route: TeamRoute, method: string, id: 
       }
       const body = await readJson(request, TEAM_JSON_MAX_BYTES);
       if (!body.ok) return body.result;
-      return teamReply(200, { ok: true, folder: await svc.createFolder(body.value.parentId, body.value.name, caller) });
+      const folder = await svc.createFolder(body.value.parentId, body.value.name, caller);
+      audit(caller, "folder", "create_folder", `Created team folder "${folder.name}"`, folder);
+      return teamReply(200, { ok: true, folder });
     }
     case "designs": {
       const body = await readJson(request, TEAM_DESIGN_MAX_BYTES);
       if (!body.ok) return body.result;
-      return teamReply(200, { ok: true, design: await svc.saveDesign(body.value.parentId, body.value.title, body.value.doc, caller) });
+      const design = await svc.saveDesign(body.value.parentId, body.value.title, body.value.doc, caller);
+      audit(caller, "design", "save_design", `Saved design "${design.name}" to Kahani Team`, design);
+      return teamReply(200, { ok: true, design });
     }
     case "design": {
       if (method === "GET") {
         const d = await svc.readDesign(id, caller);
+        audit(caller, "design", "open_design", `Opened team design "${d.item.name}"`, d.item);
         return teamReply(200, { ok: true, design: d.item, doc: d.doc, canEdit: d.canEdit });
       }
       const body = await readJson(request, TEAM_DESIGN_MAX_BYTES);
       if (!body.ok) return body.result;
-      return teamReply(200, { ok: true, design: await svc.updateDesign(id, body.value.title, body.value.doc, caller) });
+      const design = await svc.updateDesign(id, body.value.title, body.value.doc, caller);
+      audit(caller, "design", "save_design", `Updated team design "${design.name}"`, design);
+      return teamReply(200, { ok: true, design });
     }
     case "file": {
       const f = await svc.readUpload(id);
@@ -1049,7 +1206,9 @@ async function dispatch(request: Request, route: TeamRoute, method: string, id: 
       };
     }
     case "item": {
-      await svc.deleteItem(id, caller);
+      const gone = await svc.deleteItem(id, caller);
+      const goneName = gone.kind === "design" ? designTitle(gone.name) : gone.name;
+      audit(caller, KIND_CATEGORY[gone.kind], "delete_item", `Deleted ${KIND_WORD[gone.kind]} "${goneName}"`, { id: gone.id, name: goneName }, { kind: gone.kind });
       return teamReply(200, { ok: true, deleted: id });
     }
   }
