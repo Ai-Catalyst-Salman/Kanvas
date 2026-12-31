@@ -8,61 +8,19 @@
  *   `Kanvas`, New folder, Save to Kahani Team, open any teammate's design, delete for its creator / an admin.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { create } from "zustand";
 import { ChevronRight, Folder, FolderPlus, ImagePlus, Loader2, RefreshCw, Save, Search, Trash2, Users } from "lucide-react";
-import { useEditor } from "@/store/editor";
 import { showToast } from "@/store/app";
-import { parseDocument } from "@/lib/io";
-import { newId } from "@/lib/factory";
 import { relativeTime } from "@/lib/comments";
 import { TeamDriveError, creatorLabel, loadTeamImage, teamDrive, teamFileUrl, TEAM_UPLOAD_TYPES, type TeamFolderListing, type TeamItem, type TeamUploadsResult } from "@/lib/teamDrive/client";
 import { dragProps, placeMedia } from "../panels/insert";
-import { saveNow } from "./driveRuntime";
+import { openTeamDesign, saveToTeam, useTeamDesign } from "./teamDesign";
 import { cx } from "../ui";
+import { useWorkspaceNav } from "@/store/workspace";
+import { CreatorBadge } from "../../home/SharedWithMe";
+
+export { openTeamDesign, saveToTeam, useTeamDesign };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
-
-// ---------------------------------------------------------------- the team design open in the editor
-
-interface OpenTeamDesign {
-  id: string;
-  folderId: string | null;
-  title: string;
-  canEdit: boolean;
-  docId: string;
-}
-export const useTeamDesign = create<{ open: OpenTeamDesign | null }>(() => ({ open: null }));
-// Another document loaded (new design, a Drive design): it is no longer the team design.
-useEditor.subscribe((s, p) => {
-  const o = useTeamDesign.getState().open;
-  if (o && s.doc.id !== p.doc.id && s.doc.id !== o.docId) useTeamDesign.setState({ open: null });
-});
-
-export async function openTeamDesign(item: Pick<TeamItem, "id" | "name">, folderId: string | null) {
-  const r = await teamDrive.readDesign(item.id);
-  const parsed = parseDocument(JSON.stringify(r.doc));
-  if (!parsed.ok) throw new TeamDriveError("INVALID_DESIGN", 400);
-  await saveNow().catch(() => false);
-  // A fresh document id: the personal Drive autosave never overwrites another file with the team design.
-  const doc = { ...parsed.doc, id: newId("doc") };
-  useTeamDesign.setState({ open: { id: r.design.id, folderId, title: r.design.name, canEdit: r.canEdit, docId: doc.id } });
-  useEditor.getState().loadDocument(doc);
-  return r.design;
-}
-
-/** Save the open design into a team folder (updates the team design it came from when allowed). */
-export async function saveToTeam(folderId: string | null): Promise<TeamItem> {
-  const doc = useEditor.getState().doc;
-  const open = useTeamDesign.getState().open;
-  if (open && open.docId === doc.id && open.canEdit && open.folderId === folderId) {
-    const d = await teamDrive.updateDesign(open.id, doc.title, doc);
-    useTeamDesign.setState({ open: { ...open, title: d.name } });
-    return d;
-  }
-  const d = await teamDrive.saveDesign(folderId, doc.title, doc);
-  useTeamDesign.setState({ open: { id: d.id, folderId, title: d.name, canEdit: true, docId: doc.id } });
-  return d;
-}
 
 // ---------------------------------------------------------------- thumbnails
 
@@ -252,7 +210,16 @@ export function TeamUploads({ onUseMyDrive }: { onUseMyDrive: () => void }) {
 // ---------------------------------------------------------------- Projects / Home › Kahani Team
 
 export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | "grid"; onOpened?: () => void }) {
-  const [folderId, setFolderId] = useState<string | null>(null);
+  // Batch 34: a search hit / File › Move › To Kahani Team can ask for a folder (useWorkspaceNav.teamNav).
+  const [folderId, setFolderId] = useState<string | null>(() => useWorkspaceNav.getState().teamFolderId);
+  useEffect(() => {
+    useWorkspaceNav.setState({ teamFolderId: null }); // consumed: a later plain visit starts at `Kanvas`
+    return useWorkspaceNav.subscribe((s, p) => {
+      if (s.teamNav === p.teamNav) return;
+      setFolderId(s.teamFolderId);
+      useWorkspaceNav.setState({ teamFolderId: null });
+    });
+  }, []);
   const [data, setData] = useState<TeamFolderListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [unconfigured, setUnconfigured] = useState(false);
@@ -316,8 +283,8 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
           </span>
         ))}
       </nav>
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" onClick={() => setCreating((v) => !v)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-neutral-300 text-sm font-medium hover:bg-neutral-50">
+      <div className="flex flex-wrap gap-2" data-team-actions="">
+        <button type="button" onClick={() => setCreating((v) => !v)} className="inline-flex h-9 min-w-fit flex-[1_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-50">
           <FolderPlus size={16} /> New folder
         </button>
         <button
@@ -329,9 +296,10 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
               reload();
             })
           }
-          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-violet-600 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-60"
+          data-team-save=""
+          className="inline-flex h-9 min-w-fit flex-[2_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-60"
         >
-          {busy === "save" ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Save to Kahani Team
+          {busy === "save" ? <Loader2 size={16} className="shrink-0 animate-spin" /> : <Save size={16} className="shrink-0" />} Save to Kahani Team
         </button>
       </div>
       {creating && (
@@ -392,6 +360,7 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
                   <span className="block truncate text-xs text-neutral-500">{busy === d.id ? "Opening…" : `${creatorLabel(d)}${d.modifiedTime ? ` · ${relativeTime(d.modifiedTime)}` : ""}`}</span>
                 </span>
               </button>
+              {layout === "grid" && <CreatorBadge name={creatorLabel(d)} className="shrink-0" />}
               {d.canDelete && (
                 <button type="button" aria-label={`Delete team design ${d.name}`} title="Delete design" onClick={() => confirm(`Delete the team design “${d.name}” for everyone?`) && run(`del-${d.id}`, teamDrive.deleteItem(d.id), reload)} className="flex h-8 w-8 items-center justify-center rounded-md text-red-600 opacity-0 hover:bg-red-50 focus:opacity-100 group-hover:opacity-100">
                   <Trash2 size={15} />

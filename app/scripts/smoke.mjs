@@ -1050,7 +1050,9 @@ const savedDoc = async () => {
 };
 page.once("dialog", (d) => d.accept().catch(() => {})); // an earlier once-handler may also be pending
 await page.getByRole("menuitem", { name: "File" }).click();
-await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+// Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+await page.getByRole("menuitem", { name: "Create new design" }).hover();
+await page.getByRole("menuitem", { name: /^Presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
 
@@ -1061,9 +1063,10 @@ check("E1 Shift+R shows rulers", (await page.locator('[data-ruler="x"]').count()
 await page.getByRole("menuitem", { name: "File" }).click();
 await page.getByRole("menuitem", { name: "Rulers and guides" }).hover();
 const rgItems = await page.getByRole("menu", { name: "Rulers and guides" }).locator('[role^="menuitem"]').allInnerTexts();
-const rulerCb = page.getByRole("menuitemcheckbox", { name: /Show rulers and guides/ });
-check("E1 submenu: Show rulers and guides (checked, Shift+R) / Add guides / Show margins / Show print bleed",
-  rgItems.length === 4 && (await rulerCb.getAttribute("aria-checked")) === "true" && rgItems[0].includes("Shift+R") && /Add guides/.test(rgItems[1]) && /Show margins/.test(rgItems[2]) && /Show print bleed/.test(rgItems[3]), rgItems.join(" | "));
+const rulerCb = page.getByRole("menuitemcheckbox", { name: /^Show rulers/ });
+// Batch 34: Show rulers / Show guides / Add guides / Show margins / Show print bleed / Lock guides / Clear guides.
+check("E1 submenu: Show rulers (checked, Shift+R) / Show guides / Add guides / Show margins / Show print bleed / Lock guides / Clear guides",
+  rgItems.length === 7 && (await rulerCb.getAttribute("aria-checked")) === "true" && rgItems[0].includes("Shift+R") && /Show guides/.test(rgItems[1]) && /Add guides/.test(rgItems[2]) && /Show margins/.test(rgItems[3]) && /Show print bleed/.test(rgItems[4]) && /Lock guides/.test(rgItems[5]) && /Clear guides/.test(rgItems[6]), rgItems.join(" | "));
 await page.getByRole("menuitemcheckbox", { name: "Show margins" }).click();
 await page.getByRole("menuitem", { name: "File" }).click();
 await page.getByRole("menuitem", { name: "Rulers and guides" }).hover();
@@ -1294,7 +1297,9 @@ await page.keyboard.press("Shift+R");
 // ================= Batch 4B: tables, photo grids, charts =================
 page.once("dialog", (d) => d.accept().catch(() => {}));
 await page.getByRole("menuitem", { name: "File" }).click();
-await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+// Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+await page.getByRole("menuitem", { name: "Create new design" }).hover();
+await page.getByRole("menuitem", { name: /^Presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
 // Batch 6R: Tables, Grids and Charts are drill-downs (the landing view is the 3 x 3 grid only).
@@ -1494,7 +1499,9 @@ await page.screenshot({ path: join(OUT, "batch4b-editor.png") });
 // ================= Batch 4B-2: chart library, themes, type switching =================
 page.once("dialog", (d) => d.accept().catch(() => {}));
 await page.getByRole("menuitem", { name: "File" }).click();
-await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+// Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+await page.getByRole("menuitem", { name: "Create new design" }).hover();
+await page.getByRole("menuitem", { name: /^Presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
 await openElements4b("Charts");
@@ -1615,7 +1622,9 @@ await page.screenshot({ path: join(OUT, "batch4b2-editor.png") });
 // ================= Batch 4C: element animations, page animations, transitions =================
 page.once("dialog", (d) => d.accept().catch(() => {}));
 await page.getByRole("menuitem", { name: "File" }).click();
-await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+// Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+await page.getByRole("menuitem", { name: "Create new design" }).hover();
+await page.getByRole("menuitem", { name: /^Presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
 await openTab("Text");
@@ -2198,7 +2207,9 @@ await page.screenshot({ path: join(OUT, "batch4d-editor.png") });
 // ================= Batch 4E-1: Elements pills, Graphics library, palette tint, stickers, recents =================
 page.once("dialog", (d) => d.accept().catch(() => {}));
 await page.getByRole("menuitem", { name: "File" }).click();
-await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+// Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+await page.getByRole("menuitem", { name: "Create new design" }).hover();
+await page.getByRole("menuitem", { name: /^Presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await settle();
 const nElTab = page.getByRole("tab", { name: "Elements" });
@@ -2412,7 +2423,9 @@ await page.screenshot({ path: join(OUT, "batch4e1-elements.png") });
 // ================= Batch 4E-2: Font drawer, preview, recents, pairings, typography, uploads =================
 page.once("dialog", (d) => d.accept().catch(() => {}));
 await page.getByRole("menuitem", { name: "File" }).click();
-await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+// Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+await page.getByRole("menuitem", { name: "Create new design" }).hover();
+await page.getByRole("menuitem", { name: /^Presentation/ }).click();
 await page.getByRole("button", { name: "Fit to screen" }).click();
 await page.getByRole("tab", { name: "Text" }).click();
 await page.getByRole("button", { name: "Add a heading" }).click();
@@ -2887,7 +2900,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await openTab("Projects");
   if (!(await projects().isVisible())) await page.getByRole("tab", { name: "Projects" }).click(); // tab selected but drawer closed
   await row("Drive Q4 Review").waitFor();
-  check("R4 Projects lists the open design in Easel Designs", (await projects().getByText("Open now").count()) === 1 && (await projects().getByRole("navigation", { name: "Folder path" }).innerText()).includes("Easel Designs"));
+  check("R4 Projects lists the open design in Kanvas (the Drive folder keeps its legacy name)", (await projects().getByText("Open now").count()) === 1 && (await projects().getByRole("navigation", { name: "Folder path" }).innerText()).includes("Kanvas"));
   await projects().getByRole("button", { name: "New folder" }).click();
   await dlg("New folder").getByRole("textbox").fill("Clients");
   await dlg("New folder").getByRole("button", { name: "Create folder" }).click();
@@ -2914,7 +2927,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await projects().getByRole("button", { name: "Open folder Clients" }).click();
   await projects().getByRole("button", { name: "Open folder Acme" }).click();
   await row("Drive Q4 Review").waitFor();
-  check("R6 breadcrumbs follow the folders", /Easel Designs[\s\S]*Clients[\s\S]*Acme/.test(await projects().getByRole("navigation", { name: "Folder path" }).innerText()));
+  check("R6 breadcrumbs follow the folders", /Kanvas[\s\S]*Clients[\s\S]*Acme/.test(await projects().getByRole("navigation", { name: "Folder path" }).innerText()));
   await more("Drive Q4 Review");
   await page.getByRole("menuitem", { name: "Rename…" }).click();
   await dlg("Rename design").getByRole("textbox").fill("Q4 Review");
@@ -3127,7 +3140,6 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const home = () => page.locator("[data-home]");
   const homeBtn = () => page.getByRole("menuitem", { name: "Home", exact: true });
   const toast = () => page.locator("[data-toast]");
-  const clipText = () => page.evaluate(() => navigator.clipboard.readText());
   const card = (name) => home().getByRole("button", { name: `Open design ${name}`, exact: true });
   const acct = () => page.getByRole("dialog", { name: "Google account" });
   const goHomeNow = async () => {
@@ -3187,9 +3199,10 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     (await page.getByRole("heading", { name: /^What will you design today(, Test)?\?$/ }).count()) === 1 && // signed in: greets by first name
       (await page.getByRole("searchbox", { name: "Search your designs and templates" }).count()) === 1 &&
       // Batch 17: always signed in here, so the Account button shows the user's initials (not part of the labels).
-      (await rail.getByRole("button").evaluateAll((ns) => ns.filter((n) => !/^Account/.test(n.getAttribute("aria-label") ?? "")).map((n) => n.innerText.trim()).filter(Boolean).join(","))) === "Create,Home,Projects,Templates,Brand" &&
+      (await rail.getByRole("button").evaluateAll((ns) => ns.filter((n) => !/^Account/.test(n.getAttribute("aria-label") ?? "")).map((n) => n.innerText.trim()).filter(Boolean).join(","))) === "Create,Home,Projects,Templates,Brand,Kanvas AI,Starred" &&
       (await rail.getByRole("button", { name: /^Account: Test User$/ }).count()) === 1 &&
-      (await page.getByRole("region", { name: "Quick create" }).locator("[data-quick-create]").count()) === 7 &&
+      (await page.getByRole("region", { name: "Quick create" }).locator("[data-quick-create]").count()) === 10 && // Batch 34: + Poster, Business Card, Whiteboard
+      (await page.getByRole("region", { name: "Quick create" }).locator('[data-quick-launch="photo-editor"]').count()) === 1 &&
       (await page.locator("[inert]").count()) === 1 &&
       /gradient/.test(await page.locator("section[aria-labelledby=home-hero]").evaluate((n) => getComputedStyle(n).backgroundImage)),
   );
@@ -3226,15 +3239,15 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // S5. Account popover (Batch 17: always signed in here); Continue designing lists Drive designs, newest first.
   await rail.getByRole("button", { name: "Account: Test User" }).click();
   check(
-    "S5 account popover signed in: Drive status, Copy email enabled, no Sign in offered",
-    /Easel Designs\/ ready/.test(await acct().locator("[data-drive-sync]").innerText()) && (await acct().getByRole("button", { name: "Copy email" }).isEnabled()) && (await acct().getByRole("button", { name: "Sign in with Google" }).count()) === 0,
+    "S5 account popover signed in: Kanvas Drive ready, Use another account, no Sign in offered (Batch 34: no Copy email)",
+    /Kanvas Drive ready/.test(await acct().locator("[data-drive-sync]").innerText()) && (await acct().getByRole("button", { name: "Use another account" }).isEnabled()) && (await acct().getByRole("button", { name: "Copy email" }).count()) === 0 && (await acct().getByRole("button", { name: "Sign in with Google" }).count()) === 0,
   );
   await page.keyboard.press("Escape");
   const boundId = () => page.evaluate(() => JSON.parse(localStorage.getItem("easel:drive:binding:v1") ?? "null")?.fileId ?? null);
   const expiredFile = designs().find((f) => f.name === "Expired edit");
   const firstCard = () => home().locator("[data-design-card]").first().getAttribute("data-design-card");
   check(
-    "S5 signed in: Continue designing lists Drive designs (Easel Designs/), newest first",
+    "S5 signed in: Continue designing lists Drive designs (Kanvas), newest first",
     !!expiredFile && (await waitFor(async () => (await firstCard()) === expiredFile.id && (await home().locator('[data-design-card="local"]').count()) === 0)) && (await home().locator("[data-design-card]").count()) === designs().length,
     `${await firstCard()} / ${expiredFile?.id}`,
   );
@@ -3244,19 +3257,18 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await waitFor(async () => (await titleBox().inputValue()) === "Expired edit" && (await boundId()) === expiredFile.id);
   await goHomeNow();
 
-  // S6. Account popover signed in: who, sync state, Copy email / Copy view-only link with toasts.
+  // S6. Account popover signed in: who, sync state. Batch 34: a clean profile card (no Copy email / view-only link /
+  // Back to the editor; the view-only link lives in Share).
   await rail.getByRole("button", { name: "Account: Test User" }).click();
   const a6 = acct();
   check(
-    "S6 account popover: name, email, Easel Designs/ ready",
-    (await a6.locator("[data-account-name]").innerText()) === "Test User" && (await a6.locator("[data-account-email]").innerText()) === "test.user@kahanievents.in" && /Easel Designs\/ ready/.test(await a6.locator("[data-drive-sync]").innerText()),
+    "S6 account popover: name, email, Kanvas Drive ready",
+    (await a6.locator("[data-account-name]").innerText()) === "Test User" && (await a6.locator("[data-account-email]").innerText()) === "test.user@kahanievents.in" && /Kanvas Drive ready/.test(await a6.locator("[data-drive-sync]").innerText()),
   );
-  await a6.getByRole("button", { name: "Copy email" }).click();
-  await toast().filter({ hasText: "Email copied" }).waitFor();
-  check("S6 Copy email → clipboard + toast", (await clipText()) === "test.user@kahanievents.in");
-  await a6.getByRole("button", { name: "Copy view-only link" }).click();
-  await toast().filter({ hasText: "View-only link copied" }).waitFor();
-  check("S6 Copy view-only link → /view/<fileId> + toast", (await clipText()) === `${BASE}/view/${expiredFile.id}`, await clipText());
+  check(
+    "S6 Batch 34: no Copy email / Copy view-only link / Back to the editor / Easel in the Home popover",
+    (await a6.getByRole("button", { name: /Copy email|Copy view-only link|Back to the editor|Open Projects/ }).count()) === 0 && !/Easel/.test(await a6.innerText()) && (await a6.getByRole("button", { name: "Sign out" }).count()) === 1,
+  );
   await page.keyboard.press("Escape");
   check("S6 Escape closes the popover", (await acct().count()) === 0);
 
@@ -3275,16 +3287,21 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // S8. Card quick actions: Rename, Make a copy, Move to trash.
   await goHomeNow();
-  await home().getByRole("button", { name: `Rename ${post.name}`, exact: true }).click();
+  // Batch 34: card quick actions live in the hover ⋯ menu (Open, Rename, Make a copy, Move to folder, Move to trash).
+  const cardMenu = async (name, item) => {
+    await home().getByRole("button", { name: `More options for ${name}`, exact: true }).click();
+    await home().getByRole("menu", { name: `Actions for ${name}` }).getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  await cardMenu(post.name, "Rename…");
   await dlg("Rename design").getByRole("textbox").fill("Home Post");
   await dlg("Rename design").getByRole("button", { name: "Rename" }).click();
   check("S8 Rename from a Home card renames the Drive file", await waitFor(() => drive.files.get(post.id).name === "Home Post"));
   await card("Home Post").waitFor();
-  await home().getByRole("button", { name: "Make a copy of Home Post", exact: true }).click();
+  await cardMenu("Home Post", "Make a copy");
   await card("Copy of Home Post").waitFor();
   const copy8 = designs().find((f) => f.name === "Copy of Home Post");
   check("S8 Make a copy from a Home card", !!copy8 && copy8.parents[0] === post.parents[0]);
-  await home().getByRole("button", { name: "Move Copy of Home Post to trash", exact: true }).click();
+  await cardMenu("Copy of Home Post", "Move to trash");
   check("S8 Move to trash from a Home card", (await waitFor(() => drive.files.get(copy8.id).trashed)) && (await waitFor(async () => (await card("Copy of Home Post").count()) === 0)));
 
   // S9. Create menu (rail) → Custom size.
@@ -4483,7 +4500,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // X5. File › Save as template… → dialog (title, category, Brand toggle) → Brand / Saved tab with Brand badge.
   await page.getByRole("menuitem", { name: "File" }).click();
-  await page.getByRole("menuitem", { name: "Save as template…" }).click();
+  await page.getByRole("menuitem", { name: "Save as Brand Template…" }).click(); // Batch 34 label
   const dlg = page.getByRole("dialog", { name: "Save as template" });
   await dlg.waitFor();
   await dlg.getByRole("textbox", { name: "Template title" }).fill("Smoke Brand Kit");
@@ -4746,7 +4763,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   };
   await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
   await page.getByRole("menuitem", { name: "File" }).click();
-  await page.getByRole("menuitem", { name: /^Save to Drive/ }).first().click();
+  await page.locator('[data-file-menu] [role="menuitem"]', { hasText: "Ctrl+S" }).first().click(); // Batch 34: "Save" (was "Save to Drive")
   let thumb = null;
   const thumbOk = await eWait(async () => {
     const designs = drive.byRole("design").filter((f) => /^data:image\/jpeg;base64,/.test(f.thumbnailLink ?? ""));
@@ -4848,6 +4865,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   page.once("dialog", (d) => d.accept().catch(() => {}));
   await page.getByRole("menuitem", { name: "File" }).click();
   const chooser8 = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Settings" }).hover(); // Batch 34: File › Settings › Import JSON…
   await page.getByRole("menuitem", { name: /^Import JSON/ }).click();
   await (await chooser8).setFiles(b8Path);
   await bWait(async () => (await els().count()) === 2 && (await titleBox().inputValue()) === "B8 Parity", 10000);
@@ -5881,7 +5899,9 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await page.keyboard.press("Escape");
   page.once("dialog", (d) => d.accept().catch(() => {}));
   await page.getByRole("menuitem", { name: "File" }).click();
-  await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+  // Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+  await page.getByRole("menuitem", { name: "Create new design" }).hover();
+  await page.getByRole("menuitem", { name: /^Presentation/ }).click();
   await bWait(async () => (await count()) === 0, 8000);
   await page.getByRole("button", { name: "Fit to screen" }).click();
   await settle();
@@ -6099,7 +6119,9 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   csp11.length = 0;
   page.once("dialog", (d) => d.accept().catch(() => {}));
   await page.getByRole("menuitem", { name: "File" }).click();
-  await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+  // Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+  await page.getByRole("menuitem", { name: "Create new design" }).hover();
+  await page.getByRole("menuitem", { name: /^Presentation/ }).click();
   await bWait(async () => (await count()) === 0, 8000);
   await page.getByRole("button", { name: "Fit to screen" }).click();
   await settle();
@@ -6515,7 +6537,9 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const colours = (d) => new Set((JSON.stringify(d.pages).match(/#[0-9a-f]{6}\b/gi) ?? []).map((c) => c.toLowerCase()));
   page.once("dialog", (d) => d.accept().catch(() => {}));
   await page.getByRole("menuitem", { name: "File" }).click();
-  await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+  // Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+  await page.getByRole("menuitem", { name: "Create new design" }).hover();
+  await page.getByRole("menuitem", { name: /^Presentation/ }).click();
   await w15(async () => (await count()) === 0, 8000);
   await openT();
   const cats = page.getByRole("group", { name: "Template categories" });
@@ -6645,7 +6669,9 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   // B15-6. A4 studio template on a blank design: PNG / JPG / SVG / PDF / PPTX all exactly 1240 × 1754 (computed ₹ values, no formulas).
   page.once("dialog", (d) => d.accept().catch(() => {}));
   await page.getByRole("menuitem", { name: "File" }).click();
-  await page.getByRole("menuitem", { name: /^New presentation/ }).click();
+  // Batch 34: File › Create new design › Presentation (was "New presentation (1920×1080)").
+  await page.getByRole("menuitem", { name: "Create new design" }).hover();
+  await page.getByRole("menuitem", { name: /^Presentation/ }).click();
   await w15(async () => (await count()) === 0, 8000);
   await openT();
   await search.fill("gst");
@@ -7478,8 +7504,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await p.waitForFunction(() => /\(PPTX synced\)/.test(document.querySelector("[data-sync]")?.getAttribute("title") ?? ""), null, { timeout: 8000 }).catch(() => undefined);
     const tip = await p.locator("[data-sync]").getAttribute("title");
     check(
-      "B26-2 owner's 16:9 'Pitch Deck': JSON in Easel Designs/.easel/, one 'Pitch Deck.pptx' (PowerPoint MIME, PK\\x03\\x04) in Easel Designs, status 'Saved to Easel Designs (PPTX synced)'",
-      n26.length === 1 && n26[0].mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" && pk === "80,75,3,4" && n26[0].parents[0] === root26?.id && src26.length === 1 && easel26?.name === ".easel" && easel26.parents[0] === root26?.id && tip === "Saved to Easel Designs (PPTX synced)",
+      "B26-2 owner's 16:9 'Pitch Deck': JSON in Easel Designs/.easel/, one 'Pitch Deck.pptx' (PowerPoint MIME, PK\\x03\\x04) in Easel Designs, status 'Saved to Kanvas (PPTX synced)' (Batch 34 label; the Drive folder keeps its name)",
+      n26.length === 1 && n26[0].mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" && pk === "80,75,3,4" && n26[0].parents[0] === root26?.id && src26.length === 1 && easel26?.name === ".easel" && easel26.parents[0] === root26?.id && tip === "Saved to Kanvas (PPTX synced)",
       JSON.stringify({ natives: n26.map((f) => f.name), pk, easel: easel26?.name, tip }),
     );
     const id26 = new URL(p.url()).searchParams.get("file");
@@ -8836,6 +8862,323 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     JSON.stringify({ vpAdmin, vpHome, topLink, err: err33.slice(0, 3), csp33, unh33: unh33.slice(0, 2) }),
   );
   if (FX33) writeFileSync(FX33, "{}");
+  await D.c.close();
+  await S.c.close();
+}
+
+// ================= Batch 34: account popovers + Kanvas rebrand, Projects name search, Canva File menu, Canva Home =================
+{
+  const TEAM_DIR = process.env.KANVAS_TEAM_DRIVE_LOCAL_DIR;
+  const ADMIN34 = "salman.shaikh@kahanievents.in";
+  const TOK_D = `${FAKE_TOKEN}-d34`;
+  const TOK_S = `${FAKE_TOKEN}-s34`;
+  const D34 = { displayName: "Designer Four", emailAddress: "designer34@kahanievents.in" };
+  const S34 = { displayName: "Salman Shaikh", emailAddress: ADMIN34 };
+  const who = (u) => ({ email: u.emailAddress, email_verified: true, hd: "kahanievents.in", name: u.displayName });
+  shareFx({ __userinfo_by_token__: { [TOK_D]: who(D34), [TOK_S]: who(S34) } });
+  const sfx = Date.now().toString(36).slice(-5);
+  const err34 = [];
+  const ctx34 = async (user, token, viewport = { width: 1440, height: 900 }) => {
+    const drive = createFakeDrive({ user, tokens: [token] });
+    const c = await browser.newContext({ viewport, teamTab: true, acceptDownloads: true });
+    await c.route((u) => u.hostname !== "127.0.0.1" && u.hostname !== "localhost", (route) => {
+      const url = route.request().url();
+      if (/openverse|iconify/.test(url)) return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: /openverse/.test(url) ? '{"result_count":0,"page_count":0,"results":[]}' : "{}" });
+      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" });
+    });
+    await c.route((u) => u.pathname.startsWith("/api/stock/"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: '{"total":0,"totalHits":0,"hits":[]}' }));
+    await routeFakeGoogle(c, () => drive);
+    await configureFakeGoogle(c);
+    await c.addInitScript((t) => {
+      window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [], requests: 0 }, { token: t });
+      window.__csp34 = [];
+      window.__unh34 = [];
+      document.addEventListener("securitypolicyviolation", (e) => window.__csp34.push(`${e.violatedDirective} ${e.blockedURI}`));
+      window.addEventListener("unhandledrejection", (e) => window.__unh34.push(String(e.reason).slice(0, 160)));
+    }, token);
+    const p = await c.newPage();
+    p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err34.push(m.text().slice(0, 200)));
+    p.on("pageerror", (e) => err34.push(String(e).slice(0, 200)));
+    return { c, p, drive };
+  };
+  const tab34 = async (p, name) => {
+    const t = p.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name, exact: true });
+    if ((await t.getAttribute("aria-selected")) !== "true") await t.click();
+  };
+  const api34 = (p, method, path, token, body) =>
+    p.evaluate(async ([m, u, t, b]) => {
+      const h = t ? { authorization: `Bearer ${t}` } : {};
+      if (b !== null) h["content-type"] = "application/json";
+      const r = await fetch(u, { method: m, credentials: "omit", headers: h, body: b === null ? undefined : JSON.stringify(b) });
+      return { status: r.status, cc: r.headers.get("cache-control"), nosniff: r.headers.get("x-content-type-options"), text: await r.text() };
+    }, [method, path, token, body ?? null]);
+  const overflow34 = (p) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const ok = (pr) => pr.then(() => true, () => false);
+  const bWait34 = async (fn, ms = 15000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn()) return true;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  };
+  const popClean = async (pop) => {
+    await bWait34(async () => /Kanvas Drive ready/.test(await pop.locator("[data-drive-sync]").innerText()), 10000);
+    const t = await pop.innerText();
+    return (
+      !/Easel|Copy email|Copy view-only link|Open Projects|Back to the editor/.test(t) &&
+      /Kanvas Drive ready/.test(await pop.locator("[data-drive-sync]").innerText()) &&
+      (await pop.getByRole("button", { name: "Use another account" }).count()) === 1 &&
+      (await pop.getByRole("button", { name: "Sign out" }).count()) === 1 &&
+      /Signing out keeps unsaved changes in this browser\./.test(t)
+    );
+  };
+  check("B34-0 harness: local team store, fake Google + fake AI + SMTP sink (server-side), admin env", !!TEAM_DIR && !!process.env.KANVAS_FAKE_SHARE_FIXTURES);
+
+  // ---- Live Check 1: both account popovers (admin and designer) + no "Easel Designs" anywhere visible.
+  const S = await ctx34(S34, TOK_S);
+  await gotoSignedIn(S.p, `${BASE}/?view=editor`);
+  await S.p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 20000 });
+  await S.p.waitForTimeout(400);
+  await S.p.getByRole("menuitem", { name: /^Google account:/ }).click();
+  const ePop = S.p.locator("[data-account-popover]");
+  await ePop.waitFor();
+  const eAdmin = await ok(ePop.getByRole("link", { name: "Admin Dashboard" }).waitFor({ timeout: 10000 }));
+  const eClean = await popClean(ePop);
+  await S.p.keyboard.press("Escape");
+  const statusLine = (await S.p.locator("[data-kv-topbar]").innerText()).replace(/\s+/g, " ");
+  await S.p.getByRole("menuitem", { name: "Home" }).click();
+  await S.p.locator("[data-home]").waitFor();
+  await S.p.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: /^Account: / }).click();
+  const hPop = S.p.locator("[data-home] [data-account-popover]");
+  await hPop.waitFor();
+  const hAdmin = await ok(hPop.getByRole("link", { name: "Admin Dashboard" }).waitFor({ timeout: 10000 }));
+  const hClean = await popClean(hPop);
+  const hBox = await hPop.boundingBox();
+  await S.p.keyboard.press("Escape");
+  const D = await ctx34(D34, TOK_D);
+  await gotoSignedIn(D.p, `${BASE}/?view=editor`);
+  await D.p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 20000 });
+  await D.p.waitForTimeout(400);
+  await D.p.getByRole("menuitem", { name: /^Google account:/ }).click();
+  const dPop = D.p.locator("[data-account-popover]");
+  await dPop.waitFor();
+  await D.p.waitForTimeout(600);
+  const dClean = await popClean(dPop);
+  const dNoAdmin = (await dPop.getByRole("link", { name: "Admin Dashboard" }).count()) === 0;
+  await D.p.keyboard.press("Escape");
+  const bodyEasel = /Easel Designs/.test(await D.p.locator("body").innerText());
+  check(
+    "B34-1 account popovers (editor top-right + Home rail): profile, 'Kanvas Drive ready', Use another account, Sign out + caption; Admin Dashboard for the admin only; no Copy email / view-only link / Open Projects / Back to the editor / Easel; status line never says Easel Designs",
+    eClean && hClean && dClean && eAdmin && hAdmin && dNoAdmin && !bodyEasel && !/Easel/.test(statusLine) && !!hBox && hBox.y >= 0,
+    JSON.stringify({ eClean, hClean, dClean, eAdmin, hAdmin, dNoAdmin, bodyEasel, statusLine }),
+  );
+
+  // ---- Live Check 2: Projects layout (no truncation / clipping) + recursive name search with breadcrumbs; _kanvas hidden.
+  await tab34(D.p, "Projects");
+  await D.p.getByRole("tablist", { name: "Projects view" }).getByRole("tab", { name: "Kahani Team" }).click();
+  await D.p.locator("[data-team-projects]").waitFor({ timeout: 15000 });
+  const tabsFit = await D.p.locator("[data-projects-tab]").evaluateAll((ns) => ns.map((n) => ({ t: n.textContent, fit: n.scrollWidth <= n.clientWidth, w: n.clientWidth })));
+  const saveFit = await D.p.locator("[data-team-save]").evaluate((n) => ({ fit: n.scrollWidth <= n.clientWidth, h: n.getBoundingClientRect().height, text: n.innerText }));
+  const fUd = await api34(D.p, "POST", "/api/team-drive/folders", TOK_D, { name: `Udaipur ${sfx}` });
+  const udId = JSON.parse(fUd.text).folder?.id;
+  const fSa = await api34(D.p, "POST", "/api/team-drive/folders", TOK_D, { parentId: udId, name: `Sangeet ${sfx}` });
+  const saId = JSON.parse(fSa.text).folder?.id;
+  await D.p.getByRole("textbox", { name: "Design title" }).fill(`Sangeet Stage ${sfx}`);
+  // The folders were made through the API: reopen the Team tab so the list reloads.
+  await D.p.getByRole("tablist", { name: "Projects view" }).getByRole("tab", { name: "Designs" }).click();
+  await D.p.getByRole("tablist", { name: "Projects view" }).getByRole("tab", { name: "Kahani Team" }).click();
+  await D.p.locator("[data-team-projects]").waitFor({ timeout: 15000 });
+  await D.p.getByRole("button", { name: `Open team folder Udaipur ${sfx}` }).click();
+  await D.p.getByRole("button", { name: `Open team folder Sangeet ${sfx}` }).click();
+  await D.p.locator(`[data-team-projects="${saId}"]`).waitFor({ timeout: 15000 });
+  await D.p.locator("[data-team-save]").click();
+  await D.p.getByRole("button", { name: `Open team design Sangeet Stage ${sfx}` }).waitFor({ timeout: 15000 });
+  await D.p.getByLabel("Search Kahani Team by name").fill(`Sangeet`);
+  const hit = D.p.locator(`[data-team-hit="design"][data-team-hit] nav[data-team-hit-path="Kanvas › Udaipur ${sfx} › Sangeet ${sfx}"]`);
+  const hitOk = await ok(hit.waitFor({ timeout: 15000 }));
+  const folderHit = await D.p.locator(`[data-team-hit="folder"]`).filter({ hasText: `Sangeet ${sfx}` }).count();
+  await D.p.getByRole("textbox", { name: "Design title" }).fill(`Something else ${sfx}`);
+  await D.p.getByRole("button", { name: `Open team design Sangeet Stage ${sfx}` }).click();
+  const opened = await ok(D.p.waitForFunction((t) => document.querySelector('input[aria-label="Design title"]')?.value === t, `Sangeet Stage ${sfx}`, { timeout: 15000 }));
+  await D.p.getByLabel("Search Kahani Team by name").fill("_kanvas");
+  const zero = await ok(D.p.locator('[data-team-search-count="0"]').waitFor({ timeout: 15000 }));
+  const sApi = await api34(D.p, "GET", `/api/team-drive/search?q=${encodeURIComponent("_kanvas")}`, TOK_D);
+  const aApi = await api34(D.p, "GET", "/api/team-drive/search?q=audit", TOK_D);
+  const anon = await api34(D.p, "GET", "/api/team-drive/search?q=Sangeet", null);
+  const inj = await api34(D.p, "GET", `/api/team-drive/search?q=${encodeURIComponent("a' or '1'='1")}`, TOK_D);
+  const long = await api34(D.p, "GET", `/api/team-drive/search?q=${"S".repeat(400)}`, TOK_D);
+  await D.p.getByRole("button", { name: "Clear search" }).first().click();
+  check(
+    "B34-2 Projects › Team: Designs / Shared / Team / Trash tabs and 'Save to Kahani Team' never truncate or wrap; nested 'Udaipur › Sangeet › Sangeet Stage' found by 'Sangeet' with breadcrumb Kanvas › Udaipur › Sangeet and opens in one click; '_kanvas' / 'audit' → 0; anonymous 401; injection / 400-char q answer cleanly; no-store + nosniff",
+    tabsFit.length === 4 && tabsFit.every((t) => t.fit) && saveFit.fit && saveFit.h <= 40 && hitOk && folderHit >= 1 && opened && zero && JSON.parse(sApi.text).total === 0 && JSON.parse(aApi.text).total === 0 && anon.status === 401 && inj.status === 200 && long.status === 200 && sApi.cc === "private, no-store" && sApi.nosniff === "nosniff",
+    JSON.stringify({ tabsFit, saveFit, hitOk, folderHit, opened, zero, s: sApi.text.slice(0, 80), a: aApi.text.slice(0, 80), anon: anon.status, inj: inj.status, long: long.status }),
+  );
+
+  // ---- Live Check 3: the Canva File menu.
+  const fileMenu = () => D.p.locator("[data-file-menu]");
+  const openFile = async () => {
+    if ((await fileMenu().count()) === 0) await D.p.getByRole("menuitem", { name: "File" }).click();
+    await fileMenu().waitFor();
+  };
+  const fmItem = (name) => fileMenu().getByRole("menuitem", { name });
+  await openFile();
+  await fmItem("Create new design").hover();
+  await D.p.getByRole("menuitem", { name: /^Presentation/ }).click();
+  await D.p.waitForFunction(() => document.querySelector('input[aria-label="Design title"]') && !document.querySelector("[data-file-menu]"), null, { timeout: 15000 });
+  await D.p.waitForTimeout(600);
+  await openFile();
+  const meta = await fileMenu().locator("[data-file-meta]").innerText();
+  const groups = await fileMenu().locator('[role^="menuitem"]').allInnerTexts();
+  await fileMenu().locator("[data-file-title]").fill(`B34 Deck ${sfx}`);
+  const titleSynced = (await D.p.getByRole("textbox", { name: "Design title" }).inputValue()) === `B34 Deck ${sfx}`;
+  await fmItem(/^Star$/).click();
+  await openFile();
+  const starred = (await fmItem(/^Starred ★/).count()) === 1;
+  await fmItem("Page view").hover();
+  await D.p.getByRole("menuitemcheckbox", { name: "Grid view" }).click();
+  const grid = await ok(D.p.getByRole("main", { name: "Pages grid" }).waitFor({ timeout: 8000 }));
+  await openFile();
+  await fmItem("Page view").hover();
+  await D.p.getByRole("menuitemcheckbox", { name: "Hide thumbnails" }).click();
+  await D.p.getByRole("main", { name: "Canvas" }).waitFor();
+  const hidden = (await D.p.getByRole("button", { name: "Add page" }).count()) === 0;
+  await openFile();
+  await fmItem("Page view").hover();
+  await D.p.getByRole("menuitemcheckbox", { name: "Show thumbnails" }).click();
+  const shown = await ok(D.p.getByRole("button", { name: "Add page" }).waitFor({ timeout: 8000 }));
+  await openFile();
+  await fmItem("Rulers and guides").hover();
+  await D.p.getByRole("menuitemcheckbox", { name: "Show margins" }).click();
+  const margins = (await D.p.locator('[data-overlay="margins"]').count()) === 1;
+  await openFile();
+  await fmItem("Rulers and guides").hover();
+  await D.p.getByRole("menuitemcheckbox", { name: "Show margins" }).click();
+  await openFile();
+  await fmItem("Download").click();
+  const download = await ok(D.p.getByRole("dialog", { name: "Download" }).waitFor({ timeout: 8000 }));
+  await D.p.keyboard.press("Escape");
+  await openFile();
+  await fmItem("Version history").click();
+  const vh = D.p.getByRole("dialog", { name: "Version history" });
+  await vh.waitFor({ timeout: 15000 });
+  await vh.getByRole("button", { name: "Save version now" }).click();
+  await vh.locator("[data-version]").first().waitFor();
+  await D.p.getByRole("textbox", { name: "Design title" }).fill(`B34 Mutated ${sfx}`);
+  await vh.getByRole("button", { name: /^Restore version from/ }).first().click();
+  const restored = await ok(D.p.waitForFunction((t) => document.querySelector('input[aria-label="Design title"]')?.value === t, `B34 Deck ${sfx}`, { timeout: 8000 }));
+  await vh.getByRole("button", { name: "Close version history" }).click();
+  await D.p.getByRole("menuitem", { name: "Undo" }).click();
+  const undone = await ok(D.p.waitForFunction((t) => document.querySelector('input[aria-label="Design title"]')?.value === t, `B34 Mutated ${sfx}`, { timeout: 8000 }));
+  await D.p.getByRole("menuitem", { name: "Redo" }).click();
+  await openFile();
+  await fmItem("Help").hover();
+  await D.p.getByRole("menuitem", { name: /^Keyboard shortcuts/ }).click();
+  const shortcuts = await ok(D.p.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor({ timeout: 15000 }));
+  await D.p.keyboard.press("Escape");
+  await openFile();
+  await fmItem("Settings").hover();
+  const settings = await D.p.locator("[data-kv-submenu]").last().locator('[role^="menuitem"]').allInnerTexts();
+  await D.p.keyboard.press("Escape");
+  check(
+    "B34-3 File menu: editable title + 'Your projects · Presentation · By … · 1920px × 1080px'; Create new design › Presentation; Star ⇄ Starred ★; Page view (Grid / Hide / Show thumbnails); Show margins; Download panel; Version history save → mutate → restore (1 undo step); Help › Keyboard shortcuts; Settings keeps Import / Export JSON; no desktop-app / offline items",
+    /1920px × 1080px/.test(meta) && /Presentation/.test(meta) && /By Designer Four/.test(meta) && titleSynced && starred && grid && hidden && shown && margins && download && restored && undone && shortcuts &&
+      /Snap to guides[\s\S]*Auto-save[\s\S]*Import JSON…[\s\S]*Export JSON/.test(settings.join("|")) && !/desktop app|offline/i.test(groups.join("|")) &&
+      ["Create new design", "Upload files", "Page view", "Rulers and guides", "Save as Brand Template…", "Move", "Print", "Move to trash", "Find and replace text", "Accessibility", "Help"].every((g) => groups.some((x) => x.startsWith(g))),
+    JSON.stringify({ meta, titleSynced, starred, grid, hidden, shown, margins, download, restored, undone, shortcuts, settings }),
+  );
+
+  // ---- Live Check 4: the Canva Home.
+  const seed = D.drive.byRole("design")[0];
+  if (seed) for (let i = 0; i < 11; i++) D.drive.files.set(`seed34x${i}FakeId`, { ...seed, id: `seed34x${i}FakeId`, name: `Seed ${i} ${sfx}`, appProperties: { ...seed.appProperties, docId: `seed34doc${i}` }, modifiedTime: new Date(Date.parse("2026-11-01T10:00:00Z") + i * 1000).toISOString() });
+  await D.p.getByRole("menuitem", { name: "Home" }).click();
+  const H = D.p.locator("[data-home]");
+  await H.waitFor();
+  const rail = D.p.getByRole("navigation", { name: "Main menu" });
+  const railAi = (await rail.getByRole("button", { name: "Kanvas AI" }).count()) === 1 && (await rail.getByRole("button", { name: "Starred" }).count()) === 1;
+  const strip = H.getByRole("region", { name: "Quick create" });
+  const tiles = (await strip.locator('[data-quick-launch="photo-editor"]').count()) === 1 && (await strip.locator('[data-quick-create="business-card"]').count()) === 1 && (await strip.locator('[data-quick-create="whiteboard"]').count()) === 1 && (await strip.locator('[data-quick-create="poster"]').count()) === 1;
+  const stripScroll = await strip.locator("ul").evaluate((n) => n.scrollWidth > n.clientWidth && getComputedStyle(n).overflowX === "auto");
+  await H.locator("[data-design-card]").first().waitFor({ timeout: 15000 });
+  const cardsShown = await H.locator("[data-design-card]").count();
+  const more = H.locator("[data-home-show-more]");
+  const moreOk = (await more.count()) === 1 && cardsShown === 10;
+  await more.click();
+  const expanded = (await H.locator("[data-design-card]").count()) > 10 && (await more.getAttribute("data-home-show-more")) === "less";
+  await more.click();
+  const frame = await H.locator("[data-design-card] [data-card-thumb]").first().evaluate((n) => { const cs = getComputedStyle(n); return { bw: cs.borderTopWidth, bc: cs.borderTopColor, bg: cs.backgroundColor }; });
+  const framed = frame.bw === "1px" && frame.bg !== "rgb(255, 255, 255)" && frame.bg !== "rgba(0, 0, 0, 0)";
+  // An unstarred card (the newest is the deck starred from the File menu in B34-3: same star, so ★ would unstar it).
+  const c0name = await H.locator("[data-design-card]").filter({ has: D.p.locator('[data-star="off"]') }).first().getAttribute("aria-label");
+  const c0 = H.getByRole("group", { name: c0name, exact: true }).first();
+  await c0.hover();
+  const actionsVisible = await bWait34(() => c0.getByRole("button", { name: `More options for ${c0name}` }).evaluate((n) => getComputedStyle(n.parentElement).opacity === "1"), 3000);
+  await c0.getByRole("button", { name: `Star ${c0name}` }).click();
+  await c0.getByRole("button", { name: `More options for ${c0name}` }).click();
+  const cm = H.getByRole("menu", { name: `Actions for ${c0name}` });
+  const cmItems = await cm.getByRole("menuitem").allInnerTexts();
+  const cmBox = await cm.boundingBox();
+  await D.p.keyboard.press("Escape");
+  await rail.getByRole("button", { name: "Starred" }).click();
+  await H.locator('[data-designs-tab="starred"][aria-selected="true"]').waitFor();
+  const starredCards = await H.locator("[data-starred-card]").allInnerTexts();
+  await H.locator('[data-designs-tab="mine"]').click();
+  await H.getByRole("searchbox", { name: "Search your designs and templates" }).fill(`Sangeet Stage ${sfx}`);
+  const heroHit = await ok(H.locator('[data-home-team-search] [data-team-hit="design"]').first().waitFor({ timeout: 15000 }));
+  await H.getByRole("button", { name: "Clear search" }).click();
+  await rail.getByRole("button", { name: /dark appearance/ }).click();
+  const dark = await H.evaluate((n) => ({ attr: n.getAttribute("data-home-theme"), bg: getComputedStyle(n).backgroundColor }));
+  const darkFrame = await H.locator("[data-card-thumb]").first().evaluate((n) => getComputedStyle(n).backgroundColor);
+  await rail.getByRole("button", { name: /light appearance/ }).click();
+  const light = await H.getAttribute("data-home-theme");
+  const pngPath = join(OUT, `b34-photo-${sfx}.png`);
+  writeFileSync(pngPath, makePng(240, 160, [200, 90, 40]));
+  await H.getByLabel("Open a photo to edit", { exact: true }).setInputFiles(pngPath);
+  const photoOk = await ok(D.p.getByRole("button", { name: "Edit panel open" }).first().waitFor({ timeout: 20000 }));
+  await D.p.getByRole("menuitem", { name: "File" }).click();
+  const photoDoc = /240px × 160px/.test(await fileMenu().locator("[data-file-meta]").innerText());
+  await D.p.keyboard.press("Escape");
+  await D.p.getByRole("menuitem", { name: "Home" }).click();
+  await H.waitFor();
+  await rail.getByRole("button", { name: "Kanvas AI" }).click();
+  await H.waitFor({ state: "detached" });
+  const aiOpen = (await D.p.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name: "AI", exact: true }).getAttribute("aria-selected")) === "true";
+  check(
+    "B34-4 Home: Kanvas AI + Starred rail; squircle strip (Photo editor, Poster, Business Card, Whiteboard…) scrolls; 10 cards + Show more / Show less; framed thumbnails (1px border, neutral stage); hover ★ + ⋯ (Open / Rename / Make a copy / Move to folder / Move to trash, in viewport); Starred tab; hero search finds the nested team design; dark ⇄ light; Photo editor → 240 × 160 canvas + Edit panel; Kanvas AI opens the AI panel",
+    railAi && tiles && stripScroll && moreOk && expanded && framed && actionsVisible && cmItems.join("|") === "Open|Rename…|Make a copy|Move to folder…|Move to trash" && !!cmBox && cmBox.x + cmBox.width <= 1440 &&
+      starredCards.some((t) => t.includes(c0name)) && starredCards.some((t) => t.includes(`B34 Deck ${sfx}`)) && heroHit && dark.attr === "dark" && dark.bg !== "rgb(255, 255, 255)" && darkFrame !== "rgb(255, 255, 255)" && light === "light" && photoOk && photoDoc && aiOpen,
+    JSON.stringify({ railAi, tiles, stripScroll, cardsShown, moreOk, expanded, frame, actionsVisible, cmItems, cmBox, starredCards: starredCards.slice(0, 4), heroHit, dark, darkFrame, light, photoOk, photoDoc, aiOpen }),
+  );
+
+  // ---- Live Check 5: 0 px horizontal overflow on Home + editor at 375 / 768 / 1024 / 1440; 0 console / CSP errors.
+  const vp = [];
+  for (const [w, h] of [[375, 812], [768, 1024], [1024, 768], [1440, 900]]) {
+    await D.p.setViewportSize({ width: w, height: h });
+    await D.p.waitForTimeout(300);
+    const ed = await overflow34(D.p);
+    await D.p.getByRole("menuitem", { name: "File" }).click();
+    await fileMenu().waitFor();
+    const fm = await fileMenu().evaluate((n) => { const r = n.getBoundingClientRect(); return r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5; });
+    await D.p.keyboard.press("Escape");
+    await D.p.getByRole("menuitem", { name: "Home" }).click();
+    await H.waitFor();
+    await D.p.waitForTimeout(300);
+    const ho = await overflow34(D.p);
+    await D.p.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: /^Account: / }).click();
+    const pop = await D.p.locator("[data-home] [data-account-popover]").evaluate((n) => { const r = n.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5; });
+    await D.p.keyboard.press("Escape");
+    await D.p.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: "Projects" }).click();
+    await H.waitFor({ state: "detached" });
+    vp.push({ w, ed, ho, fm, pop });
+  }
+  await D.p.setViewportSize({ width: 1440, height: 900 });
+  const csp34 = [...(await D.p.evaluate(() => window.__csp34)), ...(await S.p.evaluate(() => window.__csp34))];
+  const unh34 = [...(await D.p.evaluate(() => window.__unh34)), ...(await S.p.evaluate(() => window.__unh34))];
+  check(
+    "B34-5 375 / 768 / 1024 / 1440: 0 px horizontal overflow on Home and the editor; File menu and the Home account popover stay inside the viewport; 0 console / CSP errors, 0 unhandled rejections",
+    vp.every((v) => v.ed <= 0 && v.ho <= 0 && v.fm && v.pop) && err34.length === 0 && csp34.length === 0 && unh34.length === 0,
+    JSON.stringify({ vp, err: err34.slice(0, 3), csp34, unh34: unh34.slice(0, 2) }),
+  );
   await D.c.close();
   await S.c.close();
 }

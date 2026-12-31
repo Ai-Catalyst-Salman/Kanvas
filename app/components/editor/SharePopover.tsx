@@ -21,6 +21,7 @@ import {
   Presentation as PptIcon,
   Share2,
 } from "lucide-react";
+import { create } from "zustand";
 import { useEditor } from "@/store/editor";
 import { describePages } from "@/lib/exportFormats";
 import { writePreviewSnapshot } from "@/lib/viewSource";
@@ -80,10 +81,22 @@ function useDismiss(ref: React.RefObject<HTMLElement | null>, open: boolean, clo
 
 // ---------------------------------------------------------------- top-bar trigger
 
+/** Batch 34: File › Download opens the Download panel directly (a request counter the button follows). */
+const useShareRequest = create<{ n: number }>(() => ({ n: 0 }));
+export const openDownloadPanel = () => useShareRequest.setState((s) => ({ n: s.n + 1 }));
+
 export function ShareButton() {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("main");
   const [format, setFormat] = useState<ExportFormat>("pdf");
+  useEffect(
+    () =>
+      useShareRequest.subscribe(() => {
+        setView("download");
+        setOpen(true);
+      }),
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);

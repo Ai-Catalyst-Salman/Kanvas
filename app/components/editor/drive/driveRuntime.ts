@@ -1,6 +1,7 @@
 "use client";
 
 import { useEditor, RECENTS_MAX } from "@/store/editor";
+import { getPrefs } from "@/store/workspace";
 import { useBrand } from "@/store/brand";
 import { useDrive, isSignedIn } from "@/store/drive";
 import { newId } from "@/lib/factory";
@@ -8,7 +9,7 @@ import { loadDocumentFonts } from "@/lib/fonts";
 import { localMediaStore, setMediaStore, type MediaAsset, type MediaStore } from "@/lib/media";
 import { getPageSize, type EditorDocument, type Page } from "@/lib/schema";
 import { OWNER_ONLY_MESSAGE, VIEW_ONLY_SAVE_MESSAGE, activeRoleOf, resolveFileAccessRole, type FileRole } from "@/lib/drive/rbac";
-import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_NAME, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, kanvasViewLink, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
+import { ACCESS_DENIED_MESSAGE, COMPANY_EMAIL_ONLY_MESSAGE, DRIVE_API, ROOT_FOLDER_LABEL, googleConfig, inAllowedDomain, isAllowedWorkspaceEmail, kanvasViewLink, safeAvatarUrl, scopeCovers, verifyIdentity, type DriveExportKind } from "@/lib/drive/config";
 import { classifyDesignType, designTypeOfFile, nativeFileFor, type DesignType, type NativeFile } from "@/lib/designType";
 import { DriveClient, DriveError, describeDriveError, type DriveFile, type DrivePermission } from "@/lib/drive/client";
 import { DriveRepo, MY_DRIVE, designName, visibleFolderOf } from "@/lib/drive/repo";
@@ -123,7 +124,7 @@ const folderNames = new Map<string, string>();
 export async function folderNameOf(id: string | null): Promise<string | null> {
   if (!id) return null;
   if (id === MY_DRIVE) return "My Drive";
-  if (id === useDrive.getState().rootId) return ROOT_FOLDER_NAME;
+  if (id === useDrive.getState().rootId) return ROOT_FOLDER_LABEL;
   const hit = folderNames.get(id);
   if (hit) return hit;
   try {
@@ -676,7 +677,7 @@ export async function saveToFolder(folder: FolderRef, o: { makeDefault?: boolean
       fail(e);
     }
   }
-  useDrive.getState().set({ folderId: folder.id, folderName: folder.name });
+  useDrive.getState().set({ folderId: folder.id, folderName: folder.id === useDrive.getState().rootId ? ROOT_FOLDER_LABEL : folder.name });
   writeBinding();
   useDrive.getState().bumpLists();
   return saveNow({ thumbnail: true });
@@ -808,7 +809,8 @@ export function watchDocument(): () => void {
       useDrive.getState().set({ fileId: null });
       writeBinding();
     }
-    if (isSignedIn() && s.doc !== lastSavedDoc) scheduleSave();
+    // Batch 34: File › Settings › Auto-save off = Drive saves on Ctrl+S / File › Save only (the browser copy always autosaves).
+    if (isSignedIn() && s.doc !== lastSavedDoc && getPrefs().autosave) scheduleSave();
   });
 }
 

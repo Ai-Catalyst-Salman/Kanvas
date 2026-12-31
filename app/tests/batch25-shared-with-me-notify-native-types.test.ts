@@ -333,8 +333,8 @@ describe("2. Shared with me: data, scope and Batch 21 roles", () => {
     expect(home).toMatch(/role="tablist" aria-label="Your designs"/);
     expect(home).toMatch(/"My designs"[\s\S]{0,120}Shared<span className="max-sm:sr-only"> with me<\/span>/); // accessible name stays "Shared with me" at 375 px
     expect(home).toMatch(/data-shared-count=\{sharedCount\}/);
-    expect(home).toContain('<SharedWithMeList state={shared} layout="grid" />');
-    expect(src("components/editor/panels/ProjectsPanel.tsx")).toContain('<SharedWithMeList state={shared} layout="rows" />');
+    expect(home).toContain('<SharedWithMeList state={shared} layout="grid" filter={query} />'); // Batch 34: + name-only filter
+    expect(src("components/editor/panels/ProjectsPanel.tsx")).toContain('<SharedWithMeList state={shared} layout="rows" filter={q} />');
     expect(src("components/home/SharedWithMe.tsx")).not.toMatch(/trashFile|deleteForever|removePermission|renameFile|moveFile|Trash2/);
   });
 });

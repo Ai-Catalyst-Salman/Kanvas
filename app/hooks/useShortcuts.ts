@@ -10,6 +10,7 @@ import { escapeText } from "@/lib/sanitize";
 import { stageApi } from "@/components/editor/stageApi";
 import { openCommentComposer } from "@/components/editor/ProButtons";
 import { editorKeysBlocked } from "@/store/app";
+import { useWorkspaceNav } from "@/store/workspace";
 import { clearSlot, startCellEdit } from "@/components/editor/dataActions";
 import { colsOf, expandRange, rowsOf, stepCell, mergeCovering, maxCols, maxRows } from "@/lib/table";
 import { PASTE_MAX_BYTES, parseGrid, pasteGrid } from "@/lib/tableKit";
@@ -175,6 +176,12 @@ export function useShortcuts() {
       }
       if (mod) return; // leave other browser shortcuts alone (copy/paste handled by clipboard events)
 
+      // Batch 34: "?" opens Help › Keyboard shortcuts.
+      if (e.key === "?" && !e.altKey) {
+        e.preventDefault();
+        useWorkspaceNav.setState({ shortcutsOpen: true });
+        return;
+      }
       if (e.shiftKey && !e.altKey && e.code === "KeyR") {
         e.preventDefault();
         s.setView({ rulers: !s.view.rulers });

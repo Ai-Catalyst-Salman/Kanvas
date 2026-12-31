@@ -128,6 +128,11 @@ export interface TeamDriveDriver {
   updateFile(id: string, name: string, bytes: Uint8Array): Promise<TeamItem>;
   read(id: string, max: number): Promise<{ bytes: Uint8Array; mimeType: string }>;
   remove(id: string): Promise<void>;
+  /**
+   * Batch 34: candidates whose name contains `term` (case-insensitive), anywhere the backend can see. NOT trusted:
+   * the service re-checks every one against the root (ancestor walk) and the system filter before returning it.
+   */
+  searchName?(term: string, cap: number): Promise<TeamItem[]>;
 }
 
 // ---------------------------------------------------------------- validation helpers
@@ -431,6 +436,31 @@ function appProps(p: ItemProps): Record<string, string> {
 export const childrenQuery = (parentId: string) => `${driveQueryLiteral(parentId)} in parents and trashed = false`;
 export const childFolderQuery = (parentId: string, name: string) => `${childrenQuery(parentId)} and name = ${driveQueryLiteral(name)} and mimeType = ${driveQueryLiteral(FOLDER_MIME)}`;
 
+// ---------------------------------------------------------------- Batch 34: name search
+
+export const SEARCH_Q_MAX = 100;
+export const SEARCH_LIMIT_DEFAULT = 50;
+export const SEARCH_LIMIT_MAX = 100;
+/** Candidates scanned per search and parent lookups per search: bounded work whatever the library holds. */
+export const SEARCH_SCAN_CAP = 400;
+export const SEARCH_LOOKUP_CAP = 400;
+
+/** The `q` of a search: a string, control characters dropped, spaces collapsed, trimmed, at most 100 characters. */
+export function cleanSearchQuery(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, SEARCH_Q_MAX).trim();
+}
+
+/** The Drive `q=` of a name search: the term is ALWAYS a quoted, escaped literal (no clause can be injected). */
+export const teamSearchQuery = (term: string) => `name contains ${driveQueryLiteral(term)} and trashed = false`;
+
+export interface TeamSearchResult extends PublicItem {
+  parentId: string | null;
+  /** Folder names from the library root to the item's folder: ["Kanvas", "Client A", "Wedding"]. */
+  path: string[];
+  pathIds: string[];
+}
+
 async function readBody(res: Response, max: number): Promise<Uint8Array> {
   if (!res.body) return new Uint8Array(0);
   const reader = res.body.getReader();
@@ -513,11 +543,11 @@ export class GoogleTeamDriver implements TeamDriveDriver {
       throw e;
     }
   }
-  private async query(q: string, cap = 2000): Promise<TeamItem[]> {
+  private async query(q: string, cap = 2000, extra: Record<string, string> = {}): Promise<TeamItem[]> {
     const out: TeamItem[] = [];
     let pageToken = "";
     for (let page = 0; page < 10 && out.length < cap; page++) {
-      const p = new URLSearchParams({ q, fields: `nextPageToken,files(${FIELDS})`, pageSize: "200", supportsAllDrives: "true", includeItemsFromAllDrives: "true", orderBy: "folder,modifiedTime desc" });
+      const p = new URLSearchParams({ q, fields: `nextPageToken,files(${FIELDS})`, pageSize: "200", supportsAllDrives: "true", includeItemsFromAllDrives: "true", orderBy: "folder,modifiedTime desc", ...extra });
       if (pageToken) p.set("pageToken", pageToken);
       const j = await this.json(`${DRIVE_FILES_URL}?${p}`);
       for (const f of Array.isArray(j.files) ? j.files : []) {
@@ -534,6 +564,10 @@ export class GoogleTeamDriver implements TeamDriveDriver {
   }
   async findChildFolder(parentId: string, name: string) {
     return oldest(await this.query(childFolderQuery(parentId, name), 20));
+  }
+  /** Batch 34: one escaped `name contains` query across the drives the token sees (contained by the service). */
+  searchName(term: string, cap: number) {
+    return this.query(teamSearchQuery(term), cap, { corpora: "allDrives" });
   }
   async createFolder(parentId: string, name: string, props: ItemProps) {
     const f = await this.json(`${DRIVE_FILES_URL}?${new URLSearchParams({ fields: FIELDS, supportsAllDrives: "true" })}`, {
@@ -664,6 +698,21 @@ export class LocalTeamDriver implements TeamDriveDriver {
   }
   async findChildFolder(parentId: string, name: string) {
     return oldest((await this.list(parentId)).filter((i) => i.mimeType === FOLDER_MIME && i.name === name));
+  }
+  async searchName(term: string, cap: number) {
+    await this.rootId();
+    const needle = term.toLowerCase();
+    const out: TeamItem[] = [];
+    for (const n of (await readdir(join(this.dir, "items"))).filter((f) => f.endsWith(".json"))) {
+      if (out.length >= cap) break;
+      try {
+        const m = JSON.parse(await readFile(join(this.dir, "items", n), "utf8")) as LocalMeta;
+        if (typeof m.name === "string" && m.name.toLowerCase().includes(needle)) out.push(m);
+      } catch {
+        /* skip a half-written entry */
+      }
+    }
+    return out;
   }
   private async write(meta: LocalMeta, bytes?: Uint8Array) {
     if (bytes) await writeFile(this.path(meta.id, "bin"), bytes);
@@ -846,6 +895,70 @@ export class TeamDriveService {
     return { bytes, mime: mime as TeamImageMime, name: item.name };
   }
 
+  /**
+   * Batch 34: recursive name search over the whole library (folders, designs, uploads). Every candidate is proven
+   * to live under the root (ancestor walk, depth <= 8, cycle-safe, shared lookup cache); the `_kanvas_system`
+   * subtree, the audit log and Kanvas's own system folders never appear. Ranked exact, prefix, word, contains; newest
+   * first within a rank.
+   */
+  async search(rawQ: unknown, caller: Caller, rawLimit: unknown = SEARCH_LIMIT_DEFAULT): Promise<{ items: TeamSearchResult[]; total: number }> {
+    const q = cleanSearchQuery(rawQ);
+    if (!q) return { items: [], total: 0 };
+    const n = Number(rawLimit);
+    const limit = Number.isFinite(n) && n >= 1 ? Math.min(SEARCH_LIMIT_MAX, Math.floor(n)) : SEARCH_LIMIT_DEFAULT;
+    const root = await this.driver.rootId();
+    const candidates = this.driver.searchName ? await this.driver.searchName(q, SEARCH_SCAN_CAP) : [];
+    const cache = new Map<string, TeamItem | null>();
+    let lookups = 0;
+    const getCached = async (id: string): Promise<TeamItem | null> => {
+      if (cache.has(id)) return cache.get(id)!;
+      if (lookups++ >= SEARCH_LOOKUP_CAP) return null;
+      const v = await this.driver.get(id);
+      cache.set(id, v);
+      return v;
+    };
+    const needle = q.toLowerCase();
+    const found: (TeamSearchResult & { rank: number })[] = [];
+    const seenIds = new Set<string>();
+    for (const c of candidates.slice(0, SEARCH_SCAN_CAP)) {
+      if (seenIds.has(c.id) || c.id === root || isSystemItem(c)) continue;
+      seenIds.add(c.id);
+      const isFolder = c.kind === "folder" && c.mimeType === FOLDER_MIME;
+      const isUpload = c.kind === "upload" && (TEAM_IMAGE_MIMES as readonly string[]).includes(c.mimeType);
+      if (!isFolder && !isUpload && c.kind !== "design") continue;
+      const display = c.kind === "design" ? designTitle(c.name) : c.name;
+      const lower = display.toLowerCase();
+      if (!lower.includes(needle) || lower.startsWith("_kanvas_")) continue; // `_kanvas_*` names are reserved for system data
+      // Anti-IDOR: the parent chain must reach the root, never pass through a hidden system item.
+      const chain: TeamItem[] = [];
+      const seen = new Set<string>([c.id]);
+      let cur = c.parentId;
+      let inside = false;
+      for (let depth = 0; cur; depth++) {
+        if (cur === root) {
+          inside = true;
+          break;
+        }
+        if (depth >= TEAM_MAX_DEPTH || seen.has(cur) || !isTeamId(cur)) break;
+        seen.add(cur);
+        const p = await getCached(cur);
+        if (!p || p.name === SYSTEM_FOLDER_NAME || p.name === AUDIT_FILE_NAME || (p.kind === "system" && p.name !== UPLOADS_NAME) || p.mimeType !== FOLDER_MIME) break;
+        chain.unshift(p);
+        cur = p.parentId;
+      }
+      if (!inside) continue;
+      const rank = lower === needle ? 0 : lower.startsWith(needle) ? 1 : lower.split(/[\s._-]+/).some((w) => w.startsWith(needle)) ? 2 : 3;
+      found.push({ ...this.toPublic(c, caller), parentId: c.parentId, path: ["Kanvas", ...chain.map((p) => p.name)], pathIds: [root, ...chain.map((p) => p.id)], rank });
+    }
+    found.sort((a, b) => a.rank - b.rank || (b.modifiedTime || b.createdTime).localeCompare(a.modifiedTime || a.createdTime) || a.name.localeCompare(b.name));
+    const items = found.slice(0, limit).map((r) => {
+      const out: TeamSearchResult & { rank?: number } = { ...r };
+      delete out.rank;
+      return out as TeamSearchResult;
+    });
+    return { items, total: found.length };
+  }
+
   async listFolder(folderId: unknown, caller: Caller): Promise<FolderListing> {
     const folder = await this.folderTarget(folderId);
     const root = await this.driver.rootId();
@@ -1023,7 +1136,7 @@ export async function resolveCaller(request: Request, deps: TeamDeps, allowCooki
 
 // ---------------------------------------------------------------- HTTP handling
 
-export type TeamRoute = "uploads" | "folders" | "designs" | "design" | "file" | "item";
+export type TeamRoute = "uploads" | "folders" | "designs" | "design" | "file" | "item" | "search";
 export type TeamResult = { status: number; body: string | Uint8Array; headers: Record<string, string> };
 
 export interface TeamDeps {
@@ -1034,6 +1147,7 @@ export interface TeamDeps {
   ipLimiter?: RateLimiter;
   fileLimiter?: RateLimiter;
   writeLimiter?: RateLimiter;
+  searchLimiter?: RateLimiter;
   inFlight?: InFlightLimiter;
   identityCache?: IdentityCache;
 }
@@ -1042,6 +1156,8 @@ export interface TeamDeps {
 export const teamIpLimiter = new RateLimiter(120, 60_000);
 export const teamFileLimiter = new RateLimiter(900, 60_000);
 export const teamWriteLimiter = new RateLimiter(40, 10 * 60_000);
+/** Batch 34: name searches per verified user (60 / 10 min). */
+export const teamSearchLimiter = new RateLimiter(60, 10 * 60_000);
 export const teamInFlight = new InFlightLimiter(16);
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow", "cross-origin-resource-policy": "same-origin", vary: "Authorization, Cookie" };
@@ -1069,7 +1185,7 @@ export async function readBytesCapped(request: Request, max: number): Promise<Ui
   return concat(parts, n);
 }
 
-const ALLOWED: Record<TeamRoute, string[]> = { uploads: ["GET", "POST"], folders: ["GET", "POST"], designs: ["POST"], design: ["GET", "PUT"], file: ["GET"], item: ["DELETE"] };
+const ALLOWED: Record<TeamRoute, string[]> = { uploads: ["GET", "POST"], folders: ["GET", "POST"], designs: ["POST"], design: ["GET", "PUT"], file: ["GET"], item: ["DELETE"], search: ["GET"] };
 
 async function readJson(request: Request, max: number): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; result: TeamResult }> {
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
@@ -1107,6 +1223,10 @@ export async function handleTeamDrive(request: Request, route: TeamRoute, id: st
       const q = (deps.writeLimiter ?? teamWriteLimiter).check(`tw:${caller.email}`);
       if (!q.ok) return teamFail(429, "RATE_LIMITED", { "retry-after": String(q.retryAfter) });
     }
+    if (route === "search") {
+      const q = (deps.searchLimiter ?? teamSearchLimiter).check(`ts:${caller.email}`);
+      if (!q.ok) return teamFail(429, "RATE_LIMITED", { "retry-after": String(q.retryAfter) });
+    }
     const release = (deps.inFlight ?? teamInFlight).acquire();
     if (!release) return teamFail(503, "BUSY", { "retry-after": "2" });
     try {
@@ -1128,7 +1248,7 @@ export async function handleTeamDrive(request: Request, route: TeamRoute, id: st
 
 const KIND_WORD: Record<TeamKind, string> = { upload: "upload", folder: "folder", design: "design", system: "item" };
 const KIND_CATEGORY: Record<TeamKind, AuditCategory> = { upload: "upload", folder: "folder", design: "design", system: "security" };
-const BLOCKED_WHAT: Record<TeamRoute, string> = { uploads: "uploading to the team library", folders: "creating a team folder there", designs: "saving a design there", design: "opening or changing that team design", file: "opening that file", item: "deleting an item they don't own" };
+const BLOCKED_WHAT: Record<TeamRoute, string> = { uploads: "uploading to the team library", folders: "creating a team folder there", designs: "saving a design there", design: "opening or changing that team design", file: "opening that file", item: "deleting an item they don't own", search: "searching the team library" };
 
 function audit(caller: Caller, category: AuditCategory, action: Parameters<typeof recordAuditEvent>[0]["action"], summary: string, item?: { id: string; name: string }, meta?: Record<string, string | number>) {
   recordAuditEvent({ actorEmail: caller.email, actorName: caller.name, category, action, summary, ...(item ? { targetName: item.name, targetId: item.id } : {}), ...(meta ? { meta } : {}) });
@@ -1204,6 +1324,11 @@ async function dispatch(request: Request, route: TeamRoute, method: string, id: 
           vary: "Authorization, Cookie",
         },
       };
+    }
+    case "search": {
+      const u = new URL(request.url, "http://local").searchParams;
+      const r = await svc.search(u.get("q") ?? "", caller, u.get("limit") ?? SEARCH_LIMIT_DEFAULT);
+      return teamReply(200, { configured: true, me, ...r });
     }
     case "item": {
       const gone = await svc.deleteItem(id, caller);

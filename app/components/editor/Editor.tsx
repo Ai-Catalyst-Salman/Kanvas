@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useEditor } from "@/store/editor";
+import { useWorkspace } from "@/store/workspace";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { parseDocument, serializeDocument } from "@/lib/io";
 import { loadDocumentFonts } from "@/lib/fonts";
@@ -250,6 +251,19 @@ function landingFromUrl(): "home" | "templates" | "editor" | null {
   return q === "home" || q === "templates" || q === "editor" ? q : null;
 }
 
+/** Batch 34: File › Accessibility (high-contrast focus, reduced motion) as attributes on <html>. */
+function useA11yPrefs() {
+  const highContrast = useWorkspace((s) => s.prefs.highContrast);
+  const reduceMotion = useWorkspace((s) => s.prefs.reduceMotion);
+  useEffect(() => {
+    const el = document.documentElement;
+    if (highContrast) el.setAttribute("data-a11y-contrast", "high");
+    else el.removeAttribute("data-a11y-contrast");
+    if (reduceMotion) el.setAttribute("data-a11y-motion", "reduce");
+    else el.removeAttribute("data-a11y-motion");
+  }, [highContrast, reduceMotion]);
+}
+
 export default function Editor() {
   const showStrip = useEditor((s) => s.showStrip);
   const presenting = useEditor((s) => s.presenting);
@@ -257,6 +271,7 @@ export default function Editor() {
   const view = useApp((s) => s.view);
   useShortcuts();
   useViewPrefs();
+  useA11yPrefs();
   useRecentsPersistence();
   useLocalAutosave();
   useDriveSync();

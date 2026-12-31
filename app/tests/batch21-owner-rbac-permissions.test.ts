@@ -361,7 +361,7 @@ describe("delete only for owned files, and the /view redirect", () => {
   });
 
   it("UI wiring: Home / Projects / File menu disable delete for non-owners; the editor replaces /?file=<id> with /view/<id> for viewers", () => {
-    expect(src("components/home/HomeDashboard.tsx")).toMatch(/disabled=\{local \|\| !signedIn \|\| !c\.owned\}/);
+    expect(src("components/home/HomeDashboard.tsx")).toMatch(/label: "Move to trash", run: [^\n]*disabled: local \|\| !signedIn \|\| !c\.owned,/); // Batch 34: the card ⋯ menu item
     expect(src("components/editor/panels/ProjectsPanel.tsx")).toMatch(/label: "Move to trash", disabled: !canDeleteListed\(f\)/);
     expect(src("components/editor/panels/ProjectsPanel.tsx")).toMatch(/disabled=\{!canDeleteListed\(f\)\}/);
     expect(src("components/editor/drive/DriveUI.tsx")).toMatch(/disabled: !fileId \|\| !isOwner/);

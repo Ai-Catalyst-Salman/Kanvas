@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { MessageSquare } from "lucide-react";
 import { getActivePageSize, useActivePage, useEditor } from "@/store/editor";
+import { useWorkspace } from "@/store/workspace";
 import type { RulerGuide } from "@/lib/schema";
 import { aabb } from "@/lib/geometry";
 import { rulerLabel, rulerStep, UNITS, type Unit } from "@/lib/units";
@@ -131,7 +132,10 @@ export function Rulers({ zoom, origin, viewport, toPage }: { zoom: number; origi
 export function GuidesLayer({ zoom, toPage }: { zoom: number; toPage: ToPage }) {
   const page = useActivePage();
   const unit = useEditor((s) => s.view.unit);
-  const guides = page.guides ?? [];
+  // Batch 34: File › Rulers and guides › Show guides / Lock guides.
+  const show = useWorkspace((s) => s.prefs.showGuides);
+  const locked = useWorkspace((s) => s.prefs.lockGuides);
+  const guides = show ? (page.guides ?? []) : [];
   const st = useEditor.getState;
   const onKey = (g: RulerGuide) => (e: React.KeyboardEvent) => {
     if (e.key === "Delete" || e.key === "Backspace") {
@@ -157,19 +161,21 @@ export function GuidesLayer({ zoom, toPage }: { zoom: number; toPage: ToPage }) 
           <div
             key={g.id}
             role="separator"
-            tabIndex={0}
+            tabIndex={locked ? -1 : 0}
             data-guide={g.axis}
+            data-guide-locked={locked || undefined}
             aria-orientation={vertical ? "vertical" : "horizontal"}
             aria-valuenow={g.pos}
             aria-label={`${vertical ? "Vertical" : "Horizontal"} guide at ${rulerLabel(g.pos, unit)} ${unit}. Drag off the page or press Delete to remove`}
             title="Drag to move · double-click or drag off the page to delete"
-            onPointerDown={(e) => startGuideDrag(e, g.axis, toPage, g.id)}
+            onPointerDown={locked ? undefined : (e) => startGuideDrag(e, g.axis, toPage, g.id)}
             onDoubleClick={(e) => {
+              if (locked) return;
               e.stopPropagation();
               st().removeRulerGuide(g.id);
             }}
-            onKeyDown={onKey(g)}
-            className="group absolute z-[15] outline-none"
+            onKeyDown={locked ? undefined : onKey(g)}
+            className={`group absolute z-[15] outline-none${locked ? " pointer-events-none" : ""}`}
             style={
               vertical
                 ? { left: p - 4, top: 0, width: 9, height: "100%", cursor: "col-resize", touchAction: "none" }

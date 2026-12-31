@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Folder, FolderPlus, Loader2, X } from "lucid
 import type { DriveFile } from "@/lib/drive/client";
 import { describeDriveError } from "@/lib/drive/client";
 import { MY_DRIVE } from "@/lib/drive/repo";
-import { ROOT_FOLDER_NAME } from "@/lib/drive/config";
+import { ROOT_FOLDER_LABEL } from "@/lib/drive/config";
 import { sanitizeFilename } from "@/lib/security";
 import { useDrive } from "@/store/drive";
 import { cx } from "../ui";
@@ -45,14 +45,14 @@ async function pathTo(folder: FolderRef): Promise<FolderRef[]> {
     }
     // My Drive's own folder (real Drive returns its real id): it has no parent.
     if (!cur.parents?.length) break;
-    chain.unshift({ id: cur.id, name: cur.name });
+    chain.unshift({ id: cur.id, name: cur.id === useDrive.getState().rootId ? ROOT_FOLDER_LABEL : cur.name });
   }
   return [MY_DRIVE_REF, ...chain];
 }
 
 export interface FolderPickResult {
   folder: FolderRef;
-  /** Full path, e.g. "My Drive › Easel Designs › Client A". */
+  /** Full path, e.g. "My Drive › Kanvas › Client A". */
   path: string;
 }
 
@@ -92,7 +92,7 @@ export function DriveFolderPicker({
   // Start in the given folder (else Easel Designs).
   useEffect(() => {
     let alive = true;
-    const start: FolderRef | null = initial ?? (rootId ? { id: rootId, name: ROOT_FOLDER_NAME } : null);
+    const start: FolderRef | null = initial ?? (rootId ? { id: rootId, name: ROOT_FOLDER_LABEL } : null);
     (start ? pathTo(start) : Promise.resolve([MY_DRIVE_REF])).then((p) => alive && setPath(p));
     return () => {
       alive = false;

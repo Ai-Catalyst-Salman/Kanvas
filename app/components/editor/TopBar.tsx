@@ -4,23 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Eye, Home, Maximize, MessageSquare, MonitorPlay, Play, Redo2, Undo2 } from "lucide-react";
 import { useEditor, useHistory, undo, redo } from "@/store/editor";
 import { writePreviewSnapshot } from "@/lib/viewSource";
-import { Menu } from "./ui";
 import { ShareButton } from "./SharePopover";
 import { ResizePopover } from "./ResizePopover";
 import { AddGuidesDialog } from "./AddGuidesDialog";
-import { confirmReplace, exportDocumentJson, importDocumentFromFile } from "./docActions";
-import { AccountBadge, SaveStatus, useDriveFileItems } from "./drive/DriveUI";
-import { openSaveTemplateDialog } from "@/store/savedTemplates";
+import { AccountBadge, SaveStatus } from "./drive/DriveUI";
 import { goHome } from "../home/homeActions";
-import { newDesign } from "./drive/driveRuntime";
-import { useDrive } from "@/store/drive";
+import { FileMenu } from "./FileMenu";
 import { AdminLink } from "../admin/AdminLink";
-
-/** New design: into the current Drive folder when signed in (no confirm: the open one is saved there). */
-function startNew(w: number, h: number) {
-  if (useDrive.getState().status === "signedIn") void newDesign(useDrive.getState().folderId, w, h).catch(() => undefined);
-  else if (confirmReplace()) useEditor.getState().newDocument(w, h);
-}
 
 export { exportDocumentJson, importDocumentFromFile } from "./docActions";
 
@@ -135,11 +125,8 @@ function CommentsButton() {
 export function TopBar() {
   const title = useEditor((s) => s.doc.title);
   const saveState = useEditor((s) => s.saveState);
-  const view = useEditor((s) => s.view);
   const [guidesDialog, setGuidesDialog] = useState(false);
   const { canUndo, canRedo } = useHistory();
-  const driveItems = useDriveFileItems();
-  const toggle = (k: "rulers" | "margins" | "bleed") => () => useEditor.getState().setView({ [k]: !useEditor.getState().view[k] });
 
   return (
     <header data-kv-topbar="" className="flex h-14 shrink-0 items-center gap-1 bg-gradient-to-r from-violet-700 to-indigo-600 px-3 text-white">
@@ -156,33 +143,7 @@ export function TopBar() {
           >
             <Home size={18} />
           </button>
-          <Menu
-            label="File"
-            trigger={<>File <ChevronDown size={14} /></>}
-            items={[
-              { label: "New presentation (1920×1080)", onSelect: () => startNew(1920, 1080) },
-              { label: "New poster (1414×2000)", onSelect: () => startNew(1414, 2000) },
-              "divider",
-              ...driveItems,
-              { label: "Save as template…", onSelect: () => openSaveTemplateDialog() },
-              "divider",
-              { label: "Find and replace", hint: "Ctrl+F", onSelect: () => useEditor.getState().openFind("find") },
-              "divider",
-              {
-                label: "Rulers and guides",
-                submenu: [
-                  { label: "Show rulers and guides", hint: "Shift+R", checked: view.rulers, onSelect: toggle("rulers") },
-                  { label: "Add guides…", onSelect: () => setGuidesDialog(true) },
-                  "divider",
-                  { label: "Show margins", checked: view.margins, onSelect: toggle("margins") },
-                  { label: "Show print bleed", checked: view.bleed, onSelect: toggle("bleed") },
-                ],
-              },
-              "divider",
-              { label: "Import JSON…", onSelect: () => confirmReplace() && importDocumentFromFile() },
-              { label: "Export JSON", onSelect: exportDocumentJson },
-            ]}
-          />
+          <FileMenu onAddGuides={() => setGuidesDialog(true)} />
           <ResizePopover />
           <div data-kv-divider="" className="mx-1 h-6 w-px bg-white/25" />
           <button role="menuitem" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo} className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-white/15 disabled:opacity-40">

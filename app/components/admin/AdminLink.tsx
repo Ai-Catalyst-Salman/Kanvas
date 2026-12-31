@@ -14,7 +14,8 @@ const known = new Map<string, boolean>();
  * KANVAS_TEAM_ADMIN_EMAILS. Renders nothing for everyone else (no layout change for designers). The link is only
  * a shortcut: /admin and /api/admin/logs enforce admin access server-side.
  */
-export function AdminLink({ variant }: { variant: "topbar" | "rail" }) {
+/** Batch 34: true when the signed-in teammate is a team admin (same cached /api/admin/status answer as the links). */
+export function useIsAdmin(): boolean {
   const status = useDrive((s) => s.status);
   const email = useDrive((s) => s.user?.emailAddress?.toLowerCase() ?? null);
   const [answer, setAnswer] = useState<{ email: string; admin: boolean } | null>(null);
@@ -43,7 +44,18 @@ export function AdminLink({ variant }: { variant: "topbar" | "rail" }) {
     };
   }, [status, email]);
 
-  if (status !== "signedIn" || !email || answer?.email !== email || !answer.admin) return null;
+  return status === "signedIn" && !!email && answer?.email === email && answer.admin;
+}
+
+export function AdminLink({ variant }: { variant: "topbar" | "rail" | "menu" }) {
+  const admin = useIsAdmin();
+  if (!admin) return null;
+  if (variant === "menu")
+    return (
+      <Link data-admin-menu-link="" href="/admin" prefetch={false} className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium text-violet-700 hover:bg-violet-50">
+        <ShieldCheck size={15} /> Admin Dashboard
+      </Link>
+    );
   if (variant === "rail")
     return (
       <Link data-admin-link="" href="/admin" prefetch={false} aria-label="Admin: team activity" title="Admin · Team activity" className="mb-1 flex w-16 flex-col items-center gap-1 text-[11px] font-medium text-neutral-700">

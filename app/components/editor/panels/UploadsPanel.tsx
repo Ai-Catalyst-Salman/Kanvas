@@ -142,7 +142,7 @@ function MyUploads() {
         <span className="font-medium">Upload images</span>
         <span className="text-xs text-neutral-500">
           Click or drop files (PNG, JPEG, WebP, GIF or SVG, up to 25 MB).{" "}
-          {signedIn ? "A copy is saved in Google Drive › Easel Designs › Uploads." : "They stay in this browser. Sign in with Google to keep them in your Drive."}
+          {signedIn ? "A copy is saved in Google Drive › Kanvas › Uploads." : "They stay in this browser. Sign in with Google to keep them in your Drive."}
         </span>
         <input type="file" accept="image/*" multiple aria-label="Upload images" className="sr-only" onChange={(e) => e.target.files && void handleFiles(e.target.files)} />
       </label>

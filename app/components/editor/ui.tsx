@@ -269,10 +269,28 @@ export type MenuItem =
       hint?: string;
       /** Nested flyout (opens on hover, click or ArrowRight). */
       submenu?: MenuItem[];
+      /** Batch 34: small right-aligned status text (e.g. "All changes saved"). */
+      detail?: string;
+      /** Batch 34: optional disabled-reason / tooltip. */
+      title?: string;
     };
 
-function MenuList({ items, onDone, label, className }: { items: MenuItem[]; onDone: () => void; label?: string; className?: string }) {
+/**
+ * Batch 34: `fixedSub` renders flyouts with position: fixed, clamped to the viewport, so a menu that scrolls
+ * (the File menu on a short screen) never clips them; on a narrow screen they drop below their row.
+ */
+export function MenuList({ items, onDone, label, className, fixedSub }: { items: MenuItem[]; onDone: () => void; label?: string; className?: string; fixedSub?: boolean }) {
   const [openSub, setOpenSub] = useState<number | null>(null);
+  const [subPos, setSubPos] = useState<{ left: number; top: number } | null>(null);
+  const place = (i: number, el: HTMLElement) => {
+    setOpenSub(i);
+    if (!fixedSub) return;
+    const r = el.getBoundingClientRect();
+    const w = 248;
+    const vw = window.innerWidth;
+    const right = r.right + w + 4 <= vw;
+    setSubPos(right ? { left: r.right + 2, top: Math.max(8, r.top - 4) } : { left: Math.max(8, Math.min(r.left + 24, vw - w - 8)), top: r.bottom });
+  };
   return (
     <div role="menu" aria-label={label} className={cx("min-w-56 rounded-lg border border-neutral-200 bg-white py-1 text-neutral-800 shadow-xl", className)}>
       {items.map((it, i) => {
@@ -281,6 +299,7 @@ function MenuList({ items, onDone, label, className }: { items: MenuItem[]; onDo
         const content = (
           <>
             <span className="flex-1">{it.label}</span>
+            {it.detail && <span className="whitespace-nowrap text-[11px] text-neutral-500">{it.detail}</span>}
             {it.hint && <kbd className="rounded bg-neutral-100 px-1.5 py-0.5 font-sans text-[10px] text-neutral-500">{it.hint}</kbd>}
             {it.checked && <span aria-hidden className="text-violet-600">✓</span>}
             {it.submenu && <span aria-hidden className="text-neutral-400">›</span>}
@@ -288,17 +307,17 @@ function MenuList({ items, onDone, label, className }: { items: MenuItem[]; onDo
         );
         if (it.submenu)
           return (
-            <div key={i} className="relative" onMouseEnter={() => setOpenSub(i)} onMouseLeave={() => setOpenSub((o) => (o === i ? null : o))}>
+            <div key={i} className="relative" onMouseEnter={(e) => place(i, e.currentTarget)} onMouseLeave={() => setOpenSub((o) => (o === i ? null : o))}>
               <button
                 role="menuitem"
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={openSub === i}
-                onClick={() => setOpenSub((o) => (o === i ? null : i))}
+                onClick={(e) => (openSub === i ? setOpenSub(null) : place(i, e.currentTarget))}
                 onKeyDown={(e) => {
                   if (e.key === "ArrowRight") {
                     e.preventDefault();
-                    setOpenSub(i);
+                    place(i, e.currentTarget);
                     requestAnimationFrame(() => (e.currentTarget.nextElementSibling?.querySelector('[role^="menuitem"]') as HTMLElement | null)?.focus());
                   }
                 }}
@@ -309,7 +328,8 @@ function MenuList({ items, onDone, label, className }: { items: MenuItem[]; onDo
               {openSub === i && (
                 <div
                   data-kv-submenu=""
-                  className="absolute left-full top-0 z-50 -mt-1 pl-1"
+                  className={fixedSub ? "fixed z-[90]" : "absolute left-full top-0 z-50 -mt-1 pl-1"}
+                  style={fixedSub && subPos ? { left: subPos.left, top: subPos.top, maxHeight: `calc(100dvh - ${Math.round(subPos.top) + 8}px)`, overflowY: "auto" } : undefined}
                   onKeyDown={(e) => {
                     if (e.key === "ArrowLeft") {
                       e.preventDefault();
@@ -319,7 +339,7 @@ function MenuList({ items, onDone, label, className }: { items: MenuItem[]; onDo
                     }
                   }}
                 >
-                  <MenuList items={it.submenu} onDone={onDone} label={it.label} />
+                  <MenuList items={it.submenu} onDone={onDone} label={it.label} fixedSub={fixedSub} />
                 </div>
               )}
             </div>
@@ -331,6 +351,7 @@ function MenuList({ items, onDone, label, className }: { items: MenuItem[]; onDo
             aria-checked={it.checked !== undefined ? it.checked : undefined}
             type="button"
             disabled={it.disabled}
+            title={it.title}
             onClick={() => {
               onDone();
               it.onSelect?.();

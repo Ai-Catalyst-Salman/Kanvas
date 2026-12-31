@@ -8,7 +8,7 @@ import { activeRoleOf } from "@/lib/drive/rbac";
 import { useApp } from "@/store/app";
 import type { DriveFile } from "@/lib/drive/client";
 import { describeDriveError } from "@/lib/drive/client";
-import { ROOT_FOLDER_NAME } from "@/lib/drive/config";
+import { ROOT_FOLDER_LABEL } from "@/lib/drive/config";
 // Initials for the account avatar (no remote photo: no third-party request from the top bar).
 import { initials } from "@/lib/home";
 import type { MenuItem } from "../ui";
@@ -98,7 +98,7 @@ export function AccountBadge() {
   return (
     <div ref={ref} className="relative flex w-[112px] shrink-0 justify-end" data-drive-status={status}>
       {body}
-      {open && user && <AccountPopover className="right-0 top-full mt-2" onClose={() => setOpen(false)} onNavigate={{ label: "Open Projects", run: showProjects, icon: "projects" }} />}
+      {open && user && <AccountPopover className="right-0 top-full mt-2" onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -262,7 +262,7 @@ function NameDialog({ label, field, initial, action, onClose }: { label: string;
           <div className="mt-2 flex items-center gap-2 text-xs text-neutral-600">
             <Folder size={14} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate" data-copy-folder={folder?.id ?? ""}>
-              In {folder?.name ?? ROOT_FOLDER_NAME}
+              In {folder?.name ?? ROOT_FOLDER_LABEL}
             </span>
             <button type="button" onClick={() => setPicking(true)} className="rounded-md border border-neutral-300 px-2 py-1 text-xs font-medium hover:bg-neutral-50">
               Change folder…
@@ -354,7 +354,7 @@ export function SessionExpiredBanner() {
   );
 }
 
-/** Move to folder: Easel's folder tree (root first), with "New folder" inside the selected one. */
+/** Move to folder: Kanvas's folder tree (root first), with "New folder" inside the selected one. */
 function MoveDialog({ fileId, name, isFolder, fromFolderId, onClose }: { fileId: string; name: string; isFolder?: boolean; fromFolderId?: string | null; onClose: () => void }) {
   const rootId = useDrive((s) => s.rootId);
   const [folders, setFolders] = useState<DriveFile[] | null>(null);
@@ -379,7 +379,7 @@ function MoveDialog({ fileId, name, isFolder, fromFolderId, onClose }: { fileId:
     if (!rootId || !folders) return [];
     const kids = new Map<string, DriveFile[]>();
     for (const f of folders) for (const p of f.parents ?? []) kids.set(p, [...(kids.get(p) ?? []), f]);
-    const out: { id: string; name: string; depth: number }[] = [{ id: rootId, name: ROOT_FOLDER_NAME, depth: 0 }];
+    const out: { id: string; name: string; depth: number }[] = [{ id: rootId, name: ROOT_FOLDER_LABEL, depth: 0 }];
     const walk = (id: string, depth: number) => {
       for (const f of kids.get(id) ?? []) {
         if (isFolder && f.id === fileId) continue;

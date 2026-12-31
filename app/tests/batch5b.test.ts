@@ -228,7 +228,7 @@ describe("Account popover", () => {
   };
 
   it("status line for every Drive state", () => {
-    expect(accountStatus("signedIn", "saved")).toEqual({ tone: "ok", text: "Easel Designs/ ready in Google Drive" });
+    expect(accountStatus("signedIn", "saved")).toEqual({ tone: "ok", text: "Kanvas Drive ready" }); // Batch 34 label
     expect(accountStatus("signedIn", "offline").text).toMatch(/Offline/);
     expect(accountStatus("signedIn", "error").tone).toBe("warn");
     expect(accountStatus("expired", "local").text).toMatch(/expired/);

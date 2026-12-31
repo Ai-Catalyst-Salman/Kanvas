@@ -9,6 +9,7 @@ import { describeDriveError } from "@/lib/drive/client";
 import { DRIVE_READONLY_SCOPE, WORKSPACE_DOMAIN } from "@/lib/drive/config";
 import { cx } from "../editor/ui";
 import { DriveThumb } from "../editor/drive/DriveUI";
+import { initials } from "@/lib/home";
 import { grantScopes, hasSessionScope, listSharedWithMe, type SharedDesign } from "../editor/drive/driveRuntime";
 import { openSharedDesign } from "./homeActions";
 
@@ -76,7 +77,16 @@ export function TypePill({ label, className }: { label: string; className?: stri
 }
 
 /** Shared with me, as Home cards (`layout="grid"`) or Projects rows (`layout="rows"`). */
-export function SharedWithMeList({ state, layout }: { state: SharedState; layout: "grid" | "rows" }) {
+/** Batch 34: a teammate's initials on a card (Shared with me / Kahani Team). */
+export function CreatorBadge({ name, className }: { name: string; className?: string }) {
+  return (
+    <span data-creator-badge="" title={name} aria-label={`By ${name}`} className={cx("flex h-6 w-6 items-center justify-center rounded-full bg-white text-[10px] font-semibold text-violet-700 shadow ring-1 ring-black/5", className)}>
+      {initials(name)}
+    </span>
+  );
+}
+
+export function SharedWithMeList({ state, layout, filter = "" }: { state: SharedState; layout: "grid" | "rows"; filter?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -120,16 +130,17 @@ export function SharedWithMeList({ state, layout }: { state: SharedState; layout
         </p>
       ) : (
         <ul aria-label="Designs shared with you" className={grid ? "grid grid-cols-[repeat(auto-fill,minmax(min(200px,100%),1fr))] gap-x-5 gap-y-6" : "space-y-0.5"}>
-          {state.items.map((s) => {
+          {state.items.filter((s) => !filter.trim() || s.file.name.toLowerCase().includes(filter.trim().toLowerCase())).map((s) => {
             const when = s.file.modifiedTime ? `Edited ${relativeTime(s.file.modifiedTime)}` : "";
             const by = `Shared by ${s.owner.name}`;
             return grid ? (
-              <li key={s.file.id} role="group" aria-label={s.file.name} className="min-w-0" data-shared-card={s.file.id}>
-                <button type="button" onClick={() => open(s)} disabled={busy === s.file.id} aria-label={`Open shared design ${s.file.name}`} className="block w-full overflow-hidden rounded-xl bg-neutral-100 text-left ring-violet-500 hover:ring-2 focus-visible:ring-2">
-                  <span className="flex aspect-[16/10] items-center justify-center overflow-hidden">
+              <li key={s.file.id} role="group" aria-label={s.file.name} className="relative min-w-0" data-shared-card={s.file.id}>
+                <button type="button" onClick={() => open(s)} disabled={busy === s.file.id} aria-label={`Open shared design ${s.file.name}`} className="block w-full overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100 p-2 text-left ring-violet-500 hover:ring-2 focus-visible:ring-2" data-card-thumb="">
+                  <span className="flex aspect-[16/10] items-center justify-center overflow-hidden rounded-md">
                     {busy === s.file.id ? <Loader2 size={20} className="animate-spin text-neutral-400" /> : <DriveThumb file={s.file} className="h-full w-full" />}
                   </span>
                 </button>
+                <CreatorBadge name={s.owner.name || s.owner.email || "Teammate"} className="pointer-events-none absolute left-3 top-3" />
                 <p className="mt-2 truncate text-sm font-medium text-neutral-900">{s.file.name}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-1">
                   <TypePill label={s.type.label} />

@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { ChevronRight, Cloud, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { ChevronRight, Cloud, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { openTeamFolder, useWorkspaceNav, type ProjectsTab } from "@/store/workspace";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
 import { canDeleteListed } from "@/lib/drive/rbac";
 import { describeDriveError, type DriveFile } from "@/lib/drive/client";
-import { ROOT_FOLDER_NAME } from "@/lib/drive/config";
+import { ROOT_FOLDER_LABEL } from "@/lib/drive/config";
 import type { DesignListing } from "@/lib/drive/repo";
 import { relativeTime } from "@/lib/comments";
 import { Menu, cx } from "../ui";
@@ -30,6 +31,40 @@ type Crumb = { id: string; name: string };
 
 /** Batch 32: Projects › Kahani Team (lazy): the shared company `Kanvas` folders and designs. */
 const TeamProjects = dynamic(() => import("../drive/TeamDrive").then((m) => m.TeamProjects), { ssr: false, loading: () => <p className="h-14 text-sm text-neutral-500">Loading Kahani Team…</p> });
+/** Batch 34: recursive Kahani Team name search (lazy). */
+const TeamSearchResults = dynamic(() => import("../drive/TeamSearchResults").then((m) => m.TeamSearchResults), { ssr: false, loading: () => <p className="h-14 text-sm text-neutral-500">Searching Kahani Team…</p> });
+
+/** Batch 34: one name-only search box (× clears; Esc clears first). */
+export function NameSearch({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  return (
+    <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-300 px-2.5 focus-within:border-violet-500 focus-within:ring-1 focus-within:ring-violet-500">
+      <Search size={15} className="shrink-0 text-neutral-400" />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder="Search by name…"
+        value={value}
+        maxLength={100}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && value) {
+            e.preventDefault();
+            e.stopPropagation();
+            onChange("");
+          } else if (e.key !== "Escape") e.stopPropagation();
+        }}
+        className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value && (
+        <button type="button" aria-label="Clear search" onClick={() => onChange("")} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900">
+          <X size={14} />
+        </button>
+      )}
+    </label>
+  );
+}
+
+const nameMatch = (name: string, q: string) => !q.trim() || name.toLowerCase().includes(q.trim().toLowerCase());
 
 function SignedOut() {
   const status = useDrive((s) => s.status);
@@ -47,7 +82,7 @@ function SignedOut() {
             ? "Google sign-in isn't set up for this site, so designs are saved in this browser only."
             : status === "expired"
               ? `Your Google session ended${hint ? ` (${hint.email})` : ""}. Your work is still saved in this browser; reconnect to sync it to Drive.`
-              : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_NAME}” folder in your Drive. Kanvas reads its own files and the designs teammates share with you.`}
+              : `Sign in to save designs, folders, uploads and brand kits in a “${ROOT_FOLDER_LABEL}” folder in your Drive. Kanvas reads its own files and the designs teammates share with you.`}
         </p>
         {!off && domain && (
           <p className="mt-1 text-xs leading-5 text-neutral-600" data-workspace-domain={domain}>
@@ -125,11 +160,16 @@ export function ProjectsPanel() {
   const rootId = useDrive((s) => s.rootId);
   const openId = useDrive((s) => s.fileId);
   const [path, setPath] = useState<Crumb[]>([]);
-  const [view, setView] = useState<"designs" | "shared" | "team" | "trash">("designs");
+  // Batch 34: the tab can be requested from elsewhere (File › Move › To Kahani Team, a search hit).
+  const view = useWorkspaceNav((s) => s.projectsTab);
+  const setView = (v: ProjectsTab) => useWorkspaceNav.setState({ projectsTab: v });
+  const [q, setQ] = useState("");
+  // Closing the drawer forgets the tab (as before Batch 34: Projects reopens on Designs).
+  useEffect(() => () => useWorkspaceNav.setState({ projectsTab: "designs" }), []);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // A path from another session / account (different root) falls back to the root.
-  const crumbs = rootId ? (path[0]?.id === rootId ? path : [{ id: rootId, name: ROOT_FOLDER_NAME }]) : [];
+  const crumbs = rootId ? (path[0]?.id === rootId ? path : [{ id: rootId, name: ROOT_FOLDER_LABEL }]) : [];
   const folderId = crumbs.at(-1)?.id ?? null;
   const { listing, trash, error, loading, reload } = useListing(status === "signedIn" && view !== "shared" && view !== "team" ? folderId : null, view === "trash");
   const shared = useSharedDesigns(status === "signedIn" && view === "shared");
@@ -149,9 +189,9 @@ export function ProjectsPanel() {
 
   return (
     <div className="space-y-3" data-projects-folder={folderId ?? ""}>
-      <div role="tablist" aria-label="Projects view" className="grid h-9 grid-cols-4 gap-1 rounded-lg bg-neutral-100 p-1">
+      <div role="tablist" aria-label="Projects view" className="flex h-9 gap-0.5 rounded-lg bg-neutral-100 p-1">
         {(["designs", "shared", "team", "trash"] as const).map((v) => (
-          <button key={v} role="tab" type="button" aria-selected={view === v} onClick={() => setView(v)} className={cx("truncate rounded-md px-1 text-sm font-medium", view === v ? "bg-white shadow-sm" : "text-neutral-600 hover:text-neutral-900")}>
+          <button key={v} role="tab" type="button" data-projects-tab={v} aria-selected={view === v} onClick={() => setView(v)} className={cx("min-w-fit flex-auto whitespace-nowrap rounded-md px-1.5 text-[13px] font-medium", view === v ? "bg-white shadow-sm" : "text-neutral-600 hover:text-neutral-900")}>
             {v === "designs" ? (
               "Designs"
             ) : v === "shared" ? (
@@ -168,8 +208,9 @@ export function ProjectsPanel() {
           </button>
         ))}
       </div>
-      {view === "shared" && <SharedWithMeList state={shared} layout="rows" />}
-      {view === "team" && <TeamProjects />}
+      <NameSearch value={q} onChange={setQ} label={view === "team" ? "Search Kahani Team by name" : "Search by name"} />
+      {view === "shared" && <SharedWithMeList state={shared} layout="rows" filter={q} />}
+      {view === "team" && (q.trim() ? <TeamSearchResults q={q} onFolder={(id) => (setQ(""), openTeamFolder(id))} /> : <TeamProjects />)}
 
       {view === "designs" && (
         <>
@@ -204,11 +245,11 @@ export function ProjectsPanel() {
           <Loader2 size={16} className="animate-spin" /> Loading…
         </p>
       ) : view === "designs" && listing ? (
-        listing.folders.length + listing.designs.length === 0 ? (
-          <p className="flex h-14 items-center text-sm text-neutral-500">This folder is empty.</p>
+        listing.folders.length + listing.designs.length === 0 || (q.trim() && ![...listing.folders, ...listing.designs].some((f) => nameMatch(f.name, q))) ? (
+          <p className="flex h-14 items-center text-sm text-neutral-500">{q.trim() ? `Nothing in this folder is named “${q.trim()}”.` : "This folder is empty."}</p>
         ) : (
           <ul aria-label="Designs and folders" className="space-y-0.5">
-            {listing.folders.map((f) => (
+            {listing.folders.filter((f) => nameMatch(f.name, q)).map((f) => (
               <Row key={f.id}>
                 <button type="button" aria-label={`Open folder ${f.name}`} onClick={() => enter(f)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-amber-50 text-amber-600">
@@ -229,7 +270,7 @@ export function ProjectsPanel() {
                 />
               </Row>
             ))}
-            {listing.designs.map((f) => (
+            {listing.designs.filter((f) => nameMatch(f.name, q)).map((f) => (
               <Row key={f.id} active={f.id === openId}>
                 <button type="button" aria-label={`Open design ${f.name}`} disabled={busyId === f.id} onClick={() => open(f)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                   <DriveThumb file={f} className="h-11 w-11 shrink-0 rounded-md border border-neutral-200" />
@@ -264,7 +305,7 @@ export function ProjectsPanel() {
           <p className="flex h-14 items-center text-sm text-neutral-500">Trash is empty.</p>
         ) : (
           <ul aria-label="Trash" className="space-y-0.5">
-            {trash.map((f) => {
+            {trash.filter((f) => nameMatch(f.name, q)).map((f) => {
               const folder = f.appProperties?.easel === "folder";
               return (
                 <Row key={f.id}>

@@ -87,7 +87,10 @@ export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 export const GIS_SCRIPT_URL = "https://accounts.google.com/gsi/client";
 
+/** The Drive folder's created name (legacy, kept: it is found by appProperties, so existing files never break). */
 export const ROOT_FOLDER_NAME = "Easel Designs";
+/** Batch 34: what the UI calls that folder everywhere. */
+export const ROOT_FOLDER_LABEL = "Kanvas";
 export const UPLOADS_FOLDER_NAME = "Uploads";
 export const SYSTEM_FOLDER_NAME = ".easel";
 

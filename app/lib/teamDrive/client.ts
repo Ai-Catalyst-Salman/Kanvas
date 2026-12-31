@@ -44,6 +44,20 @@ export interface TeamFolderListing {
   designs: TeamItem[];
 }
 
+/** Batch 34: one name-search hit anywhere in the library, with its folder path from `Kanvas`. */
+export interface TeamSearchItem extends TeamItem {
+  parentId: string | null;
+  path: string[];
+  pathIds: string[];
+}
+
+export interface TeamSearchResult {
+  items: TeamSearchItem[];
+  total: number;
+}
+
+export const TEAM_SEARCH_MAX = 100;
+
 export const TEAM_UPLOAD_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export const TEAM_UPLOAD_MAX = 10 * 1024 * 1024;
 
@@ -105,6 +119,12 @@ export const teamDrive = {
   saveDesign: (parentId: string | null, title: string, doc: unknown) => call<{ design: TeamItem }>("/api/team-drive/designs", { method: "POST", ...json({ parentId, title, doc }) }, 60_000).then((r) => r.design),
   updateDesign: (id: string, title: string, doc: unknown) => call<{ design: TeamItem }>(`/api/team-drive/designs/${encodeURIComponent(id)}`, { method: "PUT", ...json({ title, doc }) }, 60_000).then((r) => r.design),
   readDesign: (id: string) => call<{ design: TeamItem; doc: unknown; canEdit: boolean }>(`/api/team-drive/designs/${encodeURIComponent(id)}`),
+  /** Batch 34: recursive name search (an empty query never reaches the server). */
+  search: (q: string): Promise<TeamSearchResult> => {
+    const term = q.trim().slice(0, TEAM_SEARCH_MAX);
+    if (!term) return Promise.resolve({ items: [], total: 0 });
+    return call<TeamSearchResult>(`/api/team-drive/search?q=${encodeURIComponent(term)}`);
+  },
   deleteItem: (id: string) => call<{ ok: true }>(`/api/team-drive/item/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 

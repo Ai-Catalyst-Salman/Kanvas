@@ -11,6 +11,7 @@ import { grantScopes, hasSessionScope, newDesign, openDesign, saveNow, type Shar
 import { DRIVE_FULL_SCOPE, googleConfig } from "@/lib/drive/config";
 import { startRedirectSignIn } from "@/lib/drive/redirect";
 import { confirmReplace } from "../editor/docActions";
+import { createImage } from "@/lib/factory";
 
 /**
  * Batch 5B: Home ↔ editor navigation and the Home dashboard's actions. None of
@@ -30,7 +31,7 @@ export function goHome(mode: "home" | "templates" = "home") {
 }
 
 /** Back to the editor; optionally with a left-rail drawer open. */
-export function goEditor(tab?: "projects" | "brand" | "uploads" | "templates") {
+export function goEditor(tab?: "projects" | "brand" | "uploads" | "templates" | "ai") {
   useApp.getState().set({ view: "editor", ctxMenu: null });
   if (tab) useEditor.setState({ railTab: tab, drawerOpen: true, sidePanel: null, crop: null, drawing: false });
 }
@@ -126,4 +127,33 @@ export async function uploadFromHome(files: FileList | File[]): Promise<number> 
   }
   goEditor("uploads");
   return n;
+}
+
+/** Batch 34: the canvas for Home › Photo editor: the photo's own size, at most 4000 px on its long side (min 16). */
+export function photoCanvasSize(w: number, h: number): { width: number; height: number } {
+  const nw = Math.max(1, Math.round(w) || 1);
+  const nh = Math.max(1, Math.round(h) || 1);
+  const s = Math.min(1, 4000 / Math.max(nw, nh));
+  return { width: Math.max(16, Math.round(nw * s)), height: Math.max(16, Math.round(nh * s)) };
+}
+
+/**
+ * Batch 34: Home › Photo editor: the picked photo becomes a new design of its size with the photo filling the
+ * page, selected, and the image Edit panel open. The upload also lands in Uploads (and Drive › Uploads).
+ */
+export async function openPhotoEditor(file: File): Promise<boolean> {
+  let asset;
+  try {
+    asset = await getMediaStore().put(file);
+  } catch {
+    return false;
+  }
+  useEditor.getState().addUpload(asset);
+  const size = photoCanvasSize(asset.width, asset.height);
+  if (!(await createDesign(size))) return false;
+  const el = { ...createImage(asset.src, asset.width, asset.height, size.width / 2, size.height / 2, size.width, size.height), x: 0, y: 0, width: size.width, height: size.height };
+  const st = useEditor.getState();
+  st.addElement(el);
+  st.setSidePanel("image");
+  return true;
 }

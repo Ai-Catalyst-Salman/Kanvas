@@ -156,11 +156,12 @@ export interface AccountStatus {
   text: string;
 }
 
-export function accountStatus(status: DriveStatusLike, sync: SyncLike, root = "Easel Designs"): AccountStatus {
+export function accountStatus(status: DriveStatusLike, sync: SyncLike, label = "Kanvas Drive ready"): AccountStatus {
   if (status === "signedIn") {
     if (sync === "offline") return { tone: "warn", text: "Offline · changes are kept in this browser" };
     if (sync === "error") return { tone: "warn", text: "Not saved to Drive · Kanvas will retry" };
-    return { tone: "ok", text: `${root}/ ready in Google Drive` };
+    // Batch 34: the visible name is Kanvas; the Drive folder keeps its legacy name (found by appProperties).
+    return { tone: "ok", text: label };
   }
   if (status === "connecting") return { tone: "warn", text: "Connecting to Google Drive…" };
   if (status === "expired") return { tone: "warn", text: "Session expired · reconnect to sync" };

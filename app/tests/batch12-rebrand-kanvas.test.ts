@@ -65,7 +65,8 @@ describe("Batch 12 rebrand: Kanvas display name", () => {
     expect(DESIGN_MIME).toBe("application/vnd.easel.design+json");
     expect(SYSTEM_FOLDER_NAME).toBe(".easel");
     expect(ROOT_FOLDER_NAME).toBe("Easel Designs");
-    expect(accountStatus("signedIn", "saved").text).toBe("Easel Designs/ ready in Google Drive");
+    // Batch 34: the Drive folder keeps its legacy name (above); the UI calls it Kanvas.
+    expect(accountStatus("signedIn", "saved").text).toBe("Kanvas Drive ready");
     expect(SCHEMA_VERSION).toBe(1);
   });
 });

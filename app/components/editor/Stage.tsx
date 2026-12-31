@@ -4,6 +4,7 @@ import { isPixabayUrl, resolvePixabayUrls } from "@/lib/pixabay";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useActivePage, useEditor, getActivePage, getActivePageSize, useActivePageSize, fillFromImage } from "@/store/editor";
+import { getPrefs } from "@/store/workspace";
 import { openElementMenu } from "./ContextMenu";
 import { PageView } from "./PageView";
 import { SelectionOverlay } from "./SelectionOverlay";
@@ -534,7 +535,8 @@ export function Stage() {
         captureTarget.setPointerCapture(pointerId);
         useEditor.getState().beginGesture();
       }
-      if (!ev.altKey) {
+      // Batch 34: File › Settings › Snap to guides (Alt still skips snapping for one drag).
+      if (!ev.altKey && getPrefs().snap) {
         const snap = snapMove(
           { minX: startBox.minX + dx, maxX: startBox.maxX + dx, minY: startBox.minY + dy, maxY: startBox.maxY + dy },
           targets,
@@ -736,6 +738,7 @@ export function Stage() {
             ref={pageRef}
             role="group"
             aria-label={`Page ${Math.max(0, pageIndex) + 1}`}
+            data-print-page=""
             className="relative shrink-0 bg-white shadow-[0_2px_12px_rgba(0,0,0,0.12)]"
             style={{ width: scaledW, height: scaledH, touchAction: "none" }}
             data-painting={painting ? "1" : undefined}

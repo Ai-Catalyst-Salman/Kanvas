@@ -110,7 +110,7 @@ function Dialog({ fileId, name, onClose }: { fileId?: string; name?: string; onC
             <input type="checkbox" checked={brand} onChange={(e) => setBrand(e.target.checked)} className="h-4 w-4 accent-violet-600" />
             Mark as Brand Template
           </label>
-          <p className="text-xs text-neutral-500">{signedIn ? "Saved to Google Drive (Easel Designs › .easel › templates)." : "Saved in this browser. Sign in to keep templates in Google Drive."} Using it always makes a fresh copy.</p>
+          <p className="text-xs text-neutral-500">{signedIn ? "Saved to Google Drive (Kanvas › templates)." : "Saved in this browser. Sign in to keep templates in Google Drive."} Using it always makes a fresh copy.</p>
           {error && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{error}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" disabled={busy} onClick={onClose} className="h-9 rounded-lg px-3 text-sm font-medium hover:bg-neutral-100">

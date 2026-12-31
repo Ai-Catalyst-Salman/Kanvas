@@ -423,7 +423,7 @@ describe("sign-out teardown and 401 recovery (fake GIS + fake Drive runtime)", (
     useEditor.getState().addElement(createShape("rect", 1, 1));
     await rt.saveNow();
     expect(readSession()?.accessToken).toBe(FAKE_TOKEN);
-    expect(useDrive.getState()).toMatchObject({ status: "signedIn", folderName: "Easel Designs" });
+    expect(useDrive.getState()).toMatchObject({ status: "signedIn", folderName: "Kanvas" }); // Batch 34: display label; the Drive folder itself keeps its "Easel Designs" name
     // A request still in flight when the user signs out is aborted, not completed with the old token.
     const out = await rt.signOut();
     expect(out.saved).toBe(true);

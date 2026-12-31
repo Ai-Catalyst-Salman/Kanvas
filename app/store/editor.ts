@@ -155,6 +155,8 @@ export interface EditorState {
   loadDocument: (doc: EditorDocument) => void;
   newDocument: (width?: number, height?: number) => void;
   setTitle: (title: string) => void;
+  /** Batch 34: replace the document with a Version history snapshot as ONE undoable step (same doc id). */
+  restoreVersion: (doc: EditorDocument) => void;
   setPageSize: (width: number, height: number) => void;
   /** Magic resize: page size + optional uniform content scaling, one history step. */
   resizeDesign: (width: number, height: number, scaleContent: boolean) => void;
@@ -368,6 +370,11 @@ export const useEditor = create<EditorState>()(
         },
         newDocument: (w, h) => get().loadDocument(createDocument(w, h)),
         setTitle: (title) => set((s) => ({ doc: touch({ ...s.doc, title }) })),
+        restoreVersion: (snap) =>
+          set((s) => {
+            const doc = touch({ ...snap, id: s.doc.id });
+            return { doc, activePageId: doc.pages.some((p) => p.id === s.activePageId) ? s.activePageId : doc.pages[0].id, selectedIds: [], editingId: null, slotSel: null };
+          }),
         setPageSize: (width, height) => set((s) => ({ doc: touch({ ...s.doc, size: { width, height } }) })),
         resizeDesign: (width, height, scaleContent) => {
           const next = resizeDocument(get().doc, width, height, scaleContent);
