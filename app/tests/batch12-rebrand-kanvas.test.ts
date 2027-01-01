@@ -63,9 +63,9 @@ describe("Batch 12 rebrand: Kanvas display name", () => {
 
   it("compatibility invariants are unchanged", () => {
     expect(DESIGN_MIME).toBe("application/vnd.easel.design+json");
-    expect(SYSTEM_FOLDER_NAME).toBe(".easel");
-    expect(ROOT_FOLDER_NAME).toBe("Easel Designs");
-    // Batch 34: the Drive folder keeps its legacy name (above); the UI calls it Kanvas.
+    expect(SYSTEM_FOLDER_NAME).toBe(".kanvas");
+    expect(ROOT_FOLDER_NAME).toBe("Kanvas");
+    // Batch 36: the Drive folders are Kanvas / .kanvas too (legacy names are only looked up and renamed).
     expect(accountStatus("signedIn", "saved").text).toBe("Kanvas Drive ready");
     expect(SCHEMA_VERSION).toBe(1);
   });

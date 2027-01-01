@@ -12,8 +12,8 @@ const OUT = join(process.cwd(), ".smoke");
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
-/** Batch 26: a design's editable JSON lives in <folder>/.easel/ (hidden) and shows in <folder>. */
-const inFolder26 = (drv, f, folderId) => !!f && f.appProperties?.kanvasFolder === folderId && drv.files.get(f.parents?.[0])?.name === ".easel" && drv.files.get(f.parents[0]).parents?.[0] === folderId;
+/** Batch 26: a design's editable JSON lives in <folder>/.kanvas/ (hidden) and shows in <folder>. */
+const inFolder26 = (drv, f, folderId) => !!f && f.appProperties?.kanvasFolder === folderId && drv.files.get(f.parents?.[0])?.name === ".kanvas" && drv.files.get(f.parents[0]).parents?.[0] === folderId;
 /** Batch 19: the account card's "Sign out" asks "Sign out of Kanvas?" first; confirm it. */
 const confirmSignOut = (pg) => pg.getByRole("dialog", { name: "Sign out of Kanvas?" }).getByRole("button", { name: "Sign out" }).click();
 /**
@@ -2875,7 +2875,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const rootId = drive.byRole("root")[0]?.id;
   const d0 = designs()[0];
   check("R2 GIS asked with the Workspace hd hint", (await page.evaluate(() => window.__FAKE_GIS__?.lastHd)) === "kahanievents.in");
-  check("R2 sign in: badge, Easel Designs folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Easel Designs" && d0?.name === doc0.title && inFolder26(drive, d0, rootId) && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
+  check("R2 sign in: badge, Kanvas folder, open design saved to Drive", drive.byRole("root").length === 1 && drive.files.get(rootId).name === "Kanvas" && d0?.name === doc0.title && inFolder26(drive, d0, rootId) && d0.appProperties.docId === doc0.id, `${d0?.name} / ${doc0.title}`);
   // Batch 7E: the Drive thumbnail is a full-size JPEG (it was a 320 px PNG that Drive showed as a tiny image on white).
   check("R2 Drive file: validated design JSON, schemaVersion 1, JPEG thumbnail", JSON.parse(drive.text(d0.id)).id === doc0.id && d0.appProperties.schemaVersion === "1" && d0.mimeType === "application/vnd.easel.design+json" && /^data:image\/jpeg;base64,\/9j\//.test(d0.thumbnailLink ?? ""));
   check("R2 signing in adds no undo step and doesn't move the top bar", (await undoBtn().isDisabled()) && JSON.stringify(await titleBox().boundingBox()) === JSON.stringify(titleRect0));
@@ -4526,7 +4526,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const card = tpl.getByRole("group", { name: "Smoke Brand Kit" });
   await card.waitFor({ timeout: 8000 }).catch(() => {});
   const cardText = (await card.count()) ? await card.innerText() : "";
-  const driveOk = drive.byRole("template").length === 0 || drive.byRole("template").some((f) => f.name === "Smoke Brand Kit.easel-template.json");
+  const driveOk = drive.byRole("template").length === 0 || drive.byRole("template").some((f) => f.name === "Smoke Brand Kit.kanvas-template.json");
   check("X5 File › Save as template… saves title/category/Brand + thumbnail + full document; listed under Brand / Saved with a Brand badge",
     closed && savedT?.brand === true && savedT?.category === "Business" && /^data:image\/jpeg/.test(savedT?.thumb ?? "") && savedT?.doc?.schemaVersion === 1 && cardText.includes("Brand") && driveOk,
     JSON.stringify({ closed, brand: savedT?.brand, cat: savedT?.category, thumb: (savedT?.thumb ?? "").slice(0, 16), cardText: cardText.slice(0, 40), driveFiles: drive.byRole("template").length }));
@@ -4997,10 +4997,10 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const unparented = [...drive.files.values()].filter((f) => !f.parents?.length);
   const meta = [...drive.byRole("settings"), ...drive.byRole("template")];
   const underEasel = (f) => {
-    for (let p = drive.files.get(f.parents?.[0]), i = 0; p && i < 8; p = drive.files.get(p.parents?.[0]), i++) if (p.name === ".easel") return true;
+    for (let p = drive.files.get(f.parents?.[0]), i = 0; p && i < 8; p = drive.files.get(p.parents?.[0]), i++) if (p.name === ".kanvas") return true;
     return false;
   };
-  check("8-11 Drive hygiene: 0 unparented files; settings / brand / template JSON only under .easel", unparented.length === 0 && meta.length > 0 && meta.every(underEasel), JSON.stringify({ unparented: unparented.map((f) => f.name), meta: meta.map((f) => f.name) }));
+  check("8-11 Drive hygiene: 0 unparented files; settings / brand / template JSON only under .kanvas", unparented.length === 0 && meta.length > 0 && meta.every(underEasel), JSON.stringify({ unparented: unparented.map((f) => f.name), meta: meta.map((f) => f.name) }));
 
   // 8-12. 1,218 fonts still listed (Google Fonts manifest + built-ins).
   const fontCount = await page.evaluate(async () => (await (await fetch("/fonts/google-fonts-v1.json")).json()).fonts?.length ?? 0).catch(() => 0);
@@ -7515,8 +7515,8 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     await p.waitForFunction(() => /\(PPTX synced\)/.test(document.querySelector("[data-sync]")?.getAttribute("title") ?? ""), null, { timeout: 8000 }).catch(() => undefined);
     const tip = await p.locator("[data-sync]").getAttribute("title");
     check(
-      "B26-2 owner's 16:9 'Pitch Deck': JSON in Easel Designs/.easel/, one 'Pitch Deck.pptx' (PowerPoint MIME, PK\\x03\\x04) in Easel Designs, status 'Saved to Kanvas (PPTX synced)' (Batch 34 label; the Drive folder keeps its name)",
-      n26.length === 1 && n26[0].mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" && pk === "80,75,3,4" && n26[0].parents[0] === root26?.id && src26.length === 1 && easel26?.name === ".easel" && easel26.parents[0] === root26?.id && tip === "Saved to Kanvas (PPTX synced)",
+      "B26-2 owner's 16:9 'Pitch Deck': JSON in Kanvas/.kanvas/, one 'Pitch Deck.pptx' (PowerPoint MIME, PK\\x03\\x04) in Kanvas, status 'Saved to Kanvas (PPTX synced)'",
+      n26.length === 1 && n26[0].mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" && pk === "80,75,3,4" && n26[0].parents[0] === root26?.id && src26.length === 1 && easel26?.name === ".kanvas" && easel26.parents[0] === root26?.id && tip === "Saved to Kanvas (PPTX synced)",
       JSON.stringify({ natives: n26.map((f) => f.name), pk, easel: easel26?.name, tip }),
     );
     const id26 = new URL(p.url()).searchParams.get("file");

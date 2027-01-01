@@ -358,7 +358,7 @@ describe("Drive storage: no root uploads, .easel isolation, folder picker", () =
     expect(fake.files.size).toBe(0);
   });
 
-  it("Easel Designs is created with the explicit parent 'root'; settings live only in .easel", async () => {
+  it("Kanvas is created with the explicit parent 'root'; settings live only in .kanvas", async () => {
     const r = repo();
     const root = await r.ensureRoot();
     expect(fake.files.get(root)!.parents).toEqual([MY_DRIVE]);
@@ -366,9 +366,9 @@ describe("Drive storage: no root uploads, .easel isolation, folder picker", () =
     const sys = fake.byRole("system")[0];
     expect(sys.parents).toEqual([root]);
     for (const f of fake.byRole("settings")) expect(f.parents).toEqual([sys.id]);
-    // Nothing but the Easel Designs folder sits in My Drive.
-    expect([...fake.files.values()].filter((f) => f.parents?.includes(MY_DRIVE)).map((f) => f.name)).toEqual(["Easel Designs"]);
-    // The picker never offers .easel / Uploads / templates.
+    // Nothing but the Kanvas folder sits in My Drive.
+    expect([...fake.files.values()].filter((f) => f.parents?.includes(MY_DRIVE)).map((f) => f.name)).toEqual(["Kanvas"]);
+    // The picker never offers .kanvas / Uploads / templates.
     await r.ensureUploads();
     await r.ensureTemplates();
     expect((await r.listSubfolders(root)).map((f) => f.name)).toEqual([]);
@@ -377,15 +377,15 @@ describe("Drive storage: no root uploads, .easel isolation, folder picker", () =
   it("folder picker: browse My Drive → subfolders, create a sub-folder, save design + PPTX/PDF/PNG into the chosen folder", async () => {
     const r = repo();
     const root = await r.ensureRoot();
-    expect((await r.listSubfolders(MY_DRIVE)).map((f) => f.name)).toEqual(["Easel Designs"]);
+    expect((await r.listSubfolders(MY_DRIVE)).map((f) => f.name)).toEqual(["Kanvas"]);
     const client1 = await r.createFolder("Client Decks", root);
     const dec = await r.createFolder("Dec/2026 <final>", client1.id);
     expect(dec.name).toBe("Dec-2026 -final-");
     expect((await r.listSubfolders(client1.id)).map((f) => f.id)).toEqual([dec.id]);
     expect((await r.getFolder(dec.id)).parents).toEqual([client1.id]);
     const design = await r.saveDesign(useEditor.getState().doc, { parentId: dec.id });
-    // Batch 26: the editable source is in the chosen folder's .easel/ (hidden from the picker); it shows in the folder.
-    expect(fake.files.get(design.parents![0])).toMatchObject({ name: ".easel", parents: [dec.id], appProperties: { easel: "source" } });
+    // Batch 26: the editable source is in the chosen folder's .kanvas/ (hidden from the picker); it shows in the folder.
+    expect(fake.files.get(design.parents![0])).toMatchObject({ name: ".kanvas", parents: [dec.id], appProperties: { easel: "source" } });
     expect(visibleFolderOf(design)).toBe(dec.id);
     expect((await r.listSubfolders(dec.id)).map((f) => f.name)).toEqual([]);
     for (const kind of ["pptx", "pdf", "png", "jpg", "svg"] as const) {
@@ -423,7 +423,7 @@ describe("sign-out teardown and 401 recovery (fake GIS + fake Drive runtime)", (
     useEditor.getState().addElement(createShape("rect", 1, 1));
     await rt.saveNow();
     expect(readSession()?.accessToken).toBe(FAKE_TOKEN);
-    expect(useDrive.getState()).toMatchObject({ status: "signedIn", folderName: "Kanvas" }); // Batch 34: display label; the Drive folder itself keeps its "Easel Designs" name
+    expect(useDrive.getState()).toMatchObject({ status: "signedIn", folderName: "Kanvas" }); // Batch 34: display label (Batch 36: the Drive folder has the same name)
     // A request still in flight when the user signs out is aborted, not completed with the old token.
     const out = await rt.signOut();
     expect(out.saved).toBe(true);
@@ -478,7 +478,7 @@ describe("sign-out teardown and 401 recovery (fake GIS + fake Drive runtime)", (
     useEditor.getState().addElement(createShape("rect", 1, 1));
     expect(await rt.saveToFolder({ id: a.id, name: a.name }, { makeDefault: true })).toBe(true);
     const id = useDrive.getState().fileId!;
-    const inFolder = (folder: string) => fake.files.get(fake.files.get(id)!.parents![0])!.parents![0] === folder && fake.files.get(id)!.appProperties.kanvasFolder === folder; // Batch 26: <folder>/.easel/
+    const inFolder = (folder: string) => fake.files.get(fake.files.get(id)!.parents![0])!.parents![0] === folder && fake.files.get(id)!.appProperties.kanvasFolder === folder; // Batch 26: <folder>/.kanvas/
     expect(inFolder(a.id)).toBe(true);
     expect(useDrive.getState().folderName).toBe("Client A");
     expect(rt.defaultSaveFolder()).toEqual({ id: a.id, name: "Client A" });

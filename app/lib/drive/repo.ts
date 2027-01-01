@@ -9,6 +9,8 @@ import {
   DESIGN_MIME,
   EXPORT_MIME,
   FOLDER_MIME,
+  LEGACY_DRIVE_FOLDER_NAME,
+  LEGACY_META_FOLDER_NAME,
   ROOT_FOLDER_NAME,
   SETTINGS_FILES,
   SETTINGS_MIME,
@@ -26,20 +28,20 @@ import {
  * Batch 5: Easel's Drive layout and file operations (spec batch5-google-drive §3).
  *
  *   My Drive/
- *     Easel Designs/                 appProperties.easel = root
+ *     Kanvas/                        appProperties.easel = root
  *       <Design title>               application/vnd.easel.design+json, easel = design
  *       <Folder>/                    easel = folder (any depth)
  *       Uploads/                     easel = uploads, holds media (easel = media)
- *       .easel/                      easel = system
+ *       .kanvas/                     easel = system
  *         brand-kits.json            easel = settings
  *         recents.json
  *         font-recents.json
  *         templates/                 easel = templates (Batch 7T, created on the first saved template)
- *           <title>.easel-template.json   easel = template
+ *           <title>.kanvas-template.json  easel = template (".easel-template.json" before Batch 36; read by role, not name)
  *
- * Easel finds its folders by `appProperties`, never by name alone, so
- * renaming "Easel Designs" in Drive does not break anything. With the
- * `drive.file` scope, Drive only returns files Easel created.
+ * Kanvas finds its folders by `appProperties` first, so a folder the user renamed in Drive
+ * keeps working. Batch 36: folders still called "Easel Designs" / ".easel" are renamed once to
+ * "Kanvas" / ".kanvas" (best effort, same id); see `locate`.
  */
 
 export const MAX_TITLE = 200;
@@ -75,7 +77,7 @@ const role = (r: EaselRole) => `appProperties has { key='easel' and value='${r}'
  */
 /**
  * Batch 26: the folder a design *shows in* (the user's folder). New designs live in that folder's
- * internal `.easel/` sub-folder and record it in `appProperties.kanvasFolder`; older designs sit
+ * internal `.kanvas/` sub-folder and record it in `appProperties.kanvasFolder`; older designs sit
  * directly in it (their parent).
  */
 export const visibleFolderOf = (f: { parents?: string[]; appProperties?: Record<string, string> } | null | undefined): string | null => {
@@ -107,16 +109,55 @@ export class DriveRepo {
 
   // ---------------------------------------------------------------- folders
 
-  /** Locate (by appProperties) or create one of Easel's own folders. Cached per session. */
-  private ensure(r: "root" | "uploads" | "system" | "templates", name: string, parent: () => Promise<string>): Promise<string> {
+  /**
+   * Batch 36: pick Kanvas's folder from Drive's answer (oldest first). The current name wins, then
+   * the legacy name (renamed once, best effort: a refused rename still returns the same folder),
+   * then a folder the user renamed (kept as is). Another person's shared folder is used only when
+   * there is no own one, and is never renamed.
+   */
+  private async pick(files: DriveFile[] | undefined, name: string, legacy: string): Promise<string | null> {
+    const all = files ?? [];
+    const own = all.filter((f) => f.ownedByMe !== false);
+    const pool = own.length ? own : all;
+    const hit = pool.find((f) => f.name === name) ?? pool.find((f) => f.name === legacy) ?? pool[0];
+    if (!hit) return null;
+    if (hit.name === legacy && hit.ownedByMe !== false) await this.client.update(hit.id, { name }).catch(() => undefined);
+    return hit.id;
+  }
+
+  /**
+   * Batch 36: find the root / internal folder: by appProperties first (so an unrelated folder that
+   * happens to be called "Kanvas" never hides existing designs), then by exact name inside
+   * `parentId` (current, then legacy). Null = nothing there yet.
+   */
+  private async locate(r: "root" | "system", name: string, legacy: string, parentId: string): Promise<string | null> {
+    const o = { orderBy: "createdTime", pageSize: 10 };
+    // The root is found wherever the user moved it; the internal folder inside the root.
+    const scope = r === "root" ? "" : ` and ${qs(parentId)} in parents`;
+    const marked = await this.client.list(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role(r)}${scope}`, o);
+    const id = await this.pick(marked.files, name, legacy);
+    if (id) return id;
+    for (const n of [name, legacy]) {
+      const named = await this.client.list(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${qs(parentId)} in parents and name = ${qs(n)}`, o);
+      const hit = await this.pick(named.files, name, legacy);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /** Locate or create one of Kanvas's own folders. Cached per session. */
+  private ensure(r: "root" | "uploads" | "system" | "templates", name: string, parent: () => Promise<string>, legacy?: string): Promise<string> {
     const hit = this.folders.get(r);
     if (hit) return hit;
     const p = (async () => {
       const parentId = await parent();
-      // "Easel Designs" is found wherever the user moved it; Easel's own sub-folders inside it.
-      const scope = r === "root" ? "" : ` and ${qs(parentId)} in parents`;
-      const found = await this.client.list(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role(r)}${scope}`, { orderBy: "createdTime", pageSize: 10 });
-      if (found.files?.length) return found.files[0].id;
+      if (legacy && (r === "root" || r === "system")) {
+        const id = await this.locate(r, name, legacy, parentId);
+        if (id) return id;
+      } else {
+        const found = await this.client.list(`mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role(r)} and ${qs(parentId)} in parents`, { orderBy: "createdTime", pageSize: 10 });
+        if (found.files?.length) return found.files[0].id;
+      }
       return (await this.client.createFolder(name, parentId, { easel: r })).id;
     })();
     this.folders.set(r, p);
@@ -126,13 +167,13 @@ export class DriveRepo {
 
   /** Batch 8: created with the explicit parent "root" (My Drive); never an unparented create. */
   ensureRoot() {
-    return this.ensure("root", ROOT_FOLDER_NAME, async () => MY_DRIVE);
+    return this.ensure("root", ROOT_FOLDER_NAME, async () => MY_DRIVE, LEGACY_DRIVE_FOLDER_NAME);
   }
   ensureUploads() {
     return this.ensure("uploads", UPLOADS_FOLDER_NAME, () => this.ensureRoot());
   }
   ensureSystem() {
-    return this.ensure("system", SYSTEM_FOLDER_NAME, () => this.ensureRoot());
+    return this.ensure("system", SYSTEM_FOLDER_NAME, () => this.ensureRoot(), LEGACY_META_FOLDER_NAME);
   }
   ensureTemplates() {
     return this.ensure("templates", TEMPLATES_FOLDER_NAME, () => this.ensureSystem());
@@ -141,27 +182,27 @@ export class DriveRepo {
   private sources = new Map<string, Promise<string>>();
 
   /**
-   * Batch 26: the internal `.easel/` folder of `parentId` (null when it doesn't exist yet). For
-   * Easel Designs itself that is Easel's existing `.easel` system folder (settings, templates).
+   * Batch 26: the internal `.kanvas/` folder of `parentId` (null when it doesn't exist yet). For
+   * the Kanvas root itself that is the existing `.kanvas` system folder (settings, templates).
    */
   async findSourceFolder(parentId: string): Promise<string | null> {
     const hit = this.sources.get(parentId);
     if (hit) return hit.catch(() => null);
     if (parentId === (await this.ensureRoot().catch(() => null))) return this.ensureSourceFolder(parentId);
     const found = await this.client.list(`${qs(parentId)} in parents and mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role("source")}`, { orderBy: "createdTime", pageSize: 5 });
-    const id = found.files?.[0]?.id ?? null;
+    const id = await this.pick(found.files, SOURCE_FOLDER_NAME, LEGACY_META_FOLDER_NAME);
     if (id) this.sources.set(parentId, Promise.resolve(id));
     return id;
   }
 
-  /** Batch 26: find or create (lazily, once per session) the internal `.easel/` folder inside `parentId`. */
+  /** Batch 26: find or create (lazily, once per session) the internal `.kanvas/` folder inside `parentId`. */
   ensureSourceFolder(parentId: string): Promise<string> {
     const hit = this.sources.get(parentId);
     if (hit) return hit;
     const p = (async () => {
-      if (parentId === (await this.ensureRoot())) return this.ensureSystem(); // Easel Designs/.easel/
+      if (parentId === (await this.ensureRoot())) return this.ensureSystem(); // Kanvas/.kanvas/
       const found = await this.client.list(`${qs(parentId)} in parents and mimeType = ${qs(FOLDER_MIME)} and trashed = false and ${role("source")}`, { orderBy: "createdTime", pageSize: 5 });
-      return found.files?.[0]?.id ?? (await this.client.createFolder(SOURCE_FOLDER_NAME, parentId, { easel: "source", kanvasParent: parentId.slice(0, 128) })).id;
+      return (await this.pick(found.files, SOURCE_FOLDER_NAME, LEGACY_META_FOLDER_NAME)) ?? (await this.client.createFolder(SOURCE_FOLDER_NAME, parentId, { easel: "source", kanvasParent: parentId.slice(0, 128) })).id;
     })();
     this.sources.set(parentId, p);
     p.catch(() => this.sources.delete(parentId));
@@ -197,8 +238,8 @@ export class DriveRepo {
 
   /**
    * Folders and designs inside a folder (newest designs first). Batch 26: its designs are the
-   * ones in its internal `.easel/` folder plus any saved there directly before Batch 26; the
-   * `.easel/` folder itself and the native .pptx / .pdf / .png copies are never listed.
+   * ones in its internal `.kanvas/` folder plus any saved there directly before Batch 26; the
+   * `.kanvas/` folder itself and the native .pptx / .pdf / .png copies are never listed.
    */
   async listFolder(folderId: string): Promise<DesignListing> {
     const [files, src] = await Promise.all([this.client.listAll(`${qs(folderId)} in parents and trashed = false`, { orderBy: "modifiedTime desc" }), this.findSourceFolder(folderId)]);
@@ -249,7 +290,7 @@ export class DriveRepo {
   // ---------------------------------------------------------------- designs
 
   /**
-   * Batch 7E: save an exported file (PPTX / PDF / PNG …) next to the designs in `Easel Designs/`, with its
+   * Batch 7E: save an exported file (PPTX / PDF / PNG …) next to the designs in `Kanvas/`, with its
    * real file extension and MIME type, so Drive shows and opens it natively. Never listed as a design.
    */
   async saveExport(o: { filename: string; kind: DriveExportKind; content: Blob; parentId?: string; docId?: string }): Promise<DriveFile> {
@@ -291,7 +332,7 @@ export class DriveRepo {
     if (o.thumbnail?.length) meta.contentHints = { thumbnail: { image: base64Url(o.thumbnail), mimeType: thumbnailMime(o.thumbnail) } };
     const body = serializeDocument(doc);
     if (o.fileId) return this.client.updateContent(o.fileId, { ...meta, description: designDescription(type, o.fileId) }, body, DESIGN_MIME);
-    // Batch 26: the editable source goes into `<folder>/.easel/`; the folder shows the native file.
+    // Batch 26: the editable source goes into `<folder>/.kanvas/`; the folder shows the native file.
     const created = await this.client.createFile({ ...meta, mimeType: DESIGN_MIME, parents: [await this.ensureSourceFolder(visible!)] }, body, DESIGN_MIME);
     return this.client.update(created.id, { description: designDescription(type, created.id) }).catch(() => created);
   }
@@ -362,7 +403,7 @@ export class DriveRepo {
 
   /**
    * Move a design or folder into another folder (single parent). Batch 26: a design that lives
-   * in `.easel/` moves into the target's `.easel/` (and records the new visible folder); its
+   * in `.kanvas/` moves into the target's `.kanvas/` (and records the new visible folder); its
    * native copy moves into the target folder itself.
    */
   async move(fileId: string, toFolderId: string): Promise<DriveFile> {
@@ -464,7 +505,7 @@ export class DriveRepo {
   /** Create (or overwrite, with fileId) one template file. */
   async saveTemplate(t: SavedTemplate, fileId?: string | null): Promise<DriveFile> {
     const meta = {
-      name: `${designName(t.title).slice(0, 120)}.easel-template.json`,
+      name: `${designName(t.title).slice(0, 120)}.kanvas-template.json`,
       appProperties: { easel: "template", tplId: t.id, brand: t.brand ? "1" : "0", category: t.category.slice(0, 40), schemaVersion: String(SCHEMA_VERSION) },
     };
     const body = serializeSavedTemplate(t);

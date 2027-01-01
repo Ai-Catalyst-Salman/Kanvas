@@ -389,9 +389,9 @@ describe("3. Drive metadata, thumbnail and the native companion", () => {
     expect(companions()).toHaveLength(1);
     const c = companions()[0];
     expect(c).toMatchObject({ name: "Trial.pptx", mimeType: PPTX_MIME, appProperties: { easel: "companion", kanvasCompanion: "true", kanvasSourceId: id, kanvasType: "presentation" } });
-    // Batch 26: the native file sits in the visible folder; the JSON source in its .easel/.
+    // Batch 26: the native file sits in the visible folder; the JSON source in its .kanvas/.
     expect(c.parents).toEqual([visibleFolderOf(fake.files.get(id))]);
-    expect(fake.files.get(fake.files.get(id).parents[0]).name).toBe(".easel");
+    expect(fake.files.get(fake.files.get(id).parents[0]).name).toBe(".kanvas");
     useEditor.getState().setTitle("Trial v2");
     await rt.saveNow();
     await rt.ensureSavedForSharing();

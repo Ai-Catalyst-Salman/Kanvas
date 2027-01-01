@@ -87,12 +87,17 @@ export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 export const GIS_SCRIPT_URL = "https://accounts.google.com/gsi/client";
 
-/** The Drive folder's created name (legacy, kept: it is found by appProperties, so existing files never break). */
-export const ROOT_FOLDER_NAME = "Easel Designs";
+/** Batch 36: the folder Kanvas creates in My Drive. */
+export const ROOT_FOLDER_NAME = "Kanvas";
+/** Its name before Batch 36. Lookup / one-time rename only: never created. */
+export const LEGACY_DRIVE_FOLDER_NAME = "Easel Designs";
 /** Batch 34: what the UI calls that folder everywhere. */
 export const ROOT_FOLDER_LABEL = "Kanvas";
 export const UPLOADS_FOLDER_NAME = "Uploads";
-export const SYSTEM_FOLDER_NAME = ".easel";
+/** Batch 36: the internal settings / templates / sources folder. */
+export const SYSTEM_FOLDER_NAME = ".kanvas";
+/** Its name before Batch 36. Lookup / one-time rename only: never created. */
+export const LEGACY_META_FOLDER_NAME = ".easel";
 
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 export const DESIGN_MIME = "application/vnd.easel.design+json";
@@ -105,7 +110,7 @@ export const SETTINGS_MIME = "application/json";
  * saved into; the folder itself shows the real native file (`<Title>.pptx` / `.pdf` / `.png`).
  * Designs saved before Batch 26 stay where they are and keep working.
  */
-export const SOURCE_FOLDER_NAME = ".easel";
+export const SOURCE_FOLDER_NAME = SYSTEM_FOLDER_NAME;
 
 export type EaselRole = "root" | "uploads" | "system" | "folder" | "design" | "media" | "settings" | "templates" | "template" | "export" | "companion" | "source";
 
@@ -124,10 +129,10 @@ export const driveFileUrl = (id: string) => `https://drive.google.com/file/d/${e
 /** Batch 8: Drive's page for a folder ("Open folder" after a save / export). "root" = My Drive. */
 export const driveFolderUrl = (id: string) => (id === "root" ? "https://drive.google.com/drive/my-drive" : `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`);
 
-/** Batch 7T: saved / brand templates live in `Easel Designs/.easel/templates/` (created on first save). */
+/** Batch 7T: saved / brand templates live in `Kanvas/.kanvas/templates/` (created on first save). */
 export const TEMPLATES_FOLDER_NAME = "templates";
 
-/** User-level settings files kept in `Easel Designs/.easel/`. */
+/** User-level settings files kept in `Kanvas/.kanvas/`. */
 export const SETTINGS_FILES = {
   brand: "brand-kits.json",
   recents: "recents.json",

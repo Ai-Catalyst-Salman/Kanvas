@@ -422,7 +422,7 @@ describe("4. native files: JSON in .easel/, the real .pptx / .pdf / .png next to
     expect(hasNativeMagic(new TextEncoder().encode("\u0089PNG"), ".png")).toBe(false); // UTF-8 mangled
   });
 
-  it("an owner's 16:9 'Pitch Deck': JSON in Easel Designs/.easel/, 'Pitch Deck.pptx' (PowerPoint MIME, exact bytes) in Easel Designs; one of each", async () => {
+  it("an owner's 16:9 'Pitch Deck': JSON in Kanvas/.kanvas/, 'Pitch Deck.pptx' (PowerPoint MIME, exact bytes) in Kanvas; one of each", async () => {
     await signIn();
     useEditor.getState().loadDocument(deck("Pitch Deck", 1920, 1080, 3));
     expect(await rt.saveWithFeedback()).toBe(true);
@@ -431,7 +431,7 @@ describe("4. native files: JSON in .easel/, the real .pptx / .pdf / .png next to
     const rootId = useDrive.getState().rootId!;
     expect(json.mimeType).toBe(DESIGN_MIME);
     expect(fake.files.get(json.parents[0])).toMatchObject({ name: SYSTEM_FOLDER_NAME, parents: [rootId] });
-    expect(SOURCE_FOLDER_NAME).toBe(".easel");
+    expect(SOURCE_FOLDER_NAME).toBe(".kanvas");
     expect(visibleFolderOf(json)).toBe(rootId);
     await flush(50);
     const natives = [...fake.files.values()].filter((x) => x.appProperties?.kanvasCompanion === "true");
@@ -443,7 +443,7 @@ describe("4. native files: JSON in .easel/, the real .pptx / .pdf / .png next to
     // Kanvas lists the design once; the native file and .easel/ never appear as cards / folders.
     const l = await rt.getRepo().listFolder(rootId);
     expect(l.designs.map((d) => d.id)).toEqual([id]);
-    expect(l.folders.map((f) => f.name)).not.toContain(".easel");
+    expect(l.folders.map((f) => f.name)).not.toContain(".kanvas");
     // A second save updates the same native file in place.
     useEditor.getState().setTitle("Pitch Deck.pptx");
     await rt.saveWithFeedback();
@@ -506,7 +506,7 @@ describe("4. native files: JSON in .easel/, the real .pptx / .pdf / .png next to
     await rt.saveAs("Pitch Deck copy");
     const copy = fake.files.get(useDrive.getState().fileId!);
     expect(copy.name).toBe("Pitch Deck copy");
-    expect(fake.files.get(copy.parents[0]).name).toBe(".easel");
+    expect(fake.files.get(copy.parents[0]).name).toBe(".kanvas");
     expect(useDrive.getState().folderId).toBe(rootId);
     expect(useDrive.getState().native).toBeNull();
   });

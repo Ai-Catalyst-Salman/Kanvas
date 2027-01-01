@@ -318,7 +318,7 @@ describe("Save as template + Brand / Saved", () => {
     expect(JSON.stringify(readLocalTemplates()[0].doc)).toBe(savedJson);
   });
 
-  it("signed in: syncs to Drive .easel/templates (no folder until the first save), uploads local ones, deletes", async () => {
+  it("signed in: syncs to Drive .kanvas/templates (no folder until the first save), uploads local ones, deletes", async () => {
     const fake = createFakeDrive();
     const repo = new DriveRepo(new DriveClient({ token: () => FAKE_TOKEN, fetch: fake.fetch as typeof fetch, sleep: async () => {} }));
     const folders = () => [...fake.files.values()].filter((f: { mimeType: string; trashed?: boolean }) => f.mimeType === FOLDER_MIME && !f.trashed);
@@ -332,7 +332,7 @@ describe("Save as template + Brand / Saved", () => {
     templateDrive.repo = () => repo;
     await loadSavedTemplates();
     const names = () => [...fake.files.values()].filter((f: { trashed?: boolean }) => !f.trashed).map((f: { name: string }) => f.name).sort();
-    expect(names()).toEqual([".easel", "Easel Designs", "Offline one.easel-template.json", "templates"]);
+    expect(names()).toEqual([".kanvas", "Kanvas", "Offline one.kanvas-template.json", "templates"]);
     const sys = [...fake.files.values()].find((f: { name: string }) => f.name === "templates") as { parents: string[]; appProperties: Record<string, string> };
     expect(sys.appProperties.easel).toBe("templates");
     // a template saved signed in goes straight to Drive

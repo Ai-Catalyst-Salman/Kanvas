@@ -3587,6 +3587,19 @@
             "smoke in two trimmed runs (the full run cannot finish on this 7.9 GB workstation): start -> end of Batch 5 + Batch 27: 475 / 475; Batch 34 + Batch 35: 14 / 14. Environment: C: reached 0 bytes free mid-batch (pagefile could not grow: Node OOM at ~60 MB heap); runs used TMP / TEMP on D:",
             "servers stopped, 0 orphan processes from this batch; D:\\rea-tmp not emptied (deletion needs the user's approval); 0 mojibake / non-UTF-8 in 31 changed files; no commit"
         ]
+    },
+    "B36-DRIVE-FOLDERS-KANVAS": {
+        "title": "Batch 36: personal Drive folders renamed: root 'Easel Designs' → 'Kanvas', internal '.easel' → '.kanvas' (root and sub-folders), with one-time in-place migration",
+        "completed": "2027-01-01",
+        "spec": "Batch 36 brief (no separate spec file)",
+        "verification": [
+            "lib/drive/config.ts: ROOT_FOLDER_NAME 'Kanvas', SYSTEM_FOLDER_NAME / SOURCE_FOLDER_NAME '.kanvas'; LEGACY_DRIVE_FOLDER_NAME / LEGACY_META_FOLDER_NAME are lookup only",
+            "lib/drive/repo.ts: find current → find legacy + best-effort PATCH rename (failure keeps the same id) → create; appProperties marker checked before the name, so an unrelated 'Kanvas' folder can't hide existing designs; user-renamed and teammates' folders never renamed; new template files end in .kanvas-template.json (old ones read by role)",
+            "kept for compatibility: appProperties key 'easel', MIME application/vnd.easel.*, easel:* storage keys",
+            "typecheck 0, lint 0 / 0, vitest 1302 / 1302 (56 files, 2 shards); 15 unhandled-rejection notices in batch8 / 22 / 24 test files are identical on unmodified HEAD; new tests/batch36-drive-folders-kanvas.test.ts",
+            "build exit 0, 0 .map files under .next/static, / startup JS 185145 → 185157 bytes gzip",
+            "scripts/smoke.mjs constants updated; Playwright smoke and drawer jitter not run (per brief); no commit"
+        ]
     }
   }
 }

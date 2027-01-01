@@ -133,7 +133,7 @@ describe("Drive client", () => {
 });
 
 describe("Drive layout and design CRUD", () => {
-  it("provisions Easel Designs once (found again by appProperties, even after a rename) with Uploads and .easel inside", async () => {
+  it("provisions Kanvas once (found again by appProperties, even after a rename) with Uploads and .kanvas inside", async () => {
     const r = repo();
     const root = await r.ensureRoot();
     expect(await r.ensureRoot()).toBe(root);
@@ -145,7 +145,7 @@ describe("Drive layout and design CRUD", () => {
     expect(fake.files.get(sys)!.parents).toEqual([root]);
     expect(fake.byRole("root")).toHaveLength(1);
     expect(fake.files.get(root)!.mimeType).toBe(FOLDER_MIME);
-    expect(ROOT_FOLDER_NAME).toBe("Easel Designs");
+    expect(ROOT_FOLDER_NAME).toBe("Kanvas");
   });
 
   it("save creates then overwrites one file with content, name, appProperties and thumbnail", async () => {
@@ -153,7 +153,7 @@ describe("Drive layout and design CRUD", () => {
     const doc = { ...useEditor.getState().doc, title: "Launch deck" };
     const f = await r.saveDesign(doc, { thumbnail: new Uint8Array([137, 80, 78, 71]) });
     expect(f).toMatchObject({ name: "Launch deck", mimeType: DESIGN_MIME, appProperties: { easel: "design", schemaVersion: "1", docId: doc.id } });
-    // Batch 26: the editable source lives in Easel Designs/.easel/ (the system folder); it shows in Easel Designs.
+    // Batch 26: the editable source lives in Kanvas/.kanvas/ (the system folder); it shows in Kanvas.
     expect(f.parents).toEqual([await r.ensureSystem()]);
     expect(f.appProperties?.kanvasFolder).toBe(await r.ensureRoot());
     expect(visibleFolderOf(f)).toBe(await r.ensureRoot());
@@ -191,12 +191,12 @@ describe("Drive layout and design CRUD", () => {
     expect(l.folders.map((x) => x.name)).toEqual(["Clients"]);
     expect(l.designs.map((x) => x.id)).toEqual([d.id]);
     await r.move(d.id, b.id);
-    // Batch 26: into Acme/.easel/ (created lazily), shown in Acme.
+    // Batch 26: into Acme/.kanvas/ (created lazily), shown in Acme.
     const src = fake.files.get(d.id)!.parents![0];
-    expect(fake.files.get(src)).toMatchObject({ name: ".easel", parents: [b.id], appProperties: { easel: "source" } });
+    expect(fake.files.get(src)).toMatchObject({ name: ".kanvas", parents: [b.id], appProperties: { easel: "source" } });
     expect(fake.files.get(d.id)!.appProperties.kanvasFolder).toBe(b.id);
     expect((await r.listFolder(b.id)).designs.map((x) => x.id)).toEqual([d.id]);
-    expect((await r.listFolder(b.id)).folders).toEqual([]); // .easel/ is never listed
+    expect((await r.listFolder(b.id)).folders).toEqual([]); // .kanvas/ is never listed
     expect((await r.listFolder(root)).designs).toHaveLength(0);
     await expect(r.move(a.id, a.id)).rejects.toMatchObject({ kind: "invalid" });
     expect((await r.listAllFolders()).map((x) => x.name)).toEqual(["Acme", "Clients"]);
@@ -209,7 +209,7 @@ describe("Drive layout and design CRUD", () => {
     expect(fake.files.get(d.id)!.trashed).toBe(false);
 
     const copy = await r.duplicate(d.id, "Copy of it");
-    expect(fake.files.get(copy.id)).toMatchObject({ name: "Copy of it", parents: [src], mimeType: DESIGN_MIME, appProperties: { kanvasFolder: b.id } }); // Batch 26: next to the original, in Acme/.easel/
+    expect(fake.files.get(copy.id)).toMatchObject({ name: "Copy of it", parents: [src], mimeType: DESIGN_MIME, appProperties: { kanvasFolder: b.id } }); // Batch 26: next to the original, in Acme/.kanvas/
     await r.trash(copy.id);
     await r.deleteForever(copy.id);
     expect(fake.files.has(copy.id)).toBe(false);
@@ -217,7 +217,7 @@ describe("Drive layout and design CRUD", () => {
     expect(l.designs.map((x) => x.id)).toEqual([d.id]);
   });
 
-  it("media lives in Uploads; settings in .easel", async () => {
+  it("media lives in Uploads; settings in .kanvas", async () => {
     const r = repo();
     const m = await r.uploadMedia(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }), "logo.png", { width: 10, height: 20 });
     expect(fake.files.get(m.id)).toMatchObject({ parents: [await r.ensureUploads()], appProperties: { easel: "media", w: "10", h: "20" }, mimeType: "image/png" });
