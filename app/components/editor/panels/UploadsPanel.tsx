@@ -2,7 +2,8 @@
 
 import { useCallback, useState } from "react";
 import dynamic from "next/dynamic";
-import { ImagePlus } from "lucide-react";
+import { ImagePlus, Upload } from "lucide-react";
+import { openUploadImport } from "@/store/workspace";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
 import { getMediaStore, type MediaAsset } from "@/lib/media";
@@ -79,6 +80,20 @@ export function UploadsPanel() {
   };
   return (
     <div className="space-y-3">
+      {/* Batch 35: always at the top, never clipped: the Upload & Import dialog (any format; drop files here too). */}
+      <button
+        type="button"
+        data-uploads-upload=""
+        onClick={() => openUploadImport({ source: tab === "team" ? "uploads-team" : "uploads" })}
+        onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (e.dataTransfer.files.length) openUploadImport({ source: tab === "team" ? "uploads-team" : "uploads", files: Array.from(e.dataTransfer.files) });
+        }}
+        className="sticky top-0 z-10 flex h-10 w-full shrink-0 items-center justify-center gap-2 rounded-lg bg-violet-600 text-sm font-medium text-white shadow-sm hover:bg-violet-700"
+      >
+        <Upload size={16} /> Upload files
+      </button>
       <div role="tablist" aria-label="Uploads library" className="grid h-9 grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1">
         {(["team", "mine"] as const).map((t) => (
           <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)} className={tab === t ? "rounded-md bg-white text-sm font-medium shadow-sm" : "rounded-md text-sm font-medium text-neutral-600 hover:text-neutral-900"}>

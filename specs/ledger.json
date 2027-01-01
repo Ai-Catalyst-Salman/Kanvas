@@ -3571,6 +3571,22 @@
             "full smoke could not finish on this 7.9 GB workstation (~1.3 GB free; one Node OOM): runs reached 566 PASS, stopping in B9 / B10 image tools or the real-model B14 section (internet ISNet download). Q2 (3× duotone PNG) fails identically on the stashed B33 tree, so it is environmental. B17 → B34 run separately: 85 / 88; the 3 were 429s from /api/admin/status after back-to-back runs (60 / 10 min limiter, unchanged) and a transient B33-2 404 while the audit log was being rewritten (re-probed: 403). B15 not run this batch",
             "servers stopped; D:\\rea-tmp not emptied (deletion needs the user's approval); 0 mojibake / non-UTF-8 in 41 changed files"
         ]
+    },
+    "B35-UPLOAD-PDF-IMPORT-NEWTAB-HOME-AUTH-BACK-GUARD": {
+        "title": "Batch 35: universal Upload & Import (images / PDF page ranges via self-hosted pdf.js / PowerPoint / .kanvas.json; current, new or Kahani Team), Kahani Team at archive scale (Drive v3 nextPageToken paging + Load more, Uploads subfolders, PDFs with preview + one-click import, 'Kahani Drive' manual files admin-only delete, _kanvas_system sealed), Canva-style open-in-new-tab from Home (validated launch URLs, noopener, blocked pop-up falls back), post-login Back guard (location.replace hop, sanitizeNextPath, /login session + bfcache guard, /login no-store)",
+        "completed": "2027-01-01",
+        "spec": "specs/parity/batch35-upload-newtab-authback.md",
+        "verification": [
+            "new: components/editor/UploadImportModal.tsx (lazy), lib/{uploadImport,pdfImport,pptxImport,editorLaunch}.ts, scripts/copy-pdfjs-assets.mjs (predev / prebuild; public/pdfjs/ gitignored + eslint-ignored), tests/batch35-upload-newtab-authback.test.ts; only new package pdfjs-dist 6.5.438 (dynamic import, worker / wasm / fonts / CMaps / ICC self-hosted)",
+            "modified: lib/server/teamDrive.ts (listPage drivers, page tokens, kind pdf, uploadPdf / readPdf, PDF stream headers, Uploads subfolders <= 4, verifyInsideRoot refuses any _kanvas_system ancestor), lib/server/auditLog.ts (upload_file, import_pdf), lib/teamDrive/client.ts, TeamDrive / TeamSearchResults / ProjectsPanel / UploadsPanel / FileMenu / Editor (launch handling + scrub), HomeDashboard / SharedWithMe (new tab), LoginScreen + lib/nextPath (sanitizeNextPath, loginNav), lib/drive/redirect.ts (location.replace), next.config.ts (/login no-store), store/workspace.ts; no runtime export added",
+            "intentional test updates (same strength): batch22 / 24 / 25 exact dependency lists + pdfjs-dist; batch25 SharedWithMeList gains newTab. smoke: Home launches in S5 / S7 / S9 / S10 / S11 / B27-1 take the blocked-pop-up same-tab fallback (assertions unchanged), B34-4 follows the Kanvas AI tab; new B35-0..5 section",
+            "typecheck 0, lint 0 / 0, vitest 1291 / 1292 (55 files, --no-file-parallelism --maxWorkers=1): the 1 is the pre-existing batch10 '3D catalogue items' timing race (42 / 42 alone); 24 new tests",
+            "mutations, each caught then restored (8 / 8): same-tab hop back to assign (1 fail), new tab keeps opener (1), PDF cap constant 30 -> 31 (1), manual file deletable by anyone (2), _kanvas_system ancestor guard removed (1), sanitizeNextPath passthrough (1), ?switch=1 auto-restores (1), local pager ignores pageToken (2)",
+            "build: 0 .map, 0 secrets in client chunks; startup JS by fetch-sum 580.2 / 573.4 / 571.2 KB (/, /login, /view: +0.1 / +0.1 / +0.0 vs B34); pdf.js (447 KB) only in its lazy chunk; live /login Cache-Control: no-store, no-cache, must-revalidate",
+            "drawer jitter 261 / 261 STABLE, CLS 0. Live B35-1..5 on 127.0.0.1:3101 (fake Google + fake AI + SMTP sink + local team store seeded with 160 images, a Drive subfolder and an uploader-less 3-page PDF + admin env): 5 / 5, incl. worker only from /pdfjs/, PDF stream 200 private no-store nosniff, window.opener === null, Back never reaching /login or accounts.google.com, 0 px overflow at 375 / 1440, 0 console / CSP errors, 0 requests leaving 127.0.0.1",
+            "smoke in two trimmed runs (the full run cannot finish on this 7.9 GB workstation): start -> end of Batch 5 + Batch 27: 475 / 475; Batch 34 + Batch 35: 14 / 14. Environment: C: reached 0 bytes free mid-batch (pagefile could not grow: Node OOM at ~60 MB heap); runs used TMP / TEMP on D:",
+            "servers stopped, 0 orphan processes from this batch; D:\\rea-tmp not emptied (deletion needs the user's approval); 0 mojibake / non-UTF-8 in 31 changed files; no commit"
+        ]
     }
   }
 }

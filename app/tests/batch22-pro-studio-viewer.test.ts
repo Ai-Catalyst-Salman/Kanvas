@@ -336,7 +336,7 @@ describe("/view/<id> states: branded cards and role integrity", () => {
 describe("no new packages, motion discipline", () => {
   it("package.json: the same dependencies as Batch 21 plus Batch 23's server-only nodemailer (no animation / UI library added)", () => {
     const p = JSON.parse(src("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
-    expect(Object.keys(p.dependencies).sort()).toEqual(["@imgly/background-removal", "@tesseract.js-data/eng", "dompurify", "gifenc", "jszip", "lucide-react", "nanoid", "next", "nodemailer", "pdf-lib", "pptxgenjs", "react", "react-dom", "tesseract.js", "zod", "zundo", "zustand"]);
+    expect(Object.keys(p.dependencies).sort()).toEqual(["@imgly/background-removal", "@tesseract.js-data/eng", "dompurify", "gifenc", "jszip", "lucide-react", "nanoid", "next", "nodemailer", "pdf-lib", "pdfjs-dist", "pptxgenjs", "react", "react-dom", "tesseract.js", "zod", "zundo", "zustand"]); // Batch 35: + pdfjs-dist (lazy, self-hosted PDF import; the only package added)
     expect(Object.keys(p.devDependencies).sort()).toEqual(["@playwright/test", "@tailwindcss/turbopack", "@types/node", "@types/react", "@types/react-dom", "eslint", "eslint-config-next", "jsdom", "tailwindcss", "typescript", "vitest"]);
     for (const f of ["components/viewer/Viewer.tsx", "components/viewer/CinemaPresent.tsx", "components/viewer/ViewerChrome.tsx", "components/viewer/SharedDesignView.tsx"])
       expect(src(f), f).not.toMatch(/framer-motion|gsap|from "three"|dangerouslySetInnerHTML|localStorage\.setItem|console\./);

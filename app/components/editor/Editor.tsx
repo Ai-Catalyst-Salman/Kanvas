@@ -1,9 +1,14 @@
 "use client";
 
 import { useEffect } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEditor } from "@/store/editor";
-import { useWorkspace } from "@/store/workspace";
+import { openUploadImport, useWorkspace, useWorkspaceNav } from "@/store/workspace";
+import { isOneShot, parseLaunch, type LaunchIntent } from "@/lib/editorLaunch";
+import { TEMPLATES } from "@/lib/templates";
+import { createDesign, goEditor, startFromTemplate } from "../home/homeActions";
+import { openTeamDesign } from "./drive/teamDesign";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { parseDocument, serializeDocument } from "@/lib/io";
 import { loadDocumentFonts } from "@/lib/fonts";
@@ -36,6 +41,44 @@ import { ElementContextMenu } from "./ContextMenu";
 import { HomeDashboard } from "../home/HomeDashboard";
 
 const VIEW_KEY = "easel:view:v1";
+
+/** Batch 35 (lazy): the Upload & Import dialog, loaded on first use. */
+const UploadImportModal = dynamic(() => import("./UploadImportModal"), { ssr: false });
+function UploadImportHost() {
+  const open = useWorkspaceNav((s) => s.uploadImport !== null);
+  return open ? <UploadImportModal /> : null;
+}
+
+/**
+ * Batch 35: run a validated one-shot launch (a Home card / squircle / template / Kanvas AI opened in a new tab)
+ * once the session is back. Nothing here trusts the URL beyond lib/editorLaunch's allowlists.
+ */
+export async function runLaunch(l: LaunchIntent): Promise<void> {
+  switch (l.kind) {
+    case "new":
+      await createDesign({ width: l.width, height: l.height });
+      return;
+    case "template": {
+      const t = TEMPLATES.find((x) => x.id === l.id);
+      if (!t) return showToast("That template isn't available.");
+      await startFromTemplate(t);
+      return;
+    }
+    case "panel":
+      goEditor(l.panel);
+      return;
+    case "teamFile":
+      goEditor();
+      await openTeamDesign({ id: l.id, name: "Kahani Team design" }, null).catch((e: Error) => showToast(e.message));
+      return;
+    case "importTeamPdf":
+      goEditor();
+      openUploadImport({ source: "launch", teamPdf: { id: l.id, name: "Kahani Team PDF" } });
+      return;
+    case "file":
+      return;
+  }
+}
 
 /** Rulers / margins / bleed / units / notes size persist per browser (never in the document). */
 function useViewPrefs() {
@@ -106,8 +149,22 @@ function useDriveSync() {
     // Batch 19: /?file=<driveFileId> ("Edit in Kanvas" / "Make a copy" on /view) opens that Drive design in the editor.
     const file = new URLSearchParams(location.search).get("file");
     const openFile = file && isDriveId(file) ? file : null;
-    if (landing === "home" || landing === "templates") useApp.getState().set({ view: "home", homeMode: landing });
+    // Batch 35: a one-shot launch from Home (new tab): read once, scrubbed from the address bar at once.
+    const launch = openFile ? null : parseLaunch(location.search);
+    if (launch && isOneShot(launch)) {
+      try {
+        window.history.replaceState(window.history.state, "", "/?view=editor");
+      } catch {
+        /* history unavailable */
+      }
+      useApp.getState().set({ view: "editor" });
+    }
+    if (!launch && (landing === "home" || landing === "templates")) useApp.getState().set({ view: "home", homeMode: landing });
     void initDrive().then((r) => {
+      if (launch && isOneShot(launch)) {
+        if (r === "restored") void runLaunch(launch);
+        return;
+      }
       if (openFile) {
         window.history.replaceState(null, "", "/?view=editor");
         if (r !== "restored") return;
@@ -312,6 +369,7 @@ export default function Editor() {
     <SessionExpiredBanner />
     <SaveTemplateDialogHost />
     <SignOutDialogHost />
+    <UploadImportHost />
     <Toaster />
     </>
   );

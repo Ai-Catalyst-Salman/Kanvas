@@ -333,7 +333,7 @@ describe("2. Shared with me: data, scope and Batch 21 roles", () => {
     expect(home).toMatch(/role="tablist" aria-label="Your designs"/);
     expect(home).toMatch(/"My designs"[\s\S]{0,120}Shared<span className="max-sm:sr-only"> with me<\/span>/); // accessible name stays "Shared with me" at 375 px
     expect(home).toMatch(/data-shared-count=\{sharedCount\}/);
-    expect(home).toContain('<SharedWithMeList state={shared} layout="grid" filter={query} />'); // Batch 34: + name-only filter
+    expect(home).toContain('<SharedWithMeList state={shared} layout="grid" filter={query} newTab />'); // Batch 34: + name-only filter; Batch 35: opens in a new tab
     expect(src("components/editor/panels/ProjectsPanel.tsx")).toContain('<SharedWithMeList state={shared} layout="rows" filter={q} />');
     expect(src("components/home/SharedWithMe.tsx")).not.toMatch(/trashFile|deleteForever|removePermission|renameFile|moveFile|Trash2/);
   });
@@ -460,6 +460,6 @@ describe("3. Drive metadata, thumbnail and the native companion", () => {
 describe("no new packages", () => {
   it("package.json dependencies are the Batch 23 set", () => {
     const p = JSON.parse(src("package.json")) as { dependencies: Record<string, string> };
-    expect(Object.keys(p.dependencies).sort()).toEqual(["@imgly/background-removal", "@tesseract.js-data/eng", "dompurify", "gifenc", "jszip", "lucide-react", "nanoid", "next", "nodemailer", "pdf-lib", "pptxgenjs", "react", "react-dom", "tesseract.js", "zod", "zundo", "zustand"]);
+    expect(Object.keys(p.dependencies).sort()).toEqual(["@imgly/background-removal", "@tesseract.js-data/eng", "dompurify", "gifenc", "jszip", "lucide-react", "nanoid", "next", "nodemailer", "pdf-lib", "pdfjs-dist", "pptxgenjs", "react", "react-dom", "tesseract.js", "zod", "zundo", "zustand"]); // Batch 35: + pdfjs-dist (lazy, self-hosted PDF import; the only package added)
   });
 });

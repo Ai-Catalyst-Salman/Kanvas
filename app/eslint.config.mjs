@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     "public/ocr/**",
     // Batch 14: vendored onnxruntime-web glue copied by scripts/copy-ort-assets.mjs (not our source).
     "public/ort/**",
+    // Batch 35: vendored pdf.js worker / wasm glue copied by scripts/copy-pdfjs-assets.mjs (not our source).
+    "public/pdfjs/**",
   ]),
 ]);
 

@@ -10,7 +10,7 @@ import { activeRoleOf } from "@/lib/drive/rbac";
 import { classifyDesignType } from "@/lib/designType";
 import { saveVersion } from "@/lib/versionHistory";
 import { openSaveTemplateDialog } from "@/store/savedTemplates";
-import { openTeamFolder, starKey, useWorkspace, useWorkspaceNav, type StarEntry } from "@/store/workspace";
+import { openTeamFolder, openUploadImport, starKey, useWorkspace, useWorkspaceNav, type StarEntry } from "@/store/workspace";
 import { SizeFields } from "@/components/ui/DimensionInput";
 import { CUSTOM_MAX, CUSTOM_MIN, parseCustomSize } from "@/lib/home";
 import type { Unit } from "@/lib/units";
@@ -21,7 +21,6 @@ import { newDesign, saveWithFeedback, signIn, trashFile } from "./drive/driveRun
 import { showProjects } from "./drive/DriveUI";
 import { useTeamDesign } from "./drive/teamDesign";
 import { useDismiss } from "./drive/AccountPopover";
-import { uploadFromHome } from "../home/homeActions";
 
 /**
  * Batch 34: the Canva-style File menu. Header: inline editable title and "Kahani Team · Presentation · By Asha ·
@@ -308,18 +307,12 @@ function FilePanel({ onClose, onAddGuides, onUpload, onCustom }: { onClose: () =
   );
 }
 
-/** File › Upload files: a one-off picker (nothing stays mounted in the DOM), then the same upload path as Home. */
-function pickUploads() {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.multiple = true;
-  input.accept = "image/png,image/jpeg,image/webp,image/gif,image/svg+xml";
-  input.addEventListener("change", () => {
-    const files = input.files;
-    if (files?.length) void uploadFromHome(Array.from(files)).then((n) => showToast(n ? `Uploaded ${n} file${n === 1 ? "" : "s"}` : "Those files couldn't be read"));
-  });
-  input.click();
-}
+/**
+ * File › Upload files. Batch 35: opens the Upload & Import dialog (images, PDF with a page-range picker, PowerPoint,
+ * .kanvas.json; add to this design, Kahani Team or a new design). Before, a detached one-off `<input type=file>` was
+ * clicked after the menu closed, which some browsers ignore: the click did nothing.
+ */
+const pickUploads = () => openUploadImport({ source: "file-menu" });
 
 /** Top-bar File button + panel + the lazily loaded File dialogs (Version history, Keyboard shortcuts, Custom size). */
 export function FileMenu({ onAddGuides }: { onAddGuides: () => void }) {

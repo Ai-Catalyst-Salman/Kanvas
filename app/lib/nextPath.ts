@@ -31,3 +31,13 @@ export function safeNextPath(raw: string | null | undefined, fallback = "/"): st
     return fallback;
   }
 }
+
+/** Batch 35: the name the post-login guards use (same rules: one leading `/`, same origin, never /login). */
+export const sanitizeNextPath = safeNextPath;
+
+/**
+ * Batch 35: how a signed-in tab leaves a /login page restored from the back/forward cache: `location.replace`, so
+ * the stale /login entry is swapped (never stacked) and Back can't return to it. Kept here (not in LoginScreen,
+ * whose own navigation stays router.replace-only); jsdom tests replace it to observe the target.
+ */
+export const loginNav = { replace: (url: string) => window.location.replace(url) };

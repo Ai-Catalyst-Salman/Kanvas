@@ -7,9 +7,10 @@ import { useDrive } from "@/store/drive";
 import { googleConfig } from "@/lib/drive/config";
 import { gisReady, loadGis } from "@/lib/drive/auth";
 import { clearRedirectCallback, redirectUriFor, startRedirectSignIn, takeRedirectCallback } from "@/lib/drive/redirect";
-import { clearSessionHint } from "@/lib/drive/persist";
+import { clearSessionHint, readSessionHint } from "@/lib/drive/persist";
 import { safeNextPath } from "@/lib/security";
-import { initDrive, signIn, signInWithSession } from "@/components/editor/drive/driveRuntime";
+import { loginNav } from "@/lib/nextPath";
+import { initDrive, restorePersistedSession, signIn, signInWithSession } from "@/components/editor/drive/driveRuntime";
 import { GoogleMark } from "./GoogleMark";
 import { lockHistory } from "@/lib/historyGuard";
 
@@ -54,6 +55,11 @@ export default function LoginScreen() {
   const next = ret.kind === "token" ? ret.next : ret.kind === "error" && ret.next ? ret.next : safeNextPath(params.get("next"));
   const signedOut = params.get("signedOut") === "1";
   const unsaved = params.get("unsaved") === "1";
+  // Batch 35: `?switch=1` (Use another account) never restores the kept session automatically.
+  const switching = params.get("switch") === "1";
+  const autoRestore = ret.kind === "none" && !signedOut && !switching;
+  // A tab that signed in before (token-free hint) shows "Opening Kanvas…" while the kept session is checked: no form flash.
+  const [checking, setChecking] = useState(() => autoRestore && !!readSessionHint());
   const [cfg] = useState(() => googleConfig());
   const [busy, setBusy] = useState(ret.kind === "token");
   const [failed, setFailed] = useState(false);
@@ -88,19 +94,40 @@ export default function LoginScreen() {
     if (status === "signedIn") router.replace(next);
   }, [status, next, router]);
 
+  // Batch 35: /login reached with a kept session (Back into a fresh /login document, a bookmarked /login, a second
+  // tab): the HttpOnly cookie is checked once (every identity check re-runs) and a signed-in @kahanievents.in account
+  // goes straight on with router.replace (no history entry). Skipped after sign-out, for Use another account and for a
+  // same-tab sign-in that is just coming back.
+  useEffect(() => {
+    if (!autoRestore) return;
+    let alive = true;
+    void restorePersistedSession().then(() => alive && setChecking(false));
+    return () => {
+      alive = false;
+    };
+  }, [autoRestore]);
+
   // Batch 19: a signed-in tab that reaches /login through Back / Forward (or a back/forward-cache restore)
   // never shows the form: it goes straight back on, replacing this entry.
   useEffect(() => {
     const bounce = () => {
       if (useDrive.getState().status === "signedIn") router.replace(next);
     };
+    // Batch 35: a page restored from the back/forward cache re-checks the session (in memory, else the kept cookie)
+    // and a signed-in tab leaves /login with loginNav (a history swap): this entry is swapped, never stacked.
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return bounce();
+      if (useDrive.getState().status === "signedIn") return loginNav.replace(next);
+      if (signedOut || switching) return;
+      void restorePersistedSession().then((ok) => ok && loginNav.replace(next));
+    };
     window.addEventListener("popstate", bounce);
-    window.addEventListener("pageshow", bounce);
+    window.addEventListener("pageshow", onShow);
     return () => {
       window.removeEventListener("popstate", bounce);
-      window.removeEventListener("pageshow", bounce);
+      window.removeEventListener("pageshow", onShow);
     };
-  }, [next, router]);
+  }, [next, router, signedOut, switching]);
 
   // Batch 19: after sign-out, Back stays on /login (never back into the editor's history).
   const authed = status === "signedIn";
@@ -182,9 +209,9 @@ export default function LoginScreen() {
     notice ??
     (failed ? (authError ?? "Google sign-in didn't complete.") : gis === "failed" && online ? "Google Sign-In couldn't load. Check your connection, then Retry, or sign in in this tab." : "");
 
-  if (authed)
+  if (authed || checking)
     return (
-      <main data-login-bounce="" aria-busy="true" className="kv-login relative flex min-h-dvh items-center justify-center gap-2 text-sm text-violet-100">
+      <main data-login-bounce={authed ? "" : undefined} data-login-checking={authed ? undefined : ""} aria-busy="true" className="kv-login relative flex min-h-dvh items-center justify-center gap-2 text-sm text-violet-100">
         <Loader2 size={16} className="animate-spin" /> Opening Kanvas…
       </main>
     );

@@ -49,3 +49,5 @@ next-env.d.ts
 /public/ocr/
 # Batch 14: ONNX Runtime WASM copied from node_modules at build time (scripts/copy-ort-assets.mjs)
 /public/ort/
+# Batch 35: pdf.js worker / wasm / fonts / CMaps copied from node_modules at build time (scripts/copy-pdfjs-assets.mjs)
+/public/pdfjs/

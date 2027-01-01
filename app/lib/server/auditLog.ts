@@ -32,6 +32,8 @@ export type AuditStatus = (typeof AUDIT_STATUSES)[number];
 export const AUDIT_ACTIONS = [
   "login",
   "upload_image",
+  "upload_file",
+  "import_pdf",
   "create_folder",
   "save_design",
   "open_design",

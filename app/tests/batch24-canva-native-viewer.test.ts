@@ -374,7 +374,7 @@ describe("/view/<id> roles and light cards (Batch 19–23 rules unchanged)", () 
 describe("no new packages, no dark viewer theme, motion discipline", () => {
   it("package.json: dependencies unchanged since Batch 23", () => {
     const p = JSON.parse(src("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
-    expect(Object.keys(p.dependencies).sort()).toEqual(["@imgly/background-removal", "@tesseract.js-data/eng", "dompurify", "gifenc", "jszip", "lucide-react", "nanoid", "next", "nodemailer", "pdf-lib", "pptxgenjs", "react", "react-dom", "tesseract.js", "zod", "zundo", "zustand"]);
+    expect(Object.keys(p.dependencies).sort()).toEqual(["@imgly/background-removal", "@tesseract.js-data/eng", "dompurify", "gifenc", "jszip", "lucide-react", "nanoid", "next", "nodemailer", "pdf-lib", "pdfjs-dist", "pptxgenjs", "react", "react-dom", "tesseract.js", "zod", "zundo", "zustand"]); // Batch 35: + pdfjs-dist (lazy, self-hosted PDF import; the only package added)
     expect(Object.keys(p.devDependencies).sort()).toEqual(["@playwright/test", "@tailwindcss/turbopack", "@types/node", "@types/react", "@types/react-dom", "eslint", "eslint-config-next", "jsdom", "tailwindcss", "typescript", "vitest"]);
   });
 

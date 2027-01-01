@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { ChevronRight, Cloud, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Trash2, X } from "lucide-react";
-import { openTeamFolder, useWorkspaceNav, type ProjectsTab } from "@/store/workspace";
+import { ChevronRight, Cloud, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Trash2, Upload, X } from "lucide-react";
+import { openTeamFolder, openUploadImport, useWorkspaceNav, type ProjectsTab } from "@/store/workspace";
 import { useEditor } from "@/store/editor";
 import { useDrive } from "@/store/drive";
 import { canDeleteListed } from "@/lib/drive/rbac";
@@ -224,12 +224,16 @@ export function ProjectsPanel() {
               </span>
             ))}
           </nav>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => run(newDesign(folderId), setActionError)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-violet-600 text-sm font-medium text-white hover:bg-violet-700">
+          {/* Batch 35: + Upload (images, PDF, PowerPoint, .kanvas.json) next to New design / New folder. */}
+          <div className="flex flex-wrap gap-2" data-projects-actions="">
+            <button type="button" onClick={() => run(newDesign(folderId), setActionError)} className="inline-flex h-9 min-w-fit flex-[2_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700">
               <Plus size={16} /> New design
             </button>
-            <button type="button" onClick={() => folderId && dialog({ kind: "newFolder", parentId: folderId })} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-neutral-300 text-sm font-medium hover:bg-neutral-50">
+            <button type="button" onClick={() => folderId && dialog({ kind: "newFolder", parentId: folderId })} className="inline-flex h-9 min-w-fit flex-[1_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-50">
               <FolderPlus size={16} /> New folder
+            </button>
+            <button type="button" data-projects-upload="" onClick={() => openUploadImport({ source: "projects" })} className="inline-flex h-9 min-w-fit flex-[1_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-50">
+              <Upload size={16} /> Upload
             </button>
           </div>
         </>

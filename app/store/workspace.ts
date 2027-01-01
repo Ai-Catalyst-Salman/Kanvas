@@ -151,6 +151,24 @@ export const useWorkspaceNav = create<{
   teamNav: number;
   versionsOpen: boolean;
   shortcutsOpen: boolean;
-}>(() => ({ projectsTab: "designs", teamFolderId: null, teamNav: 0, versionsOpen: false, shortcutsOpen: false }));
+  /** Batch 35: the lazy Upload & Import dialog (File › Upload files, Projects › Upload, Uploads › Upload files). */
+  uploadImport: UploadImportRequest | null;
+  /** Batch 35: bumped after something lands in the Kahani Team library (open team lists reload). */
+  teamListTick: number;
+}>(() => ({ projectsTab: "designs", teamFolderId: null, teamNav: 0, versionsOpen: false, shortcutsOpen: false, uploadImport: null, teamListTick: 0 }));
+
+/** Batch 35: where the Upload & Import dialog was opened from, and what it should start with. */
+export interface UploadImportRequest {
+  /** Which entry point (it picks the default destination). */
+  source: "file-menu" | "projects" | "projects-team" | "uploads" | "uploads-team" | "launch";
+  /** Files already chosen / dropped. */
+  files?: File[];
+  /** A Kahani Team PDF to import (Projects › Team › Import, `/?importTeamPdf=`). */
+  teamPdf?: { id: string; name: string };
+  /** The Kahani Team folder open in Projects › Team (uploads land there). */
+  teamFolderId?: string | null;
+}
+export const openUploadImport = (r: UploadImportRequest) => useWorkspaceNav.setState({ uploadImport: r });
+export const closeUploadImport = () => useWorkspaceNav.setState({ uploadImport: null });
 
 export const openTeamFolder = (folderId: string | null) => useWorkspaceNav.setState((s) => ({ projectsTab: "team", teamFolderId: folderId, teamNav: s.teamNav + 1 }));

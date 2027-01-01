@@ -6,7 +6,8 @@ import { Loader2, RefreshCw, Users } from "lucide-react";
 import { useDrive } from "@/store/drive";
 import { relativeTime } from "@/lib/comments";
 import { describeDriveError } from "@/lib/drive/client";
-import { DRIVE_READONLY_SCOPE, WORKSPACE_DOMAIN } from "@/lib/drive/config";
+import { DRIVE_FULL_SCOPE, DRIVE_READONLY_SCOPE, WORKSPACE_DOMAIN } from "@/lib/drive/config";
+import { launchInNewTab } from "@/lib/editorLaunch";
 import { cx } from "../editor/ui";
 import { DriveThumb } from "../editor/drive/DriveUI";
 import { initials } from "@/lib/home";
@@ -86,12 +87,14 @@ export function CreatorBadge({ name, className }: { name: string; className?: st
   );
 }
 
-export function SharedWithMeList({ state, layout, filter = "" }: { state: SharedState; layout: "grid" | "rows"; filter?: string }) {
+/** Batch 35: `newTab` (Home): a Can edit design opens the editor in a new tab (`/?file=`), Canva-style. */
+export function SharedWithMeList({ state, layout, filter = "", newTab }: { state: SharedState; layout: "grid" | "rows"; filter?: string; newTab?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = (s: SharedDesign) => {
     setError(null);
+    if (newTab && s.role === "editor" && hasSessionScope(DRIVE_FULL_SCOPE) && launchInNewTab({ kind: "file", id: s.file.id }) !== "refused") return;
     setBusy(s.file.id);
     // Called straight from the click: a Can edit card may open Google's consent popup on this tick.
     openSharedDesign(s, (href) => router.push(href))

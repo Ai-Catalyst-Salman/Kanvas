@@ -98,8 +98,12 @@ export function buildAuthUrl(o: { clientId: string; redirectUri: string; domain:
   return `${AUTH_ENDPOINT}?${q.toString()}`;
 }
 
-/** The same-tab hop to Google (a full navigation; jsdom tests replace it to observe the URL). */
-export const redirectNav = { assign: (url: string) => window.location.assign(url) };
+/**
+ * The same-tab hop to Google (a full navigation; jsdom tests replace it to observe the URL). Batch 35:
+ * `location.replace`, never `assign`: the page that started the sign-in is swapped for Google's, so after signing
+ * in, Back never lands on it (or loops through /login) again.
+ */
+export const redirectNav = { assign: (url: string) => window.location.replace(url) };
 
 const sessionStore = (): Storage | null => {
   try {

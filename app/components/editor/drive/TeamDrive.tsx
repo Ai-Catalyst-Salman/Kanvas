@@ -6,16 +6,21 @@
  *   delete for the uploader / an admin, click to add (fills a selected frame), drag onto the page or a frame.
  * - TeamProjects: team folders and designs (Projects › Kahani Team, Home › Kahani Team): breadcrumbs from
  *   `Kanvas`, New folder, Save to Kahani Team, open any teammate's design, delete for its creator / an admin.
+ * Batch 35: both list 100 items a page with "Load more" (a 2,000+ file archive never loads at once); Uploads shows
+ * its image subfolders (made straight in Google Drive, <= 4 levels); Projects › Team lists PDFs (Canva backups)
+ * with a PDF badge, Preview and one-click Import (a new tab: page-range picker → a fresh editable presentation);
+ * both have Upload and Refresh. Files added straight in Google Drive read "Kahani Drive" and only an admin deletes them.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, Folder, FolderPlus, ImagePlus, Loader2, RefreshCw, Save, Search, Trash2, Users } from "lucide-react";
+import { ChevronRight, Eye, FileText, Folder, FolderPlus, ImagePlus, Loader2, RefreshCw, Save, Search, Trash2, Upload, Users } from "lucide-react";
 import { showToast } from "@/store/app";
 import { relativeTime } from "@/lib/comments";
 import { TeamDriveError, creatorLabel, loadTeamImage, teamDrive, teamFileUrl, TEAM_UPLOAD_TYPES, type TeamFolderListing, type TeamItem, type TeamUploadsResult } from "@/lib/teamDrive/client";
 import { dragProps, placeMedia } from "../panels/insert";
 import { openTeamDesign, saveToTeam, useTeamDesign } from "./teamDesign";
 import { cx } from "../ui";
-import { useWorkspaceNav } from "@/store/workspace";
+import { openUploadImport, useWorkspaceNav } from "@/store/workspace";
+import { launchInNewTab } from "@/lib/editorLaunch";
 import { CreatorBadge } from "../../home/SharedWithMe";
 
 export { openTeamDesign, saveToTeam, useTeamDesign };
@@ -104,25 +109,62 @@ function UploadTile({ item, onError, onDeleted }: { item: TeamItem; onError: (e:
   );
 }
 
+/** Batch 35: accumulated pages of a listing (first page + every "Load more"). */
+function usePaged<T extends { nextPageToken?: string | null }>(load: (token: string | null) => Promise<T>, merge: (a: T, b: T) => T, key: string) {
+  const [state, setState] = useState<{ key: string; data: T | null; error: unknown; loadingMore: boolean }>({ key: "", data: null, error: null, loadingMore: false });
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  });
+  useEffect(() => {
+    let alive = true;
+    loadRef.current(null).then(
+      (data) => alive && setState({ key, data, error: null, loadingMore: false }),
+      (error) => alive && setState({ key, data: null, error, loadingMore: false }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  const fresh = state.key === key;
+  const data = fresh ? state.data : null;
+  const more = () => {
+    const token = data?.nextPageToken;
+    if (!token || state.loadingMore) return;
+    setState((s) => ({ ...s, loadingMore: true }));
+    loadRef.current(token).then(
+      (next) => setState((s) => (s.key === key && s.data ? { ...s, data: merge(s.data, next), loadingMore: false } : s)),
+      (error) => setState((s) => ({ ...s, error, loadingMore: false })),
+    );
+  };
+  return { data, error: fresh ? state.error : null, loadingMore: fresh && state.loadingMore, more };
+}
+
+function LoadMore({ next, busy, onMore, what }: { next: string | null | undefined; busy: boolean; onMore: () => void; what: string }) {
+  if (!next) return null;
+  return (
+    <div className="flex justify-center pt-1">
+      <button type="button" data-load-more={what} onClick={onMore} disabled={busy} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-neutral-300 px-4 text-xs font-medium hover:bg-neutral-50 disabled:opacity-60">
+        {busy && <Loader2 size={13} className="animate-spin" />} Load more
+      </button>
+    </div>
+  );
+}
+
+const mergeUploads = (a: TeamUploadsResult, b: TeamUploadsResult): TeamUploadsResult => ({ ...b, uploads: [...a.uploads, ...b.uploads.filter((u) => !a.uploads.some((x) => x.id === u.id))], folders: [...(a.folders ?? []), ...(b.folders ?? []).filter((f) => !(a.folders ?? []).some((x) => x.id === f.id))] });
+
 export function TeamUploads({ onUseMyDrive }: { onUseMyDrive: () => void }) {
-  const [data, setData] = useState<TeamUploadsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(0);
   const [over, setOver] = useState(false);
   const [tick, setTick] = useState(0);
+  const [folderId, setFolderId] = useState<string | null>(null);
   const reload = () => setTick((t) => t + 1);
-
-  useEffect(() => {
-    let alive = true;
-    teamDrive.listUploads().then(
-      (r) => alive && (setData(r), setError(null)),
-      (e) => alive && setError(message(e)),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [tick]);
+  const listVersion = useWorkspaceNav((s) => s.teamListTick);
+  const paged = usePaged((pageToken) => teamDrive.listUploads({ folderId, pageToken }), mergeUploads, `${folderId ?? ""}|${tick}|${listVersion}`);
+  const data = paged.data;
+  const loadError = paged.error ? message(paged.error) : null;
 
   async function handleFiles(files: FileList | File[]) {
     setError(null);
@@ -152,7 +194,9 @@ export function TeamUploads({ onUseMyDrive }: { onUseMyDrive: () => void }) {
     );
 
   const q = query.trim().toLowerCase();
-  const list = (data?.uploads ?? []).filter((u) => !q || u.name.toLowerCase().includes(q) || (u.creatorEmail ?? "").includes(q) || (u.creatorName ?? "").toLowerCase().includes(q));
+  const list = (data?.uploads ?? []).filter((u) => !q || u.name.toLowerCase().includes(q) || (u.creatorEmail ?? "").includes(q) || (u.creatorName ?? "").toLowerCase().includes(q) || (!!u.manual && "kahani drive".includes(q)));
+  const folders = (data?.folders ?? []).filter((f) => !q || f.name.toLowerCase().includes(q));
+  const crumbs = data?.breadcrumbs ?? [];
   return (
     <div className="space-y-3" data-team-uploads>
       <label
@@ -175,6 +219,18 @@ export function TeamUploads({ onUseMyDrive }: { onUseMyDrive: () => void }) {
         <span className="text-xs text-neutral-500">PNG, JPEG, WebP, GIF up to 10 MB — shared with all Kahani team</span>
         <input type="file" accept={TEAM_UPLOAD_TYPES.join(",")} multiple aria-label="Upload images to Kahani Team" className="sr-only" onChange={(e) => e.target.files && void handleFiles(e.target.files)} />
       </label>
+      {crumbs.length > 1 && (
+        <nav aria-label="Team uploads folder path" className="flex h-6 items-center gap-0.5 overflow-hidden text-xs text-neutral-600">
+          {crumbs.map((c, i) => (
+            <span key={c.id} className="flex min-w-0 items-center gap-0.5">
+              {i > 0 && <ChevronRight size={12} className="shrink-0" />}
+              <button type="button" aria-current={i === crumbs.length - 1 ? "page" : undefined} onClick={() => setFolderId(i === 0 ? null : c.id)} className="truncate rounded px-1 hover:bg-neutral-100 aria-[current=page]:font-semibold aria-[current=page]:text-neutral-900">
+                {c.name}
+              </button>
+            </span>
+          ))}
+        </nav>
+      )}
       <div className="flex items-center gap-2">
         <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-neutral-300 px-2 focus-within:border-violet-500">
           <Search size={14} className="shrink-0 text-neutral-400" />
@@ -186,30 +242,52 @@ export function TeamUploads({ onUseMyDrive }: { onUseMyDrive: () => void }) {
       </div>
       {busy > 0 && <p className="text-xs text-neutral-500">Uploading {busy} file{busy > 1 ? "s" : ""}…</p>}
       <p role="alert" className="min-h-4 text-xs text-red-600">
-        {error}
+        {error ?? loadError}
       </p>
       {!data ? (
-        <p className="flex h-14 items-center gap-2 text-sm text-neutral-500">
-          <Loader2 size={16} className="animate-spin" /> Loading team uploads…
-        </p>
-      ) : list.length === 0 ? (
+        !loadError && (
+          <p className="flex h-14 items-center gap-2 text-sm text-neutral-500">
+            <Loader2 size={16} className="animate-spin" /> Loading team uploads…
+          </p>
+        )
+      ) : list.length + folders.length === 0 ? (
         <p className="text-xs text-neutral-500">{q ? "No team uploads match." : "Nothing shared yet. Images you upload here are visible to every Kahani teammate."}</p>
       ) : (
-        <div className="grid grid-cols-2 gap-2" aria-label="Kahani Team uploads" role="list">
-          {list.map((u) => (
-            <div role="listitem" key={u.id}>
-              <UploadTile item={u} onError={setError} onDeleted={reload} />
-            </div>
-          ))}
-        </div>
+        <>
+          {folders.length > 0 && (
+            <ul aria-label="Team upload folders" className="grid grid-cols-2 gap-2">
+              {folders.map((f) => (
+                <li key={f.id}>
+                  <button type="button" aria-label={`Open team upload folder ${f.name}`} onClick={() => setFolderId(f.id)} className="flex h-10 w-full min-w-0 items-center gap-2 rounded-md border border-neutral-200 px-2 text-left text-xs hover:bg-neutral-50">
+                    <Folder size={15} className="shrink-0 text-amber-600" />
+                    <span className="truncate">{f.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="grid grid-cols-2 gap-2" aria-label="Kahani Team uploads" role="list" data-team-upload-count={list.length}>
+            {list.map((u) => (
+              <div role="listitem" key={u.id}>
+                <UploadTile item={u} onError={setError} onDeleted={reload} />
+              </div>
+            ))}
+          </div>
+        </>
       )}
+      <LoadMore next={data?.nextPageToken} busy={paged.loadingMore} onMore={paged.more} what="team-uploads" />
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Projects / Home › Kahani Team
 
-export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | "grid"; onOpened?: () => void }) {
+const mergeFolder = (a: TeamFolderListing, b: TeamFolderListing): TeamFolderListing => {
+  const add = (x: TeamItem[], y: TeamItem[]) => [...x, ...y.filter((i) => !x.some((j) => j.id === i.id))];
+  return { ...b, folders: add(a.folders, b.folders), designs: add(a.designs, b.designs), pdfs: add(a.pdfs ?? [], b.pdfs ?? []) };
+};
+
+export function TeamProjects({ layout = "rows", onOpened, newTab }: { layout?: "rows" | "grid"; onOpened?: () => void; newTab?: boolean }) {
   // Batch 34: a search hit / File › Move › To Kahani Team can ask for a folder (useWorkspaceNav.teamNav).
   const [folderId, setFolderId] = useState<string | null>(() => useWorkspaceNav.getState().teamFolderId);
   useEffect(() => {
@@ -220,30 +298,19 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
       useWorkspaceNav.setState({ teamFolderId: null });
     });
   }, []);
-  const [data, setData] = useState<TeamFolderListing | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [unconfigured, setUnconfigured] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const reload = () => setTick((t) => t + 1);
   const openDesign = useTeamDesign((s) => s.open);
-
-  useEffect(() => {
-    let alive = true;
-    teamDrive.listFolder(folderId).then(
-      (r) => alive && (setData(r), setError(null)),
-      (e) => {
-        if (!alive) return;
-        if (e instanceof TeamDriveError && e.code === "TEAM_DRIVE_NOT_CONFIGURED") setUnconfigured(true);
-        else setError(message(e));
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [folderId, tick]);
+  // Batch 35: an upload / import that lands in the library refreshes this list.
+  const listVersion = useWorkspaceNav((s) => s.teamListTick);
+  const paged = usePaged((pageToken) => teamDrive.listFolder(folderId, pageToken), mergeFolder, `${folderId ?? ""}|${tick}|${listVersion}`);
+  const data = paged.data;
+  const unconfigured = paged.error instanceof TeamDriveError && paged.error.code === "TEAM_DRIVE_NOT_CONFIGURED";
+  const loadError = paged.error && !unconfigured ? message(paged.error) : null;
 
   if (unconfigured)
     return (
@@ -270,22 +337,32 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
       reload();
     });
   };
+  const pdfs = data?.pdfs ?? [];
+  const btn = "inline-flex h-9 min-w-fit flex-[1_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-50";
 
   return (
     <div className="space-y-3" data-team-projects={here ?? ""}>
-      <nav aria-label="Team folder path" className="flex h-6 items-center gap-0.5 overflow-hidden text-xs text-neutral-600">
-        {(data?.breadcrumbs ?? [{ id: "", name: "Kanvas" }]).map((c, i, all) => (
-          <span key={c.id || "root"} className="flex min-w-0 items-center gap-0.5">
-            {i > 0 && <ChevronRight size={12} className="shrink-0" />}
-            <button type="button" aria-current={i === all.length - 1 ? "page" : undefined} onClick={() => setFolderId(i === 0 ? null : c.id)} className="truncate rounded px-1 hover:bg-neutral-100 aria-[current=page]:font-semibold aria-[current=page]:text-neutral-900">
-              {c.name}
-            </button>
-          </span>
-        ))}
-      </nav>
+      <div className="flex items-center gap-1">
+        <nav aria-label="Team folder path" className="flex h-6 min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-xs text-neutral-600">
+          {(data?.breadcrumbs ?? [{ id: "", name: "Kanvas" }]).map((c, i, all) => (
+            <span key={c.id || "root"} className="flex min-w-0 items-center gap-0.5">
+              {i > 0 && <ChevronRight size={12} className="shrink-0" />}
+              <button type="button" aria-current={i === all.length - 1 ? "page" : undefined} onClick={() => setFolderId(i === 0 ? null : c.id)} className="truncate rounded px-1 hover:bg-neutral-100 aria-[current=page]:font-semibold aria-[current=page]:text-neutral-900">
+                {c.name}
+              </button>
+            </span>
+          ))}
+        </nav>
+        <button type="button" aria-label="Refresh Kahani Team" title="Refresh" onClick={reload} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-600 hover:bg-neutral-100">
+          <RefreshCw size={14} />
+        </button>
+      </div>
       <div className="flex flex-wrap gap-2" data-team-actions="">
-        <button type="button" onClick={() => setCreating((v) => !v)} className="inline-flex h-9 min-w-fit flex-[1_1_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-50">
+        <button type="button" onClick={() => setCreating((v) => !v)} className={btn}>
           <FolderPlus size={16} /> New folder
+        </button>
+        <button type="button" data-team-upload-button="" onClick={() => openUploadImport({ source: "projects-team", teamFolderId: here })} className={btn}>
+          <Upload size={16} /> Upload
         </button>
         <button
           type="button"
@@ -317,13 +394,15 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
         </form>
       )}
       <p role="alert" className="min-h-4 text-xs text-red-600">
-        {error}
+        {error ?? loadError}
       </p>
       {!data ? (
-        <p className="flex h-14 items-center gap-2 text-sm text-neutral-500">
-          <Loader2 size={16} className="animate-spin" /> Loading Kahani Team…
-        </p>
-      ) : data.folders.length + data.designs.length === 0 ? (
+        !loadError && (
+          <p className="flex h-14 items-center gap-2 text-sm text-neutral-500">
+            <Loader2 size={16} className="animate-spin" /> Loading Kahani Team…
+          </p>
+        )
+      ) : data.folders.length + data.designs.length + pdfs.length === 0 ? (
         <p className="flex h-14 items-center text-sm text-neutral-500">This team folder is empty.</p>
       ) : (
         <ul aria-label="Team designs and folders" className={layout === "grid" ? "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4" : "space-y-0.5"}>
@@ -351,7 +430,7 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
                 type="button"
                 aria-label={`Open team design ${d.name}`}
                 disabled={busy === d.id}
-                onClick={() => run(d.id, openTeamDesign(d, here), onOpened)}
+                onClick={() => (newTab ? void launchInNewTab({ kind: "teamFile", id: d.id }) : run(d.id, openTeamDesign(d, here), onOpened))}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-violet-50 text-xs font-semibold text-violet-700">K</span>
@@ -368,8 +447,37 @@ export function TeamProjects({ layout = "rows", onOpened }: { layout?: "rows" | 
               )}
             </li>
           ))}
+          {pdfs.map((p) => (
+            <li key={p.id} data-team-pdf={p.id} className="group flex min-h-14 items-center gap-2 rounded-lg px-1.5 hover:bg-neutral-50">
+              <button type="button" aria-label={`Import team PDF ${p.name}`} title="Import into Kanvas (opens a new tab)" onClick={() => void launchInNewTab({ kind: "importTeamPdf", id: p.id })} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-rose-100 bg-rose-50 text-rose-600">
+                  <FileText size={20} />
+                  <span data-pdf-badge="" className="absolute -bottom-1 -right-1 rounded bg-rose-600 px-1 text-[9px] font-bold leading-4 text-white">PDF</span>
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-sm">{p.name}</span>
+                  <span className="block truncate text-xs text-neutral-500">
+                    {creatorLabel(p)}
+                    {p.size ? ` · ${Math.max(1, Math.round(p.size / 1024 / 1024))} MB` : ""}
+                  </span>
+                </span>
+              </button>
+              <button type="button" aria-label={`Preview team PDF ${p.name}`} title="Preview pages" onClick={() => openUploadImport({ source: "projects-team", teamPdf: { id: p.id, name: p.name }, teamFolderId: here })} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-600 hover:bg-neutral-100">
+                <Eye size={15} />
+              </button>
+              <button type="button" data-team-pdf-import="" onClick={() => void launchInNewTab({ kind: "importTeamPdf", id: p.id })} className="h-8 shrink-0 rounded-md bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-700">
+                Import
+              </button>
+              {p.canDelete && (
+                <button type="button" aria-label={`Delete team PDF ${p.name}`} title="Delete PDF" onClick={() => confirm(`Delete “${p.name}” from the Kahani team library for everyone?`) && run(`del-${p.id}`, teamDrive.deleteItem(p.id), reload)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-red-600 opacity-0 hover:bg-red-50 focus:opacity-100 group-hover:opacity-100">
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </li>
+          ))}
         </ul>
       )}
+      <LoadMore next={data?.nextPageToken} busy={paged.loadingMore} onMore={paged.more} what="team-projects" />
     </div>
   );
 }

@@ -51,7 +51,16 @@ import { AccountPopover, useDismiss } from "../editor/drive/AccountPopover";
 import { duplicateFile, getRepo, trashFile } from "../editor/drive/driveRuntime";
 import { previewPages, useTemplateFonts } from "../editor/panels/TemplatesPanel";
 import { openTeamDesign } from "../editor/drive/teamDesign";
-import { createDesign, goEditor, openCard, openPhotoEditor, startFromTemplate, uploadFromHome } from "./homeActions";
+import { goEditor, openPhotoEditor, startFromTemplate, uploadFromHome } from "./homeActions";
+import { TEMPLATE_ID_RE, launchInNewTab, newDesignLaunch } from "@/lib/editorLaunch";
+
+/**
+ * Batch 35: launching from Home opens the editor in a NEW tab, Canva-style (noopener; a blocked pop-up falls back to
+ * this tab), so Home stays where it was. Rail tabs (Home / Projects / Templates / Brand / Starred), ★ and ⋯ stay here.
+ * The browser-only design (signed out / "This browser") stays in this tab: two tabs must not autosave one local copy.
+ */
+const launchNew = (o: { id?: string; width: number; height: number }) => void launchInNewTab(newDesignLaunch(o));
+const launchTemplate = (t: Template) => (TEMPLATE_ID_RE.test(t.id) ? void launchInNewTab({ kind: "template", id: t.id }) : void startFromTemplate(t));
 import { SharedWithMeList, useSharedDesigns } from "./SharedWithMe";
 import { openTeamFolder, starKey, useWorkspace, type StarEntry } from "@/store/workspace";
 
@@ -160,7 +169,7 @@ function CustomSizeForm({ onDone }: { onDone: () => void }) {
         const ok = parseCustomSize(size.width, size.height);
         if (!ok) return;
         onDone();
-        void createDesign(ok);
+        launchNew(ok);
       }}
     >
       <SizeFields width={size.width} height={size.height} onChange={setSize} unit={unit} onUnit={setUnit} min={CUSTOM_MIN} max={CUSTOM_MAX} widthLabel="Custom width" heightLabel="Custom height" />
@@ -187,7 +196,7 @@ function CreateMenu({ onClose }: { onClose: () => void }) {
               type="button"
               onClick={() => {
                 onClose();
-                void createDesign({ width: p.width, height: p.height });
+                launchNew(p);
               }}
               className="flex h-10 items-center gap-2.5 rounded-lg px-2 text-left text-sm hover:bg-neutral-100"
             >
@@ -349,6 +358,7 @@ function StarredList({ query, onOpenDrive }: { query: string; onOpenDrive: (id: 
     setError(null);
     if (s.source === "drive") return onOpenDrive(s.id);
     if (s.source === "local") return goEditor();
+    if (launchInNewTab({ kind: "teamFile", id: s.id }) !== "refused") return;
     openTeamDesign({ id: s.id, name: s.title }, null).then(
       () => goEditor(),
       (e: Error) => setError(e.message),
@@ -432,7 +442,6 @@ export function HomeDashboard() {
   const [createOpen, setCreateOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const stripRef = useRef<HTMLUListElement>(null);
@@ -473,16 +482,10 @@ export function HomeDashboard() {
   }, [mode]);
 
   const setMode = (m: "home" | "templates") => useApp.getState().set({ homeMode: m });
-  const open = async (id: string) => {
-    setBusyId(id);
+  const open = (id: string) => {
     setError(null);
-    try {
-      await openCard(id);
-    } catch (e) {
-      setError(describeDriveError(e));
-    } finally {
-      setBusyId(null);
-    }
+    if (id === "local") return goEditor();
+    if (launchInNewTab({ kind: "file", id }) === "refused") setError("That design can't be opened.");
   };
   const showStarred = () => {
     setMode("home");
@@ -513,7 +516,7 @@ export function HomeDashboard() {
           <RailButton label="Projects" icon={FolderOpen} onClick={() => goEditor("projects")} />
           <RailButton label="Templates" icon={LayoutTemplate} active={mode === "templates"} onClick={() => setMode("templates")} />
           <RailButton label="Brand" icon={Palette} onClick={() => goEditor("brand")} />
-          <RailButton label="Kanvas AI" icon={Sparkles} onClick={() => goEditor("ai")} />
+          <RailButton label="Kanvas AI" icon={Sparkles} onClick={() => void launchInNewTab({ kind: "panel", panel: "ai" })} />
           <RailButton label="Starred" icon={Star} active={mode === "home" && designsTab === "starred"} onClick={showStarred} />
         </div>
         <button
@@ -608,7 +611,7 @@ export function HomeDashboard() {
                   const Icon = ICONS[p.id] ?? Square;
                   return (
                     <li key={p.id} className="snap-start">
-                      <button type="button" data-quick-create={p.id} aria-label={`Create ${p.label}, ${p.width} × ${p.height} px`} title={p.hint} onClick={() => void createDesign({ width: p.width, height: p.height })} className={tile}>
+                      <button type="button" data-quick-create={p.id} aria-label={`Create ${p.label}, ${p.width} × ${p.height} px`} title={p.hint} onClick={() => launchNew(p)} className={tile}>
                         <span className={cx(squircle, TILE_TINT[p.id])}>
                           <Icon size={22} />
                         </span>
@@ -682,6 +685,7 @@ export function HomeDashboard() {
                   goEditor("projects");
                 }}
                 onOpened={() => goEditor()}
+                newTab
               />
             </section>
           )}
@@ -733,9 +737,9 @@ export function HomeDashboard() {
               {designsTab === "starred" ? (
                 <StarredList query={query} onOpenDrive={(id) => void open(id)} />
               ) : status === "signedIn" && designsTab === "team" ? (
-                <TeamProjects layout="grid" onOpened={() => goEditor()} />
+                <TeamProjects layout="grid" onOpened={() => goEditor()} newTab />
               ) : showShared ? (
-                <SharedWithMeList state={shared} layout="grid" filter={query} />
+                <SharedWithMeList state={shared} layout="grid" filter={query} newTab />
               ) : (
               <>
               {designs.notice && (
@@ -751,7 +755,7 @@ export function HomeDashboard() {
                 <>
                   <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(200px,100%),1fr))] gap-x-5 gap-y-6">
                     {shownCards.map((c) => (
-                      <DesignCardView key={c.id} c={c} busy={busyId === c.id} onOpen={() => void open(c.id)} />
+                      <DesignCardView key={c.id} c={c} busy={false} onOpen={() => open(c.source === "browser" ? "local" : c.id)} />
                     ))}
                   </ul>
                   {designs.cards.length > HOME_CARDS_INITIAL && (
@@ -791,7 +795,7 @@ export function HomeDashboard() {
             {shownTemplates.length ? (
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-x-5 gap-y-6">
                 {shownTemplates.map((t) => (
-                  <TemplateCard key={t.id} t={t} onUse={() => void startFromTemplate(t)} />
+                  <TemplateCard key={t.id} t={t} onUse={() => launchTemplate(t)} />
                 ))}
               </ul>
             ) : (

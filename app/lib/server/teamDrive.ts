@@ -47,6 +47,17 @@ export const TEAM_MAX_DEPTH = 8;
 export const TEAM_IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type TeamImageMime = (typeof TEAM_IMAGE_MIMES)[number];
 export const UPLOADS_NAME = "Uploads";
+/** Batch 35: PDFs (Canva backups dropped into `Kanvas` in Google Drive, or uploaded here) and paged listings. */
+export const TEAM_PDF_MIME = "application/pdf";
+export const TEAM_PDF_MAX_BYTES = 50 * 1024 * 1024;
+export const TEAM_PAGE_SIZE = 100;
+/** `Kanvas/Uploads/<sub>/<sub>/…`: image subfolders are browsable up to this many levels below Uploads. */
+export const UPLOADS_MAX_DEPTH = 4;
+/** An opaque listing cursor: Drive's own nextPageToken, or the local driver's `L<offset>`. Never parsed as a query. */
+export const PAGE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{1,1024}$/;
+export const isPageToken = (v: unknown): v is string => typeof v === "string" && PAGE_TOKEN_RE.test(v);
+/** Manually uploaded files in Google Drive carry no Kanvas uploader: shown as this. */
+export const KAHANI_DRIVE_LABEL = "Kahani Drive";
 export const DESIGN_SUFFIX = ".kanvas.json";
 export const DRIVE_SCOPE_FULL = "https://www.googleapis.com/auth/drive";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -63,6 +74,9 @@ export type TeamCode =
   | "INVALID_FOLDER_NAME"
   | "INVALID_DESIGN"
   | "INVALID_ID"
+  | "INVALID_PDF"
+  | "PDF_TOO_LARGE"
+  | "INVALID_PAGE_TOKEN"
   | "INVALID_JSON"
   | "OUTSIDE_ROOT"
   | "FORBIDDEN"
@@ -90,7 +104,7 @@ export class TeamDriveError extends Error {
 }
 const err = (code: TeamCode, status: number) => new TeamDriveError(code, status);
 
-export type TeamKind = "folder" | "upload" | "design" | "system";
+export type TeamKind = "folder" | "upload" | "design" | "pdf" | "system";
 
 export interface TeamItem {
   id: string;
@@ -133,6 +147,11 @@ export interface TeamDriveDriver {
    * the service re-checks every one against the root (ancestor walk) and the system filter before returning it.
    */
   searchName?(term: string, cap: number): Promise<TeamItem[]>;
+  /**
+   * Batch 35: one page of a folder's children (folders first, then newest), optionally only these MIME types, with
+   * the cursor of the next page (null at the end). Lets 2,000+ item folders list 100 at a time, never all at once.
+   */
+  listPage?(parentId: string, o: { pageToken: string | null; pageSize: number; mimes?: readonly string[] }): Promise<{ items: TeamItem[]; nextPageToken: string | null }>;
 }
 
 // ---------------------------------------------------------------- validation helpers
@@ -174,6 +193,20 @@ const EXT: Record<TeamImageMime, string> = { "image/png": "png", "image/jpeg": "
 export function uploadFileName(raw: unknown, mime: TeamImageMime): string {
   const stem = sanitizeFilename(String(raw ?? "").replace(/\.[A-Za-z0-9]{2,5}$/, ""), "image", 100);
   return `${stem}.${EXT[mime]}`;
+}
+
+/** Batch 35: a PDF is `%PDF-` within its first 1 KB (the spec allows leading junk), ends with `%%EOF` near the end, no bigger than 50 MB. */
+export function checkTeamPdf(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 16 || bytes.byteLength > TEAM_PDF_MAX_BYTES) return false;
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(1024, bytes.byteLength)).toString("latin1");
+  if (!head.includes("%PDF-")) return false;
+  const tail = Buffer.from(bytes.buffer, bytes.byteOffset + Math.max(0, bytes.byteLength - 2048), Math.min(2048, bytes.byteLength)).toString("latin1");
+  return tail.includes("%%EOF");
+}
+
+/** The stored name of a PDF: sanitized stem + `.pdf`. */
+export function pdfFileName(raw: unknown): string {
+  return `${sanitizeFilename(String(raw ?? "").replace(/\.pdf$/i, ""), "document", 110)}.pdf`;
 }
 
 /** Comma-separated KANVAS_TEAM_ADMIN_EMAILS (exact company addresses only). */
@@ -392,9 +425,11 @@ type DriveFileJson = {
 
 function kindOf(mime: string, name: string, app: Record<string, unknown> | undefined): TeamKind {
   const k = app?.kanvasKind;
-  if (k === "folder" || k === "upload" || k === "design" || k === "system") return k;
+  if (k === "folder" || k === "upload" || k === "design" || k === "pdf" || k === "system") return k;
   if (mime === FOLDER_MIME) return "folder";
   if (name.endsWith(DESIGN_SUFFIX)) return "design";
+  // Batch 35: a PDF put into `Kanvas` straight from Google Drive (no Kanvas appProperties).
+  if (mime === TEAM_PDF_MIME || /\.pdf$/i.test(name)) return "pdf";
   return "upload";
 }
 
@@ -434,6 +469,8 @@ function appProps(p: ItemProps): Record<string, string> {
 
 /** The `q=` for the children of a folder (literals escaped: a crafted id or name can't add clauses). */
 export const childrenQuery = (parentId: string) => `${driveQueryLiteral(parentId)} in parents and trashed = false`;
+/** Batch 35: children of one folder limited to these MIME types (each an escaped literal). */
+export const childrenOfTypesQuery = (parentId: string, mimes: readonly string[]) => (mimes.length ? `${childrenQuery(parentId)} and (${mimes.map((m) => `mimeType = ${driveQueryLiteral(m)}`).join(" or ")})` : childrenQuery(parentId));
 export const childFolderQuery = (parentId: string, name: string) => `${childrenQuery(parentId)} and name = ${driveQueryLiteral(name)} and mimeType = ${driveQueryLiteral(FOLDER_MIME)}`;
 
 // ---------------------------------------------------------------- Batch 34: name search
@@ -561,6 +598,18 @@ export class GoogleTeamDriver implements TeamDriveDriver {
   }
   list(parentId: string) {
     return this.query(childrenQuery(parentId));
+  }
+  /** Batch 35: one Drive v3 page (`pageSize` <= 100, Drive's own `nextPageToken` as the cursor). */
+  async listPage(parentId: string, o: { pageToken: string | null; pageSize: number; mimes?: readonly string[] }) {
+    const p = new URLSearchParams({ q: childrenOfTypesQuery(parentId, o.mimes ?? []), fields: `nextPageToken,files(${FIELDS})`, pageSize: String(Math.max(1, Math.min(TEAM_PAGE_SIZE, o.pageSize))), supportsAllDrives: "true", includeItemsFromAllDrives: "true", orderBy: "folder,modifiedTime desc" });
+    if (o.pageToken) p.set("pageToken", o.pageToken);
+    const j = await this.json(`${DRIVE_FILES_URL}?${p}`);
+    const items: TeamItem[] = [];
+    for (const f of Array.isArray(j.files) ? j.files : []) {
+      const it = itemFromDrive(f);
+      if (it) items.push(it);
+    }
+    return { items, nextPageToken: isPageToken(j.nextPageToken) ? j.nextPageToken : null };
   }
   async findChildFolder(parentId: string, name: string) {
     return oldest(await this.query(childFolderQuery(parentId, name), 20));
@@ -699,6 +748,18 @@ export class LocalTeamDriver implements TeamDriveDriver {
   async findChildFolder(parentId: string, name: string) {
     return oldest((await this.list(parentId)).filter((i) => i.mimeType === FOLDER_MIME && i.name === name));
   }
+  /** Batch 35: the same order as Drive (folders, then newest, then id); the cursor is `L<offset>`. */
+  async listPage(parentId: string, o: { pageToken: string | null; pageSize: number; mimes?: readonly string[] }) {
+    const m = o.pageToken ? /^L(\d{1,7})$/.exec(o.pageToken) : null;
+    if (o.pageToken && !m) throw err("INVALID_PAGE_TOKEN", 400);
+    const start = m ? Number(m[1]) : 0;
+    const size = Math.max(1, Math.min(TEAM_PAGE_SIZE, o.pageSize));
+    const all = (await this.list(parentId))
+      .filter((i) => !o.mimes?.length || o.mimes.includes(i.mimeType))
+      .sort((a, b) => Number(b.mimeType === FOLDER_MIME) - Number(a.mimeType === FOLDER_MIME) || (b.modifiedTime || b.createdTime).localeCompare(a.modifiedTime || a.createdTime) || a.id.localeCompare(b.id));
+    const items = all.slice(start, start + size);
+    return { items, nextPageToken: start + size < all.length ? `L${start + size}` : null };
+  }
   async searchName(term: string, cap: number) {
     await this.rootId();
     const needle = term.toLowerCase();
@@ -770,6 +831,19 @@ export interface FolderListing {
   breadcrumbs: { id: string; name: string }[];
   folders: PublicItem[];
   designs: PublicItem[];
+  /** Batch 35: PDFs in this folder (Canva backups), imported on demand. */
+  pdfs: PublicItem[];
+  /** Batch 35: cursor of the next 100 children (null: this was the last page). */
+  nextPageToken: string | null;
+}
+
+/** Batch 35: one page of `Kanvas/Uploads` (or an image subfolder of it, <= 4 levels down). */
+export interface UploadsListing {
+  folder: { id: string; name: string };
+  breadcrumbs: { id: string; name: string }[];
+  folders: PublicItem[];
+  uploads: PublicItem[];
+  nextPageToken: string | null;
 }
 
 export type PublicItem = {
@@ -785,6 +859,8 @@ export type PublicItem = {
   creatorEmail: string | null;
   creatorName: string | null;
   canDelete: boolean;
+  /** Batch 35: put into `Kanvas` straight from Google Drive (no Kanvas uploader): shown as "Kahani Drive", admin-only delete. */
+  manual?: true;
 };
 
 /** The first-created of several same-named folders (ties broken by id), so every instance picks the same one. */
@@ -814,7 +890,47 @@ export class TeamDriveService {
       creatorEmail: item.creatorEmail,
       creatorName: item.creatorName,
       canDelete: this.canDelete(item, caller),
+      ...(item.creatorEmail ? {} : { manual: true as const }),
     };
+  }
+
+  /**
+   * Batch 35: one page of a folder's children. Drivers without `listPage` (test fakes) are paged here, so the
+   * contract (<= 100 per page, a cursor until the end) is the same everywhere.
+   */
+  async page(parentId: string, rawToken: unknown, mimes: readonly string[]): Promise<{ items: TeamItem[]; nextPageToken: string | null }> {
+    if (rawToken !== null && rawToken !== undefined && rawToken !== "" && !isPageToken(rawToken)) throw err("INVALID_PAGE_TOKEN", 400);
+    const token = isPageToken(rawToken) ? rawToken : null;
+    if (this.driver.listPage) return this.driver.listPage(parentId, { pageToken: token, pageSize: TEAM_PAGE_SIZE, mimes });
+    const m = token ? /^L(\d{1,7})$/.exec(token) : null;
+    if (token && !m) throw err("INVALID_PAGE_TOKEN", 400);
+    const start = m ? Number(m[1]) : 0;
+    const all = (await this.driver.list(parentId)).filter((i) => !mimes.length || mimes.includes(i.mimeType));
+    return { items: all.slice(start, start + TEAM_PAGE_SIZE), nextPageToken: start + TEAM_PAGE_SIZE < all.length ? `L${start + TEAM_PAGE_SIZE}` : null };
+  }
+
+  /**
+   * Batch 35: an image folder of the uploads library: `Kanvas/Uploads` itself or a folder at most 4 levels below it
+   * (parent walk, cycle-safe, inside the root, never a system item). Returns it with its path from Uploads.
+   */
+  private async uploadsFolderTarget(folderId: unknown): Promise<{ folder: TeamItem; chain: TeamItem[] }> {
+    const uploads = await this.uploadsId();
+    if (folderId === undefined || folderId === null || folderId === "" || folderId === uploads) return { folder: { id: uploads, name: UPLOADS_NAME, kind: "system", mimeType: FOLDER_MIME, size: 0, parentId: null, createdTime: "", modifiedTime: "", creatorEmail: null, creatorName: null }, chain: [] };
+    const target = await this.verifyInsideRoot(folderId);
+    if (isSystemItem(target) || target.kind !== "folder" || target.mimeType !== FOLDER_MIME) throw err("FORBIDDEN", 403);
+    const chain: TeamItem[] = [target];
+    const seen = new Set<string>([target.id]);
+    let cur = target.parentId;
+    for (let depth = 1; cur; depth++) {
+      if (cur === uploads) return { folder: target, chain };
+      if (depth >= UPLOADS_MAX_DEPTH || seen.has(cur) || !isTeamId(cur)) break;
+      seen.add(cur);
+      const p = await this.driver.get(cur);
+      if (!p || isSystemItem(p) || p.mimeType !== FOLDER_MIME) break;
+      chain.unshift(p);
+      cur = p.parentId;
+    }
+    throw err("FORBIDDEN", 403); // not an image folder of Uploads (or deeper than 4 levels)
   }
 
   /** `Kanvas/Uploads`, found or created once (a failed attempt is retried on the next call). */
@@ -854,6 +970,8 @@ export class TeamDriveService {
       seen.add(cur);
       const parent = await this.driver.get(cur);
       if (!parent) break;
+      // Batch 35: anything stored under `_kanvas_system` (or the audit log) is internal too, whatever its own name.
+      if (parent.name === SYSTEM_FOLDER_NAME || parent.name === AUDIT_FILE_NAME || (parent.kind === "system" && parent.name !== UPLOADS_NAME)) throw err("FORBIDDEN", 403);
       cur = parent.parentId;
     }
     throw err("OUTSIDE_ROOT", 403);
@@ -867,13 +985,25 @@ export class TeamDriveService {
     return target;
   }
 
-  async listUploads(caller: Caller): Promise<PublicItem[]> {
-    const items = await this.driver.list(await this.uploadsId());
-    return items
-      .filter((i) => i.kind === "upload" && !isSystemItem(i) && (TEAM_IMAGE_MIMES as readonly string[]).includes(i.mimeType))
-      .sort(byNewest)
-      .slice(0, 500)
-      .map((i) => this.toPublic(i, caller));
+  /**
+   * Batch 35: one page (100) of the uploads library: image subfolders first (organised straight in Google Drive),
+   * then images, newest first, with the cursor of the next page. Never the whole tree at once.
+   */
+  async listUploads(caller: Caller, o: { folderId?: unknown; pageToken?: unknown } = {}): Promise<UploadsListing> {
+    const { folder, chain } = await this.uploadsFolderTarget(o.folderId);
+    const { items, nextPageToken } = await this.page(folder.id, o.pageToken, [FOLDER_MIME, ...TEAM_IMAGE_MIMES]);
+    const uploads = await this.uploadsId();
+    return {
+      folder: { id: folder.id, name: folder.id === uploads ? UPLOADS_NAME : folder.name },
+      breadcrumbs: [{ id: uploads, name: UPLOADS_NAME }, ...chain.map((c) => ({ id: c.id, name: c.name }))],
+      // A subfolder at the depth limit is not offered (it could not be opened).
+      folders: chain.length + 1 < UPLOADS_MAX_DEPTH + 1 ? items.filter((i) => i.mimeType === FOLDER_MIME && !isSystemItem(i) && i.kind !== "design").sort((a, b) => a.name.localeCompare(b.name)).map((i) => this.toPublic({ ...i, kind: "folder" }, caller)) : [],
+      uploads: items
+        .filter((i) => (i.kind === "upload" || i.kind === "pdf") && !isSystemItem(i) && (TEAM_IMAGE_MIMES as readonly string[]).includes(i.mimeType))
+        .sort(byNewest)
+        .map((i) => this.toPublic({ ...i, kind: "upload" }, caller)),
+      nextPageToken,
+    };
   }
 
   async uploadImage(bytes: Uint8Array, declaredMime: string, rawName: unknown, caller: Caller): Promise<PublicItem> {
@@ -882,6 +1012,25 @@ export class TeamDriveService {
     if (!img) throw err("INVALID_IMAGE", 400);
     const item = await this.driver.createFile(await this.uploadsId(), uploadFileName(rawName, img.mime), img.mime, bytes, { kind: "upload", creatorEmail: caller.email, creatorName: caller.name, width: img.width, height: img.height });
     return this.toPublic(item, caller);
+  }
+
+  /** Batch 35: store one PDF (magic bytes + `%%EOF`, <= 50 MB) in a team folder (default `Kanvas`). */
+  async uploadPdf(bytes: Uint8Array, rawName: unknown, parentId: unknown, caller: Caller): Promise<PublicItem> {
+    if (bytes.byteLength > TEAM_PDF_MAX_BYTES) throw err("PDF_TOO_LARGE", 413);
+    if (!checkTeamPdf(bytes)) throw err("INVALID_PDF", 400);
+    const parent = await this.folderTarget(parentId);
+    const item = await this.driver.createFile(parent.id, pdfFileName(rawName), TEAM_PDF_MIME, bytes, { kind: "pdf", creatorEmail: caller.email, creatorName: caller.name });
+    return this.toPublic(item, caller);
+  }
+
+  /** Batch 35: the bytes of a team PDF (inside the root, never a system item, re-checked as a PDF). */
+  async readPdf(id: unknown): Promise<{ bytes: Uint8Array; name: string; item: TeamItem }> {
+    const item = await this.verifyInsideRoot(id);
+    if (isSystemItem(item)) throw err("FORBIDDEN", 403);
+    if (item.kind !== "pdf") throw err("NOT_FOUND", 404);
+    const { bytes } = await this.driver.read(item.id, TEAM_PDF_MAX_BYTES);
+    if (!checkTeamPdf(bytes)) throw err("INVALID_PDF", 400);
+    return { bytes, name: item.name, item };
   }
 
   /** Raw bytes of a team upload (re-sniffed: only a real raster image ever leaves). */
@@ -925,7 +1074,8 @@ export class TeamDriveService {
       seenIds.add(c.id);
       const isFolder = c.kind === "folder" && c.mimeType === FOLDER_MIME;
       const isUpload = c.kind === "upload" && (TEAM_IMAGE_MIMES as readonly string[]).includes(c.mimeType);
-      if (!isFolder && !isUpload && c.kind !== "design") continue;
+      const isPdf = c.kind === "pdf" && c.mimeType === TEAM_PDF_MIME; // Batch 35: Canva PDF backups
+      if (!isFolder && !isUpload && !isPdf && c.kind !== "design") continue;
       const display = c.kind === "design" ? designTitle(c.name) : c.name;
       const lower = display.toLowerCase();
       if (!lower.includes(needle) || lower.startsWith("_kanvas_")) continue; // `_kanvas_*` names are reserved for system data
@@ -959,11 +1109,13 @@ export class TeamDriveService {
     return { items, total: found.length };
   }
 
-  async listFolder(folderId: unknown, caller: Caller): Promise<FolderListing> {
+  /** Batch 35: one page (100) of a team folder: subfolders, designs and PDFs, with the cursor of the next page. */
+  async listFolder(folderId: unknown, caller: Caller, pageToken: unknown = null): Promise<FolderListing> {
     const folder = await this.folderTarget(folderId);
     const root = await this.driver.rootId();
     const uploads = await this.uploadsId();
-    const children = (await this.driver.list(folder.id)).filter((c) => c.id !== uploads && !isSystemItem(c));
+    const paged = await this.page(folder.id, pageToken, []);
+    const children = paged.items.filter((c) => c.id !== uploads && !isSystemItem(c));
     const breadcrumbs: { id: string; name: string }[] = [];
     let cur: TeamItem | null = folder;
     for (let i = 0; cur && i <= TEAM_MAX_DEPTH + 1; i++) {
@@ -979,6 +1131,8 @@ export class TeamDriveService {
       breadcrumbs,
       folders: children.filter((c) => c.kind === "folder" && c.mimeType === FOLDER_MIME).sort((a, b) => a.name.localeCompare(b.name)).map((c) => this.toPublic(c, caller)),
       designs: children.filter((c) => c.kind === "design").sort(byNewest).map((c) => this.toPublic(c, caller)),
+      pdfs: children.filter((c) => c.kind === "pdf" && c.mimeType === TEAM_PDF_MIME).sort(byNewest).map((c) => this.toPublic(c, caller)),
+      nextPageToken: paged.nextPageToken,
     };
   }
 
@@ -1246,8 +1400,8 @@ export async function handleTeamDrive(request: Request, route: TeamRoute, id: st
 
 // ---------------------------------------------------------------- Batch 33: audit events (never blocking, never secret)
 
-const KIND_WORD: Record<TeamKind, string> = { upload: "upload", folder: "folder", design: "design", system: "item" };
-const KIND_CATEGORY: Record<TeamKind, AuditCategory> = { upload: "upload", folder: "folder", design: "design", system: "security" };
+const KIND_WORD: Record<TeamKind, string> = { upload: "upload", folder: "folder", design: "design", pdf: "PDF", system: "item" };
+const KIND_CATEGORY: Record<TeamKind, AuditCategory> = { upload: "upload", folder: "folder", design: "design", pdf: "upload", system: "security" };
 const BLOCKED_WHAT: Record<TeamRoute, string> = { uploads: "uploading to the team library", folders: "creating a team folder there", designs: "saving a design there", design: "opening or changing that team design", file: "opening that file", item: "deleting an item they don't own", search: "searching the team library" };
 
 function audit(caller: Caller, category: AuditCategory, action: Parameters<typeof recordAuditEvent>[0]["action"], summary: string, item?: { id: string; name: string }, meta?: Record<string, string | number>) {
@@ -1262,8 +1416,28 @@ async function dispatch(request: Request, route: TeamRoute, method: string, id: 
   const me = { email: caller.email, admin: caller.admin };
   switch (route) {
     case "uploads": {
-      if (method === "GET") return teamReply(200, { configured: true, driver: svc.driver.kind, me, uploads: await svc.listUploads(caller) });
+      if (method === "GET") {
+        const u = new URL(request.url, "http://local").searchParams;
+        const l = await svc.listUploads(caller, { folderId: u.get("folderId") || null, pageToken: u.get("pageToken") || null });
+        return teamReply(200, { configured: true, driver: svc.driver.kind, me, ...l });
+      }
       const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      if (type === TEAM_PDF_MIME) {
+        // Batch 35: a PDF into a team folder (`x-kanvas-parent`, default `Kanvas`), <= 50 MB, magic bytes checked.
+        const parent = request.headers.get("x-kanvas-parent");
+        if (parent !== null && parent !== "" && !isTeamId(parent)) return teamFail(400, "INVALID_ID");
+        const pdfBytes = await readBytesCapped(request, TEAM_PDF_MAX_BYTES);
+        if (pdfBytes === null) return teamFail(413, "PDF_TOO_LARGE");
+        let pdfName: string;
+        try {
+          pdfName = decodeURIComponent(request.headers.get("x-kanvas-filename") ?? "document.pdf");
+        } catch {
+          pdfName = "document.pdf";
+        }
+        const pdf = await svc.uploadPdf(pdfBytes, pdfName, parent || null, caller);
+        audit(caller, "upload", "upload_file", `Uploaded PDF "${pdf.name}" to Kahani Team`, pdf, { sizeKb: Math.max(1, Math.round(pdf.size / 1024)), format: "PDF" });
+        return teamReply(200, { ok: true, upload: pdf });
+      }
       if (!(TEAM_IMAGE_MIMES as readonly string[]).includes(type)) return teamFail(400, "INVALID_IMAGE");
       const bytes = await readBytesCapped(request, TEAM_UPLOAD_MAX_BYTES);
       if (bytes === null) return teamFail(413, "UPLOAD_TOO_LARGE");
@@ -1279,8 +1453,8 @@ async function dispatch(request: Request, route: TeamRoute, method: string, id: 
     }
     case "folders": {
       if (method === "GET") {
-        const parentId = new URL(request.url, "http://local").searchParams.get("parentId");
-        return teamReply(200, { configured: true, driver: svc.driver.kind, me, ...(await svc.listFolder(parentId || null, caller)) });
+        const u = new URL(request.url, "http://local").searchParams;
+        return teamReply(200, { configured: true, driver: svc.driver.kind, me, ...(await svc.listFolder(u.get("parentId") || null, caller, u.get("pageToken") || null)) });
       }
       const body = await readJson(request, TEAM_JSON_MAX_BYTES);
       if (!body.ok) return body.result;
@@ -1308,6 +1482,28 @@ async function dispatch(request: Request, route: TeamRoute, method: string, id: 
       return teamReply(200, { ok: true, design });
     }
     case "file": {
+      const target = await svc.verifyInsideRoot(id);
+      if (isSystemItem(target)) throw err("FORBIDDEN", 403);
+      if (target.kind === "pdf") {
+        // Batch 35: a team PDF for the page-range importer: never cached, never sniffed as anything else.
+        const p = await svc.readPdf(id);
+        audit(caller, "design", "import_pdf", `Opened PDF "${p.name}" for import`, { id: p.item.id, name: p.name }, { sizeKb: Math.max(1, Math.round(p.bytes.byteLength / 1024)) });
+        return {
+          status: 200,
+          body: p.bytes,
+          headers: {
+            "content-type": TEAM_PDF_MIME,
+            "content-length": String(p.bytes.byteLength),
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "default-src 'none'; sandbox",
+            "content-disposition": `attachment; filename="${pdfFileName(p.name).replace(/"/g, "")}"`,
+            "cross-origin-resource-policy": "same-origin",
+            "x-robots-tag": "noindex, nofollow",
+            vary: "Authorization, Cookie",
+          },
+        };
+      }
       const f = await svc.readUpload(id);
       return {
         status: 200,

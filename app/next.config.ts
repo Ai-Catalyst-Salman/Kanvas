@@ -6,7 +6,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   async headers() {
     // Batch 16: Strict-Transport-Security only on production HTTPS hosts (Vercel / KANVAS_HSTS=1), never on http://localhost.
-    return [{ source: "/:path*", headers: securityHeaders(process.env.NODE_ENV !== "production", { hsts: hstsEnabled() }) }];
+    return [
+      { source: "/:path*", headers: securityHeaders(process.env.NODE_ENV !== "production", { hsts: hstsEnabled() }) },
+      // Batch 35: the sign-in page is never cached (nor kept for Back); a signed-in tab is sent on by its client guard.
+      { source: "/login", headers: [{ key: "Cache-Control", value: "no-store, no-cache, must-revalidate" }] },
+    ];
   },
   /* config options here */
   // Batch 5B: the floating dev-tools "N" badge sat over the top-right Share / Google account controls.

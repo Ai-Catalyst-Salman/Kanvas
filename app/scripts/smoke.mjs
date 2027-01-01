@@ -16,6 +16,12 @@ const results = [];
 const inFolder26 = (drv, f, folderId) => !!f && f.appProperties?.kanvasFolder === folderId && drv.files.get(f.parents?.[0])?.name === ".easel" && drv.files.get(f.parents[0]).parents?.[0] === folderId;
 /** Batch 19: the account card's "Sign out" asks "Sign out of Kanvas?" first; confirm it. */
 const confirmSignOut = (pg) => pg.getByRole("dialog", { name: "Sign out of Kanvas?" }).getByRole("button", { name: "Sign out" }).click();
+/**
+ * Batch 35: Home opens designs / templates / new designs in a new tab (noopener). A pre-B35 section that keeps working in
+ * its one tab takes the blocked-pop-up fallback (window.open → null: the same tab navigates to the launch URL), so every
+ * assertion after it is unchanged; the new-tab path itself is checked in the Batch 35 section (B35-3).
+ */
+const sameTabLaunch = (pg) => pg.evaluate(() => (window.open = () => null));
 const check = (name, ok, detail = "") => {
   results.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
@@ -3252,6 +3258,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
     `${await firstCard()} / ${expiredFile?.id}`,
   );
   // Open it (the account popover's view-only link is for the open design).
+  await sameTabLaunch(page);
   await card("Expired edit").click();
   await home().waitFor({ state: "detached" });
   await waitFor(async () => (await titleBox().inputValue()) === "Expired edit" && (await boundId()) === expiredFile.id);
@@ -3274,6 +3281,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // S7. Quick create: exact size, new Drive design, editor opens with a fresh history.
   const before7 = designs().length;
+  await sameTabLaunch(page);
   await page.locator('[data-quick-create="instagram-post"]').click();
   await home().waitFor({ state: "detached" });
   await waitFor(async () => designs().length === before7 + 1 && (await boundId()) !== expiredFile.id);
@@ -3309,6 +3317,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const cm = page.getByRole("dialog", { name: "Create a design" });
   await cm.getByRole("textbox", { name: "Custom width" }).fill("1200");
   await cm.getByRole("textbox", { name: "Custom height" }).fill("628");
+  await sameTabLaunch(page);
   await cm.getByRole("button", { name: "Create new design" }).click();
   await home().waitFor({ state: "detached" });
   check("S9 Create › Custom size 1200 × 628 opens the editor at that size", await waitFor(async () => (await savedDoc()).size.width === 1200 && designs().some((f) => f.appProperties.w === "1200" && f.appProperties.h === "628")));
@@ -3318,6 +3327,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const t10 = tplCards().first();
   const t10name = await t10.getAttribute("aria-label");
   await t10.hover();
+  await sameTabLaunch(page);
   await t10.getByRole("button", { name: `Use template ${t10name}` }).click();
   await home().waitFor({ state: "detached" });
   await waitFor(async () => (await titleBox().inputValue()) === t10name);
@@ -3325,6 +3335,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
 
   // S11. Open a card → editor on that design; Home/navigation added no undo steps.
   await goHomeNow();
+  await sameTabLaunch(page);
   await card("Home Post").click();
   await home().waitFor({ state: "detached" });
   check("S11 Open from Continue designing loads the design", await waitFor(async () => (await titleBox().inputValue()) === "Home Post"));
@@ -7590,6 +7601,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const t = {};
   t.homeW = await typeEach(cm.getByRole("textbox", { name: "Custom width" }), "1920");
   t.homeH = await typeEach(cm.getByRole("textbox", { name: "Custom height" }), "1080");
+  await sameTabLaunch(p);
   await cm.getByRole("button", { name: "Create new design" }).click();
   await p.locator("#canvas").waitFor({ timeout: 20000 });
   await p.getByRole("button", { name: "Fit to screen" }).click();
@@ -9140,9 +9152,17 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   await D.p.keyboard.press("Escape");
   await D.p.getByRole("menuitem", { name: "Home" }).click();
   await H.waitFor();
-  await rail.getByRole("button", { name: "Kanvas AI" }).click();
+  // Batch 35: Kanvas AI opens the editor's AI panel in a new tab (Home stays); then this tab goes on to the editor.
+  const [aiTab] = await Promise.all([D.c.waitForEvent("page", { timeout: 15000 }), rail.getByRole("button", { name: "Kanvas AI" }).click()]);
+  await aiTab.waitForURL((u) => u.href.startsWith(BASE), { timeout: 15000 });
+  await signInThroughLogin(aiTab).catch(() => undefined);
+  const aiOpen =
+    (await bWait34(async () => (await aiTab.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name: "AI", exact: true }).getAttribute("aria-selected")) === "true", 20000)) &&
+    (await aiTab.evaluate(() => window.opener === null)) &&
+    (await H.count()) === 1;
+  await aiTab.close();
+  await rail.getByRole("button", { name: "Projects" }).click();
   await H.waitFor({ state: "detached" });
-  const aiOpen = (await D.p.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name: "AI", exact: true }).getAttribute("aria-selected")) === "true";
   check(
     "B34-4 Home: Kanvas AI + Starred rail; squircle strip (Photo editor, Poster, Business Card, Whiteboard…) scrolls; 10 cards + Show more / Show less; framed thumbnails (1px border, neutral stage); hover ★ + ⋯ (Open / Rename / Make a copy / Move to folder / Move to trash, in viewport); Starred tab; hero search finds the nested team design; dark ⇄ light; Photo editor → 240 × 160 canvas + Edit panel; Kanvas AI opens the AI panel",
     railAi && tiles && stripScroll && moreOk && expanded && framed && actionsVisible && cmItems.join("|") === "Open|Rename…|Make a copy|Move to folder…|Move to trash" && !!cmBox && cmBox.x + cmBox.width <= 1440 &&
@@ -9181,6 +9201,298 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   );
   await D.c.close();
   await S.c.close();
+}
+
+// ================= Batch 35: universal upload & PDF import, open-in-new-tab from Home, post-login Back guard =================
+{
+  const TEAM_DIR = process.env.KANVAS_TEAM_DRIVE_LOCAL_DIR;
+  check("B35-0 harness: local team store + server-side fake Google (fake AI, SMTP sink, admin env)", !!TEAM_DIR && !!process.env.KANVAS_FAKE_SHARE_FIXTURES);
+  const U35 = { displayName: "Designer Five", emailAddress: "designer35@kahanievents.in" };
+  const TOK35 = `${FAKE_TOKEN}-d35`;
+  shareFx({ __userinfo_by_token__: { [TOK35]: { email: U35.emailAddress, email_verified: true, hd: "kahanievents.in", name: U35.displayName } } });
+  const sfx = Date.now().toString(36).slice(-5);
+  // Seed the local team store like Google Drive would hold it: 160 images in Uploads (2 / 3 dropped in Drive by hand,
+  // no uploader), an image subfolder, and a 3-page PDF with no uploader in a team folder.
+  const items35 = join(TEAM_DIR, "items");
+  const all35 = readdirSync(items35).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(readFileSync(join(items35, n), "utf8")));
+  const root35 = JSON.parse(readFileSync(join(TEAM_DIR, "root.json"), "utf8")).rootId;
+  const uploads35 = all35.find((i) => i.name === "Uploads" && i.parentId === root35);
+  const id35 = () => `b35${sfx}${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`.slice(0, 24).padEnd(24, "x");
+  let t35 = Date.now() - 86_400_000;
+  const put35 = (meta, bin) => {
+    const now = new Date((t35 += 1000)).toISOString();
+    const it = { id: id35(), size: bin ? bin.length : 0, createdTime: now, modifiedTime: now, creatorEmail: null, creatorName: null, ...meta };
+    writeFileSync(join(items35, `${it.id}.json`), JSON.stringify(it));
+    if (bin) writeFileSync(join(items35, `${it.id}.bin`), bin);
+    return it;
+  };
+  const pdf35 = (pages) => {
+    const objs = [];
+    const kids = [];
+    objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    let n = 4;
+    for (let q = 0; q < pages; q++) {
+      const content = `0.${q + 3} 0.2 0.5 rg 60 60 720 420 re f BT /F1 48 Tf 1 1 1 rg 120 300 Td (Sangeet page ${q + 1}) Tj ET`;
+      objs[n] = `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
+      objs[n + 1] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R >> >> /Contents ${n} 0 R >>`;
+      kids.push(`${n + 1} 0 R`);
+      n += 2;
+    }
+    objs[2] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pages} >>`;
+    let out = "%PDF-1.4\n";
+    const offs = [];
+    for (let i = 1; i < objs.length; i++) {
+      offs[i] = out.length;
+      out += `${i} 0 obj\n${objs[i]}\nendobj\n`;
+    }
+    const x = out.length;
+    out += `xref\n0 ${objs.length}\n0000000000 65535 f \n` + offs.slice(1).map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+    return Buffer.from(`${out}trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`, "latin1");
+  };
+  const PNG35 = makePng(8, 8, [120, 60, 200]);
+  for (let i = 0; i < 160; i++) put35({ name: `archive-${sfx}-${String(i).padStart(3, "0")}.png`, kind: "upload", mimeType: "image/png", parentId: uploads35.id, ...(i % 3 ? {} : { creatorEmail: U35.emailAddress, creatorName: U35.displayName }) }, PNG35);
+  const haldi35 = put35({ name: `Haldi ${sfx}`, kind: "folder", mimeType: "application/vnd.google-apps.folder", parentId: uploads35.id });
+  for (let i = 0; i < 3; i++) put35({ name: `haldi-${i}.png`, kind: "upload", mimeType: "image/png", parentId: haldi35.id }, PNG35);
+  const backup35 = put35({ name: `Canva Backup ${sfx}`, kind: "folder", mimeType: "application/vnd.google-apps.folder", parentId: root35 });
+  const PDF35 = pdf35(3);
+  const deck35 = put35({ name: "Sangeet Night.pdf", kind: "pdf", mimeType: "application/pdf", parentId: backup35.id }, PDF35);
+
+  const err35 = [];
+  const out35 = [];
+  const ctx35 = async (viewport = { width: 1440, height: 900 }, { redirect = false } = {}) => {
+    const drive = createFakeDrive({ user: U35, tokens: [TOK35] });
+    const c = await browser.newContext({ viewport, teamTab: true });
+    await c.route((u) => u.hostname !== "127.0.0.1" && u.hostname !== "localhost", (route) => {
+      const url = route.request().url();
+      if (!/accounts\.google\.com\/gsi\/client|googleapis\.com|accounts\.google\.com\/o\/oauth2/.test(url)) out35.push(url.slice(0, 120));
+      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" });
+    });
+    await c.route((u) => u.pathname.startsWith("/api/stock/"), (route) => route.fulfill({ status: 200, contentType: "application/json", body: '{"total":0,"totalHits":0,"hits":[]}' }));
+    await routeFakeGoogle(c, () => drive);
+    if (redirect) await routeFakeOAuthRedirect(c, { token: TOK35 });
+    await configureFakeGoogle(c);
+    await c.addInitScript(([tk, blocked]) => {
+      window.__FAKE_GIS__ = Object.assign(window.__FAKE_GIS__ || { revoked: [], requests: 0 }, { token: tk, popupBlocked: blocked });
+      window.__csp35 = [];
+      window.__unh35 = [];
+      document.addEventListener("securitypolicyviolation", (e) => window.__csp35.push(`${e.violatedDirective} ${e.blockedURI}`));
+      window.addEventListener("unhandledrejection", (e) => window.__unh35.push(String(e.reason).slice(0, 160)));
+    }, [TOK35, redirect]);
+    c.on("page", (pg) => {
+      pg.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && err35.push(m.text().slice(0, 200)));
+      pg.on("pageerror", (e) => !/about:blank/.test(pg.url()) && err35.push(String(e).slice(0, 200)));
+    });
+    return { c, p: await c.newPage() };
+  };
+  const w35 = async (fn, ms = 15000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn().catch(() => false)) return true;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  };
+  const ov35 = (pg) => pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const pages35 = (pg) => pg.locator('ol[aria-label="Pages"]').first().locator(":scope > li").count();
+  const health35 = (pg) => pg.evaluate(() => ({ csp: window.__csp35 ?? [], unh: window.__unh35 ?? [] }));
+  const newTab35 = async (c, click) => {
+    const [tab] = await Promise.all([c.waitForEvent("page", { timeout: 15000 }), click()]);
+    await tab.waitForURL((u) => u.href.startsWith(BASE), { timeout: 15000 });
+    await tab.waitForLoadState("domcontentloaded");
+    return tab;
+  };
+
+  // B35-1. File › Upload files: a PDF's pages as slides (range picker, ≤ 30), an image, a disguised file refused.
+  {
+    const { c, p } = await ctx35();
+    await p.goto(`${BASE}/?view=editor`);
+    await signInThroughLogin(p);
+    await p.locator('ol[aria-label="Pages"]').first().waitFor({ timeout: 20000 });
+    const before = await pages35(p);
+    const openModal = async () => {
+      await p.getByRole("menuitem", { name: "File", exact: true }).click();
+      await p.getByRole("menuitem", { name: "Upload files" }).click();
+    };
+    await openModal();
+    const dlg = p.getByRole("dialog", { name: "Upload & Import" });
+    await dlg.waitFor({ timeout: 10000 });
+    const worker = [];
+    p.on("request", (r) => /pdfjs|pdf\.worker/.test(r.url()) && worker.push(r.url().replace(BASE, "")));
+    await dlg.getByLabel("Choose files to upload or import").setInputFiles({ name: "Sangeet Night.pdf", mimeType: "application/pdf", buffer: PDF35 });
+    const thumbs = await w35(async () => (await dlg.locator("[data-pdf-thumbs] img").count()) >= 3, 20000);
+    const range0 = await dlg.getByLabel("Pages to import").inputValue();
+    await dlg.getByLabel("Pages to import").fill("1-31");
+    const no31 = await w35(async () => dlg.locator("[data-upload-run]").isDisabled(), 3000);
+    await dlg.getByLabel("Pages to import").fill("2-3");
+    await dlg.locator('input[name="upload-dest"][value="current"]').check();
+    await dlg.locator("[data-upload-run]").click();
+    const closed = await w35(async () => (await dlg.count()) === 0, 30000);
+    const after = await pages35(p);
+    await openModal();
+    await dlg.waitFor();
+    await dlg.getByLabel("Choose files to upload or import").setInputFiles([
+      { name: "haldi.png", mimeType: "image/png", buffer: PNG35 },
+      { name: "evil.png", mimeType: "image/png", buffer: Buffer.from("<html><script>alert(1)</script></html>") },
+    ]);
+    const refused = await w35(async () => /evil\.png/.test(await dlg.locator("[data-upload-rejected]").innerText()), 5000);
+    await p.setViewportSize({ width: 375, height: 812 });
+    const fits = await w35(async () => (await ov35(p)) <= 0 && (await dlg.boundingBox()).width <= 375, 3000);
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await dlg.locator('input[name="upload-dest"][value="new"]').check();
+    await dlg.locator("[data-upload-run]").click();
+    await w35(async () => (await dlg.count()) === 0, 20000);
+    const fresh = await pages35(p);
+    const h = await health35(p);
+    check(
+      "B35-1 File › Upload files: PDF thumbnails, default range 1–3, 31 pages refused, pages 2–3 become 2 slides in the current design, pdf.js only from /pdfjs/, PNG into a new design, disguised .png refused, fits 375 px",
+      thumbs && range0 === "1–3" && no31 && closed && after === before + 2 && worker.length > 0 && worker.every((u) => u.startsWith("/pdfjs/")) && refused && fits && fresh === 1 && h.csp.length === 0 && h.unh.length === 0,
+      JSON.stringify({ thumbs, range0, no31, closed, before, after, worker: worker.slice(0, 3), refused, fits, fresh, h }),
+    );
+    await c.close();
+  }
+
+  // B35-2. Kahani Team at scale: 160+ uploads with Load more, a Drive subfolder, a PDF row (Kahani Drive, no delete for a
+  // teammate) whose Import opens a noopener tab on /?importTeamPdf=, scrubbed; the PDF stream is private / no-store.
+  {
+    const { c, p } = await ctx35();
+    await p.goto(`${BASE}/?view=editor`);
+    await signInThroughLogin(p);
+    await p.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name: "Uploads", exact: true }).click();
+    await w35(async () => (await p.locator("[data-team-upload-count]").count()) > 0, 15000);
+    const uploadBtn = await p.locator("[data-uploads-upload]").isVisible();
+    const n1 = await p.locator("[data-team-upload]").count();
+    const more = p.locator("[data-load-more]").first();
+    const hasMore = await more.isVisible().catch(() => false);
+    if (hasMore) await more.click();
+    const grew = await w35(async () => (await p.locator("[data-team-upload]").count()) > n1, 10000);
+    const sub = p.getByRole("button", { name: `Open team upload folder Haldi ${sfx}` });
+    const subOk = (await sub.count()) === 1;
+    if (subOk) await sub.click();
+    const inSub = await w35(async () => (await p.locator("[data-team-upload]").count()) === 3, 8000);
+    await p.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name: "Projects", exact: true }).click();
+    await p.getByRole("tab", { name: /Kahani Team/ }).click();
+    await p.getByRole("button", { name: `Open team folder Canva Backup ${sfx}` }).first().click();
+    const row = p.locator(`[data-team-pdf="${deck35.id}"], [data-team-pdf]`).first();
+    await row.waitFor({ timeout: 10000 });
+    const rowText = await row.innerText();
+    const noDelete = (await row.getByRole("button", { name: /Delete/ }).count()) === 0;
+    const tab = await newTab35(c, () => row.locator("[data-team-pdf-import]").click());
+    const opener = await tab.evaluate(() => window.opener === null);
+    await signInThroughLogin(tab).catch(() => undefined);
+    const tdlg = tab.getByRole("dialog", { name: "Upload & Import" });
+    const picker = await w35(async () => (await tdlg.locator("[data-pdf-thumbs] img").count()) >= 3, 25000);
+    const scrubbed = !/importTeamPdf/.test(tab.url());
+    check(
+      "B35-2 Kahani Team: 160+ uploads paged with Load more, Drive subfolder (3 images), PDF row 'Kahani Drive' with no Delete for a teammate, Import opens a noopener tab that scrubs ?importTeamPdf and shows the page picker",
+      uploadBtn && hasMore && grew && subOk && inSub && /Kahani Drive/.test(rowText) && /PDF/.test(rowText) && noDelete && opener && picker && scrubbed,
+      JSON.stringify({ uploadBtn, n1, hasMore, grew, subOk, inSub, rowText: rowText.slice(0, 80), noDelete, opener, picker, url: tab.url().replace(BASE, "") }),
+    );
+    await c.close();
+  }
+
+  // B35-3. Home: launches open a new noopener tab; Home stays; rail tabs stay; a blocked pop-up falls back to this tab.
+  {
+    const { c, p } = await ctx35();
+    await p.goto(`${BASE}/`);
+    await signInThroughLogin(p);
+    await p.locator("[data-quick-create]").first().waitFor({ timeout: 20000 });
+    const home = p.url();
+    const tab = await newTab35(c, () => p.locator('[data-quick-create="presentation"]').first().click());
+    const opener = await tab.evaluate(() => window.opener === null);
+    await signInThroughLogin(tab).catch(() => undefined);
+    const editor = await w35(async () => (await tab.locator('ol[aria-label="Pages"]').count()) > 0 && !/new=/.test(tab.url()), 20000);
+    const ai = await newTab35(c, () => p.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: "Kanvas AI" }).click());
+    const aiOpener = await ai.evaluate(() => window.opener === null);
+    await signInThroughLogin(ai).catch(() => undefined);
+    const aiPanel = await w35(async () => (await ai.getByRole("tablist", { name: "Side Panel" }).getByRole("tab", { name: "AI", exact: true }).getAttribute("aria-selected")) === "true", 20000);
+    // The one-shot ?panel=ai is scrubbed once it has run (a reload never re-runs it).
+    const aiOk = aiOpener && (await w35(async () => !/[?&]panel=/.test(ai.url()), 5000));
+    await ai.close();
+    await tab.close();
+    const stayed = p.url() === home;
+    const n = c.pages().length;
+    await p.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: "Projects" }).click();
+    const railSame = await w35(async () => (await p.locator("[data-home]").count()) === 0 && c.pages().length === n, 8000);
+    await p.goto(`${BASE}/`);
+    await p.locator("[data-quick-create]").first().waitFor({ timeout: 20000 });
+    await sameTabLaunch(p);
+    await p.locator('[data-quick-create="presentation"]').first().click();
+    const fallback = await w35(async () => (await p.locator('ol[aria-label="Pages"]').count()) > 0 && c.pages().length === n, 15000);
+    check(
+      "B35-3 Home: a squircle opens the editor in a new noopener tab (/?new= scrubbed), Kanvas AI opens the AI panel in a new tab, Home stays, rail tabs stay in-tab, a blocked pop-up falls back to this tab",
+      opener && editor && aiOk && aiPanel && stayed && railSame && fallback,
+      JSON.stringify({ opener, editor, aiOk, aiUrl: ai.url().replace(BASE, ""), aiPanel, stayed, railSame, fallback }),
+    );
+    await c.close();
+  }
+
+  // B35-4. Back after signing in never returns to /login (popup) or accounts.google.com (same-tab redirect).
+  {
+    const A = await ctx35();
+    await A.p.goto(`${BASE}/?view=editor`);
+    await signInThroughLogin(A.p);
+    await A.p.locator('ol[aria-label="Pages"]').first().waitFor({ timeout: 20000 });
+    await A.p.goBack().catch(() => undefined);
+    await A.p.waitForTimeout(1500);
+    const urlA = A.p.url();
+    const formA = await A.p.getByRole("button", { name: "Sign in with Google" }).count();
+    await A.p.goto(`${BASE}/login?next=%2F%3Fview%3Deditor`);
+    const bounced = await w35(async () => new URL(A.p.url()).pathname === "/", 15000);
+    await A.p.goto(`${BASE}/login?next=%2F%2Fevil.example`);
+    const safe = await w35(async () => new URL(A.p.url()).host === new URL(BASE).host && new URL(A.p.url()).pathname === "/", 15000);
+    await A.p.goto(`${BASE}/login?switch=1`);
+    const switchForm = await w35(async () => (await A.p.getByRole("button", { name: "Sign in with Google" }).count()) === 1, 15000);
+    const cc = (await A.p.request.get(`${BASE}/login`)).headers()["cache-control"];
+    await A.c.close();
+    const R = await ctx35({ width: 1440, height: 900 }, { redirect: true });
+    await R.p.goto(`${BASE}/?view=editor`);
+    await R.p.waitForURL((u) => u.pathname === "/login", { timeout: 20000 });
+    const btn = R.p.getByRole("button", { name: "Sign in with Google" });
+    await w35(async () => !(await btn.isDisabled()), 15000);
+    await btn.click();
+    await R.p.getByRole("button", { name: /Sign in in this tab/ }).first().click({ timeout: 3000 }).catch(() => undefined);
+    const landed = await w35(async () => new URL(R.p.url()).pathname === "/" && (await R.p.locator('ol[aria-label="Pages"], [data-home]').count()) > 0, 25000);
+    await R.p.goBack().catch(() => undefined);
+    await R.p.waitForTimeout(2000);
+    const urlB = R.p.url();
+    const formB = await R.p.getByRole("button", { name: "Sign in with Google" }).count();
+    await R.p.goto(`${BASE}/?view=editor`);
+    await R.p.locator('ol[aria-label="Pages"]').first().waitFor({ timeout: 20000 }).catch(() => undefined);
+    await R.p.getByRole("menuitem", { name: /^Google account:/ }).first().click();
+    await R.p.getByRole("dialog", { name: "Google account" }).getByRole("button", { name: "Sign out" }).click();
+    if (await w35(async () => (await R.p.getByRole("dialog", { name: "Sign out of Kanvas?" }).count()) > 0, 4000)) await confirmSignOut(R.p);
+    const signedOut = await w35(async () => /\/login/.test(R.p.url()) && (await R.p.getByRole("button", { name: "Sign in with Google" }).count()) === 1, 15000);
+    check(
+      "B35-4 Back after sign-in: popup path never lands on /login, redirect path never on accounts.google.com; /login while signed in bounces with no form, //evil next → /, ?switch=1 and Sign out keep the form, /login no-store",
+      !/\/login/.test(new URL(urlA).pathname) && formA === 0 && bounced && safe && switchForm && landed && !/accounts\.google/.test(urlB) && formB === 0 && signedOut && /no-store/.test(cc ?? ""),
+      JSON.stringify({ urlA: urlA.replace(BASE, ""), formA, bounced, safe, switchForm, landed, urlB: urlB.replace(BASE, ""), formB, signedOut, cc }),
+    );
+    await R.c.close();
+  }
+
+  // B35-5. Layout, console, CSP, outbound.
+  {
+    const { c, p } = await ctx35({ width: 375, height: 812 });
+    await p.goto(`${BASE}/`);
+    await signInThroughLogin(p);
+    await p.locator("[data-quick-create]").first().waitFor({ timeout: 20000 });
+    const home375 = await ov35(p);
+    await p.goto(`${BASE}/login?switch=1`);
+    await p.waitForTimeout(800);
+    const login375 = await ov35(p);
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.goto(`${BASE}/`);
+    await p.locator("[data-quick-create]").first().waitFor({ timeout: 20000 });
+    const home1440 = await ov35(p);
+    const h = await health35(p);
+    check(
+      "B35-5 0 px overflow (Home + /login at 375×812 and 1440×900), 0 console errors, 0 CSP violations, 0 unhandled rejections, 0 requests leaving 127.0.0.1",
+      home375 <= 0 && login375 <= 0 && home1440 <= 0 && err35.length === 0 && h.csp.length === 0 && h.unh.length === 0 && out35.length === 0,
+      JSON.stringify({ home375, login375, home1440, err: err35.slice(0, 3), h, out: out35.slice(0, 3) }),
+    );
+    await c.close();
+  }
 }
 
 {
