@@ -10,6 +10,7 @@
  * - status answers `{ isAdmin }` for any verified teammate: never the admin list, never anything else.
  * - logs answers 403 ADMIN_ONLY to every non-admin; admins get `{ storageMode, health, stats, people, events }`
  *   (health = booleans and the storage mode name only), or `?format=csv` as a formula-injection-safe attachment.
+ *   Batch 37: always read fresh from storage, with `storageHealth` (mode, counts, times and a bare error code only).
  * Every answer: `Cache-Control: private, no-store`, `nosniff`; no token, key, folder id or upstream text.
  */
 import { RateLimiter, clientKey } from "../security";
@@ -84,9 +85,9 @@ export async function handleAdminLogs(request: Request, deps: AdminDeps = {}): P
       return {
         status: 200,
         body: formatAuditCsv(r.allMatching),
-        headers: { ...HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="kanvas-activity-logs.csv"' },
+        headers: { ...HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="kanvas-activity-logs.csv"', "x-kanvas-audit-storage": r.storageHealth.mode },
       };
-    return reply(200, { ok: true, storageMode: auditStorageMode(env), health: adminHealth(env), range: r.range, total: r.total, stats: r.stats, people: r.people, events: r.events });
+    return reply(200, { ok: true, storageMode: auditStorageMode(env), storageHealth: r.storageHealth, health: adminHealth(env), range: r.range, total: r.total, stats: r.stats, people: r.people, events: r.events });
   } catch {
     return fail(500, "INTERNAL");
   }

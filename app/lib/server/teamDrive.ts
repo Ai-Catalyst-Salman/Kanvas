@@ -26,7 +26,7 @@
  * Errors leave as bare codes only: no Drive message, token, JWT, key or stack ever reaches a response.
  */
 import { createHash, createPrivateKey, createSign, randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DocumentSchema } from "../schema";
 import { InFlightLimiter, RateLimiter, clientKey, driveQueryLiteral, sanitizeFilename, sniffImageMime } from "../security";
@@ -98,11 +98,13 @@ export class TeamDriveError extends Error {
   constructor(
     public readonly code: TeamCode,
     public readonly status: number,
+    /** Batch 37: Google's bare HTTP status (retry decisions and the audit health code); never part of a response. */
+    public readonly upstream?: number,
   ) {
     super(code);
   }
 }
-const err = (code: TeamCode, status: number) => new TeamDriveError(code, status);
+const err = (code: TeamCode, status: number, upstream?: number) => new TeamDriveError(code, status, upstream);
 
 export type TeamKind = "folder" | "upload" | "design" | "pdf" | "system";
 
@@ -137,6 +139,11 @@ export interface TeamDriveDriver {
   get(id: string): Promise<TeamItem | null>;
   list(parentId: string): Promise<TeamItem[]>;
   findChildFolder(parentId: string, name: string): Promise<TeamItem | null>;
+  /**
+   * Batch 37: every direct child with exactly this name, oldest first, in ONE query (never the whole folder: paging
+   * a `Kanvas` root with hundreds of files outlasted the audit log's time budget on every cold start).
+   */
+  findChildren?(parentId: string, name: string): Promise<TeamItem[]>;
   createFolder(parentId: string, name: string, props: ItemProps): Promise<TeamItem>;
   createFile(parentId: string, name: string, mimeType: string, bytes: Uint8Array, props: ItemProps): Promise<TeamItem>;
   updateFile(id: string, name: string, bytes: Uint8Array): Promise<TeamItem>;
@@ -307,6 +314,8 @@ export function teamDriveMode(env: Env = process.env): TeamDriveMode {
 /** Something that hands out a Drive access token (cached). */
 export interface AccessTokenSource {
   get(): Promise<string>;
+  /** Batch 37: forget a cached token Google just refused (401), so the next get() exchanges a new one. */
+  invalidate?(token: string): void;
 }
 
 /**
@@ -324,6 +333,9 @@ export class OAuthRefreshTokens implements AccessTokenSource {
     private readonly fetchFn: FetchLike,
     private readonly now: () => number = Date.now,
   ) {}
+  invalidate(token: string) {
+    if (this.cached?.token === token) this.cached = null;
+  }
   async get(): Promise<string> {
     if (this.cached && this.cached.exp - 5 * 60_000 > this.now()) return this.cached.token;
     if (this.failedUntil > this.now()) throw err("OAUTH_REFRESH_FAILED", 503);
@@ -369,6 +381,9 @@ export class ServiceAccountTokens implements AccessTokenSource {
     private readonly fetchFn: FetchLike,
     private readonly now: () => number = Date.now,
   ) {}
+  invalidate(token: string) {
+    if (this.cached?.token === token) this.cached = null;
+  }
   async get(): Promise<string> {
     if (this.cached && this.cached.exp - 5 * 60_000 > this.now()) return this.cached.token;
     this.pending ??= this.exchange().finally(() => (this.pending = null));
@@ -471,6 +486,7 @@ function appProps(p: ItemProps): Record<string, string> {
 export const childrenQuery = (parentId: string) => `${driveQueryLiteral(parentId)} in parents and trashed = false`;
 /** Batch 35: children of one folder limited to these MIME types (each an escaped literal). */
 export const childrenOfTypesQuery = (parentId: string, mimes: readonly string[]) => (mimes.length ? `${childrenQuery(parentId)} and (${mimes.map((m) => `mimeType = ${driveQueryLiteral(m)}`).join(" or ")})` : childrenQuery(parentId));
+export const childrenByNameQuery = (parentId: string, name: string) => `${childrenQuery(parentId)} and name = ${driveQueryLiteral(name)}`;
 export const childFolderQuery = (parentId: string, name: string) => `${childrenQuery(parentId)} and name = ${driveQueryLiteral(name)} and mimeType = ${driveQueryLiteral(FOLDER_MIME)}`;
 
 // ---------------------------------------------------------------- Batch 34: name search
@@ -543,7 +559,7 @@ export class GoogleTeamDriver implements TeamDriveDriver {
   async rootId() {
     return this.cfg.rootId;
   }
-  private async call(url: string, init: RequestInit = {}): Promise<Response> {
+  private async call(url: string, init: RequestInit = {}, retried = false): Promise<Response> {
     const token = await this.tokens.get();
     let res: Response;
     try {
@@ -551,17 +567,23 @@ export class GoogleTeamDriver implements TeamDriveDriver {
     } catch {
       throw err("STORAGE_ERROR", 502);
     }
+    if (res.status === 401 && !retried && this.tokens.invalidate) {
+      // Batch 37: a token revoked before its expiry: one fresh exchange, one retry.
+      await res.body?.cancel().catch(() => undefined);
+      this.tokens.invalidate(token);
+      return this.call(url, init, true);
+    }
     return res;
   }
   private async json(url: string, init?: RequestInit): Promise<DriveFileJson & { files?: DriveFileJson[]; nextPageToken?: unknown }> {
     const res = await this.call(url, init);
     if (res.status === 404) {
       await res.body?.cancel().catch(() => undefined);
-      throw err("NOT_FOUND", 404);
+      throw err("NOT_FOUND", 404, 404);
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      throw err("STORAGE_ERROR", 502);
+      throw err("STORAGE_ERROR", 502, res.status);
     }
     const bytes = await readBody(res, 4 * 1024 * 1024);
     try {
@@ -614,6 +636,9 @@ export class GoogleTeamDriver implements TeamDriveDriver {
   async findChildFolder(parentId: string, name: string) {
     return oldest(await this.query(childFolderQuery(parentId, name), 20));
   }
+  async findChildren(parentId: string, name: string) {
+    return this.query(childrenByNameQuery(parentId, name), 200, { orderBy: "createdTime" });
+  }
   /** Batch 34: one escaped `name contains` query across the drives the token sees (contained by the service). */
   searchName(term: string, cap: number) {
     return this.query(teamSearchQuery(term), cap, { corpora: "allDrives" });
@@ -654,10 +679,10 @@ export class GoogleTeamDriver implements TeamDriveDriver {
   }
   async read(id: string, max: number) {
     const res = await this.call(`${DRIVE_FILES_URL}/${encodeURIComponent(id)}?${new URLSearchParams({ alt: "media", supportsAllDrives: "true" })}`);
-    if (res.status === 404) throw err("NOT_FOUND", 404);
+    if (res.status === 404) throw err("NOT_FOUND", 404, 404);
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      throw err("STORAGE_ERROR", 502);
+      throw err("STORAGE_ERROR", 502, res.status);
     }
     return { bytes: await readBody(res, max), mimeType: (res.headers.get("content-type") ?? "").split(";")[0].trim() };
   }
@@ -672,6 +697,26 @@ export class GoogleTeamDriver implements TeamDriveDriver {
 }
 
 // ---------------------------------------------------------------- local directory driver (tests / local runs)
+
+/**
+ * Batch 37: write a temp file, then rename it over the target, so a concurrent reader (or a killed process) never
+ * sees half a file. Windows refuses the rename for an instant while someone reads the target: retried briefly.
+ */
+async function atomicWrite(path: string, data: Uint8Array | string) {
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, data);
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(tmp, path);
+    } catch (e) {
+      if (i >= 40 || !["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) {
+        await unlink(tmp).catch(() => undefined);
+        throw e;
+      }
+      await new Promise((r) => setTimeout(r, 5 + i));
+    }
+  }
+}
 
 interface LocalMeta extends TeamItem {
   parentId: string | null;
@@ -735,18 +780,18 @@ export class LocalTeamDriver implements TeamDriveDriver {
     await this.rootId();
     const names = (await readdir(join(this.dir, "items"))).filter((n) => n.endsWith(".json"));
     const out: TeamItem[] = [];
-    for (const n of names) {
-      try {
-        const m = JSON.parse(await readFile(join(this.dir, "items", n), "utf8")) as LocalMeta;
-        if (m.parentId === parentId) out.push(m);
-      } catch {
-        /* skip a half-written entry */
-      }
+    // Batch 37: 32 files at a time (the audit log lists on every read; one by one took seconds on a 200-item store).
+    for (let i = 0; i < names.length; i += 32) {
+      const metas = await Promise.all(names.slice(i, i + 32).map((n) => readFile(join(this.dir, "items", n), "utf8").then((t) => JSON.parse(t) as LocalMeta).catch(() => null))); // null: a half-written entry
+      for (const m of metas) if (m?.parentId === parentId) out.push(m);
     }
     return out;
   }
   async findChildFolder(parentId: string, name: string) {
     return oldest((await this.list(parentId)).filter((i) => i.mimeType === FOLDER_MIME && i.name === name));
+  }
+  async findChildren(parentId: string, name: string) {
+    return (await this.list(parentId)).filter((i) => i.name === name).sort((a, b) => a.createdTime.localeCompare(b.createdTime) || a.id.localeCompare(b.id));
   }
   /** Batch 35: the same order as Drive (folders, then newest, then id); the cursor is `L<offset>`. */
   async listPage(parentId: string, o: { pageToken: string | null; pageSize: number; mimes?: readonly string[] }) {
@@ -776,8 +821,8 @@ export class LocalTeamDriver implements TeamDriveDriver {
     return out;
   }
   private async write(meta: LocalMeta, bytes?: Uint8Array) {
-    if (bytes) await writeFile(this.path(meta.id, "bin"), bytes);
-    await writeFile(this.path(meta.id, "json"), JSON.stringify(meta));
+    if (bytes) await atomicWrite(this.path(meta.id, "bin"), bytes);
+    await atomicWrite(this.path(meta.id, "json"), JSON.stringify(meta));
     return meta;
   }
   private newMeta(parentId: string, name: string, mimeType: string, size: number, p: ItemProps): LocalMeta {
@@ -817,8 +862,10 @@ export class LocalTeamDriver implements TeamDriveDriver {
 /** Batch 33: the internal system folder / audit file inside the `Kanvas` root (admin-only data). */
 export const SYSTEM_FOLDER_NAME = "_kanvas_system";
 export const AUDIT_FILE_NAME = "_kanvas_audit_log.json";
+/** Batch 37: `_kanvas_audit_log.json`, its journal parts and its monthly archives. */
+export const isAuditFileName = (name: string) => /^_kanvas_audit_log.*\.json$/i.test(name);
 /** Internal items: never listed, read, streamed, overwritten or deleted through /api/team-drive/**. */
-export const isSystemItem = (i: Pick<TeamItem, "kind" | "name">) => i.kind === "system" || i.name === SYSTEM_FOLDER_NAME || i.name === AUDIT_FILE_NAME;
+export const isSystemItem = (i: Pick<TeamItem, "kind" | "name">) => i.kind === "system" || i.name === SYSTEM_FOLDER_NAME || isAuditFileName(i.name);
 
 export interface Caller {
   email: string;

@@ -56,6 +56,7 @@ interface Person {
 
 interface LogsAnswer {
   storageMode: "drive" | "local" | "memory";
+  storageHealth: { mode: "drive" | "local" | "degraded"; totalStored: number | null; lastPersistedAt: string | null; duplicateFilesMerged: number; lastErrorCode: string | null };
   health: { teamDriveDriver: "oauth" | "service-account" | "local" | "none"; gemini: boolean; cloudflare: boolean; modal: boolean; ocrSpace: boolean };
   total: number;
   stats: { activeUsersToday: number; actionsToday: number; uploadsTotal: number; foldersAndDesignsTotal: number; aiRunsTotal: number; deletesTotal: number };
@@ -212,7 +213,7 @@ export default function AdminDashboard() {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      setCsvNote("CSV downloaded.");
+      setCsvNote(r.headers.get("x-kanvas-audit-storage") === "degraded" && data?.storageMode !== "memory" ? "CSV downloaded, but the saved log couldn't be fully read or written: it may be incomplete." : "CSV downloaded.");
     } catch {
       setCsvNote("The CSV couldn't be downloaded. Try again.");
     }
@@ -241,9 +242,21 @@ export default function AdminDashboard() {
 
   const data = load.state === "ok" ? load.data : null;
   const h = data?.health;
-  const health: { label: string; value: string; good: boolean }[] = h
+  const st = data?.storageHealth;
+  const health: { label: string; value: string; good: boolean; title?: string }[] = h
     ? [
         { label: "Universal Drive", value: DRIVE_WORD[h.teamDriveDriver], good: h.teamDriveDriver !== "none" },
+        // Batch 37: whether the log itself is being stored (a configured Drive can still be failing).
+        ...(st
+          ? [
+              {
+                label: "Audit Log",
+                value: st.mode === "degraded" ? `Degraded (${st.lastErrorCode ?? "UNKNOWN"})` : `${st.mode === "local" ? "Local" : "Drive"} Synced (${(st.totalStored ?? 0).toLocaleString("en-IN")} saved)`,
+                good: st.mode !== "degraded",
+                title: [st.lastPersistedAt && `Last saved ${friendlyTime(st.lastPersistedAt, now)} IST`, st.duplicateFilesMerged > 0 && `${st.duplicateFilesMerged} duplicate log file(s) merged`].filter(Boolean).join(" · ") || undefined,
+              },
+            ]
+          : []),
         { label: "Gemini AI", value: h.gemini ? "Connected" : "Not set up", good: h.gemini },
         { label: "Cloudflare AI", value: h.cloudflare ? "Connected" : "Not set up", good: h.cloudflare },
         { label: "Modal GPU", value: h.modal ? "Connected" : "Not set up", good: h.modal },
@@ -299,9 +312,15 @@ export default function AdminDashboard() {
           </p>
         )}
 
+        {data?.storageHealth?.mode === "degraded" && data.storageMode !== "memory" && (
+          <p role="alert" data-admin-degraded="" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+            {data.storageHealth.totalStored === null ? "The saved activity log couldn't be read just now, so this list is incomplete. Saved history is not affected." : "Some recent activity couldn't be saved yet. Kanvas keeps retrying."} Code: {data.storageHealth.lastErrorCode ?? "UNKNOWN"}
+          </p>
+        )}
+
         <section aria-label="System health" className="flex flex-wrap gap-2">
           {health.map((x) => (
-            <span key={x.label} data-health={x.label} className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-xs ring-1 ring-neutral-200">
+            <span key={x.label} data-health={x.label} data-good={x.good} title={x.title} className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-xs ring-1 ring-neutral-200">
               <span className={cx("h-2 w-2 rounded-full", x.good ? "bg-emerald-500" : "bg-amber-400")} aria-hidden />
               <span className="font-medium text-neutral-800">{x.label}</span>
               <span className="text-neutral-500">{x.value}</span>

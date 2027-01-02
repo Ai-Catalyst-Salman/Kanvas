@@ -3600,6 +3600,21 @@
             "build exit 0, 0 .map files under .next/static, / startup JS 185145 → 185157 bytes gzip",
             "scripts/smoke.mjs constants updated; Playwright smoke and drawer jitter not run (per brief); no commit"
         ]
+    },
+    "B37-AUDIT-LOG-DURABLE-PERSISTENCE-SECURITY": {
+        "title": "Batch 37: durable multi-instance Team Activity log (journal + merge, anti-wipe, archives), personal-Drive activity beacon, Audit Log health pill, admin hardening",
+        "completed": "2027-01-02",
+        "spec": "specs/parity/batch37-audit-persistence-security.md",
+        "verification": [
+            "root causes reproduced on unmodified HEAD: one failed read of the log = 15 stored events overwritten by 1; interleaved instances lose a teammate's event; a large Kanvas root outlasts the 8 s budget on every cold start, so /admin showed only its own RAM. Ruled out: fire-and-forget (after() was already used), the _kanvas_system 403 guard, a cached response",
+            "new: lib/server/activity.ts, lib/activity.ts, app/api/activity, app/api/admin/audit-logs (alias of /api/admin/logs), tests/batch37-audit-persistence-security.test.ts (24 tests). modified: lib/server/{auditLog,teamDrive,adminLogs,authSession,shareEmail}.ts, lib/drive/persist.ts, lib/pdfImport.ts, driveRuntime.ts, SharePopover / ContextMenu (export beacons), AdminDashboard. package.json, .env.local untouched; no runtime export",
+            "typecheck 0, lint 0 / 0, vitest 1325 / 1326 (57 files, 2 shards): the 1 is the known batch10 '3D catalogue items' timing race (42 / 42 alone); the 15 unhandled-rejection notices in batch8 / 22 / 24 are unchanged",
+            "mutations, each caught then restored (6 / 6): anti-wipe on read failure, fresh storage read, session-only actor, admin 403, CSV sanitizer, _kanvas_system 403 lock",
+            "build exit 0, 0 .map, 0 secrets in client chunks; / startup JS gzip 185157 -> 185157 bytes (raw +52)",
+            "live on 127.0.0.1:3101, final build: teammate session, server processes killed, new process, admin session: 21 / 21 in the admin run (both people, every teammate event, all ranges = API, CSV, 0 px overflow at 375 / 1440, 0 console / CSP errors, 0 unexpected outbound requests); drawer jitter 261 / 261 STABLE, CLS 0 (run on the build before the last local-driver change, client code identical)",
+            "smoke, trimmed runs: Batch 33 9 / 9, Batch 34 + 35 14 / 14; intentional smoke update: B33-1b expects 5 health pills (the new one must read Local Synced). Real Google Drive not exercised (mocked HTTP only)",
+            "servers stopped; D:\\rea-tmp's older files and team store not deleted (needs the user's approval); 0 mojibake; no commit"
+        ]
     }
   }
 }

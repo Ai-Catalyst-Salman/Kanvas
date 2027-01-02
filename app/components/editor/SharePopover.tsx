@@ -26,6 +26,7 @@ import { useEditor } from "@/store/editor";
 import { describePages } from "@/lib/exportFormats";
 import { writePreviewSnapshot } from "@/lib/viewSource";
 import type { ExportFormat, ExportProgress, PdfPreset } from "@/lib/export";
+import { reportActivity } from "@/lib/activity";
 import { DEFAULT_GIF, GIF_FPS, GIF_HOLD_MAX, GIF_HOLD_MIN, GIF_MAX_FRAMES, GIF_WIDTHS, planGif } from "@/lib/gifExport";
 import { creditLine } from "@/lib/stock";
 import type { MediaCredit } from "@/lib/schema";
@@ -715,16 +716,19 @@ export function DownloadView({ format, setFormat, onBack, onBusy }: { format: Ex
         },
         { onProgress: setProgress, signal: ctrl.signal },
       );
+      const title = useEditor.getState().doc.title;
       if (target === "drive") {
         const kind: DriveExportKind = /\.zip$/i.test(res.filename) ? "zip" : (format as DriveExportKind);
         setProgress({ done: 1, total: 1, label: `Saving to ${folder?.name ?? "Google Drive"}…` });
         const { file, folderId } = await saveExportToDrive({ filename: exportFilename(driveName || "design", kind), kind, content: res.blob, folder });
+        reportActivity("design_exported", title, { format });
         setDoneMsg(`Saved ${file.name} to ${folder?.name ?? "Google Drive"} (${formatBytes(res.blob.size)})`);
         setDriveLink(driveFileUrl(file.id));
         setFolderLink(driveFolderUrl(folderId));
         setPicking(false);
       } else {
         downloadBlob(res.filename, res.blob);
+        reportActivity("design_exported", title, { format });
         setDoneMsg(`Downloaded ${res.filename} (${formatBytes(res.blob.size)})`);
       }
     } catch (e) {

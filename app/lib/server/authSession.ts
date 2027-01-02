@@ -103,8 +103,8 @@ export function sealSession(s: PersistedSession, key: Buffer): string {
   return PREFIX + b64u(Buffer.concat([iv, c.getAuthTag(), ct]));
 }
 
-/** Open a sealed value; null for anything tampered, truncated, sealed with another key or malformed. */
-export function openSession(value: string | null | undefined, key: Buffer): PersistedSession | null {
+/** The decrypted fields of a sealed value (authenticated by the GCM tag), or null. */
+function unseal(value: string | null | undefined, key: Buffer): Record<string, unknown> | null {
   if (typeof value !== "string" || !value.startsWith(PREFIX) || value.length > 4096) return null;
   try {
     const raw = Buffer.from(value.slice(PREFIX.length), "base64url");
@@ -112,13 +112,26 @@ export function openSession(value: string | null | undefined, key: Buffer): Pers
     const d = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
     d.setAAD(AAD);
     d.setAuthTag(raw.subarray(12, 28));
-    const j = JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8")) as Record<string, unknown>;
-    const email = normalizeEmail(j.m);
-    if (typeof j.t !== "string" || !TOKEN_RE.test(j.t) || typeof j.e !== "number" || !Number.isFinite(j.e) || !email || !isAllowedWorkspaceEmail(email)) return null;
-    return { accessToken: j.t, expiresAt: j.e, email, name: typeof j.n === "string" ? j.n.slice(0, 200) : "", picture: safeAvatarUrl(j.p), scopes: typeof j.s === "string" ? j.s.slice(0, 2000) : "" };
+    return JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8")) as Record<string, unknown>;
   } catch {
     return null;
   }
+}
+
+/** Open a sealed value; null for anything tampered, truncated, sealed with another key or malformed. */
+export function openSession(value: string | null | undefined, key: Buffer): PersistedSession | null {
+  const j = unseal(value, key);
+  const email = normalizeEmail(j?.m);
+  if (!j || typeof j.t !== "string" || !TOKEN_RE.test(j.t) || typeof j.e !== "number" || !Number.isFinite(j.e) || !email || !isAllowedWorkspaceEmail(email)) return null;
+  return { accessToken: j.t, expiresAt: j.e, email, name: typeof j.n === "string" ? j.n.slice(0, 200) : "", picture: safeAvatarUrl(j.p), scopes: typeof j.s === "string" ? j.s.slice(0, 2000) : "" };
+}
+
+/** Batch 37: who a live session cookie belongs to. `foreign`: authentic, but not a @kahanievents.in account. */
+export function sessionIdentity(value: string | null | undefined, key: Buffer | null, now: number): { ok: true; email: string; name: string } | { ok: false; reason: "none" | "foreign" } {
+  const s = key ? openSession(value, key) : null;
+  if (s) return s.expiresAt > now ? { ok: true, email: s.email, name: s.name } : { ok: false, reason: "none" };
+  const email = key ? normalizeEmail(unseal(value, key)?.m) : null;
+  return { ok: false, reason: email && !isAllowedWorkspaceEmail(email) ? "foreign" : "none" };
 }
 
 /** The `kanvas_session` value from a Cookie header. */
@@ -180,7 +193,12 @@ export async function handleAuthSession(request: Request, deps: SessionDeps = {}
     const clear = { "set-cookie": clearedCookie(secure) };
     const key = sessionKey(env);
 
-    if (method === "DELETE") return reply(200, { cleared: true }, clear);
+    if (method === "DELETE") {
+      // Batch 37: a sign-out by a live session is activity too (identity from the sealed cookie only).
+      const who = sessionIdentity(readCookie(request.headers.get("cookie")), key, now);
+      if (who.ok) recordAuditEvent({ actorEmail: who.email, actorName: who.name, category: "auth", action: "logout", summary: "Signed out of Kanvas" });
+      return reply(200, { cleared: true }, clear);
+    }
 
     if (method === "GET") {
       const value = readCookie(request.headers.get("cookie"));
@@ -222,9 +240,9 @@ export async function handleAuthSession(request: Request, deps: SessionDeps = {}
     const expiresAt = Math.min(claimed, now + MAX_TOKEN_MS);
     const s: PersistedSession = { accessToken: token, expiresAt, email: id.email, name: typeof who.json.name === "string" ? who.json.name.slice(0, 200) : "", picture: safeAvatarUrl(who.json.picture), scopes };
     const sealed = sealSession(s, key);
-    if (sealed.length > MAX_COOKIE_VALUE) return reply(200, { persisted: false, mode: "too_large" });
     // Batch 33: admin activity log (identity only, never the token or cookie); an hourly token renewal isn't a new login.
     if (!recentlyLoggedIn(id.email)) recordAuditEvent({ actorEmail: id.email, actorName: s.name, category: "auth", action: "login", summary: "Signed in to Kanvas" });
+    if (sealed.length > MAX_COOKIE_VALUE) return reply(200, { persisted: false, mode: "too_large" }); // Batch 37: after the log line, the sign-in did happen
 
     return reply(200, { persisted: true, email: id.email, expiresAt }, { "set-cookie": sessionCookie(sealed, (expiresAt - now) / 1000, secure) });
   } catch {

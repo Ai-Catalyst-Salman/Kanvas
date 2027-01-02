@@ -8781,7 +8781,7 @@ check("Q6 Image Edit + Download quality controls: zero layout shift (no box move
   const aiRow = summaries.find((s) => /^Used Grab Text|^Grab Text/.test(s));
   check(
     "B33-1b admin: status {isAdmin:true}, Admin link on Home → /admin; summary cards + health pills; the designer's upload, 'Udaipur Gala' folder and Grab Text run are in the plain-English feed; chip count = API count",
-    sStatus?.json?.isAdmin === true && railShown && apiAll.status === 200 && apiAll.cc === "private, no-store" && wantSummaries.every((w) => summaries.includes(w)) && !!aiRow && chipCount === apiDesigner && chipCount >= 3 && cards.length === 4 && /Active teammates today/.test(cards[0]) && health.length === 4 && /Universal Drive\s*Local test store/.test(health[0]) && !/AIza|Bearer|fake-access-token|kanvasroot|SECRET/i.test(apiAll.text),
+    sStatus?.json?.isAdmin === true && railShown && apiAll.status === 200 && apiAll.cc === "private, no-store" && wantSummaries.every((w) => summaries.includes(w)) && !!aiRow && chipCount === apiDesigner && chipCount >= 3 && cards.length === 4 && /Active teammates today/.test(cards[0]) && health.length === 5 && /^Audit Log\s+Local Synced \(\d[\d,]* saved\)$/.test(health[1]) && /Universal Drive\s*Local test store/.test(health[0]) && !/AIza|Bearer|fake-access-token|kanvasroot|SECRET/i.test(apiAll.text),
     JSON.stringify({ sStatus, railShown, top: summaries.slice(0, 6), aiRow, chipCount, apiDesigner, cards, health, ai: aiRes.status }),
   );
 

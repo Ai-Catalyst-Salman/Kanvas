@@ -9,6 +9,7 @@ import { CLIPBOARD_TEXT_PREFIX } from "@/lib/io";
 import { renderElementToCanvas, renderSelectionToCanvas } from "@/lib/render";
 import { exportFilename } from "@/lib/security";
 import { downloadBlob } from "@/lib/export";
+import { reportActivity } from "@/lib/activity";
 import { applyPaletteToPage, backgroundImageOf, contextMenuModel, extractPalette, imageAsBackground, imageSource, normalizeLink, pageContextMenuModel, placeMenu, type CtxActionId, type PageCtxActionId } from "@/lib/contextMenu";
 import { openCommentComposer } from "./ProButtons";
 import { cx } from "./ui";
@@ -143,6 +144,7 @@ export async function runContextAction(id: CtxActionId, openDialog: (d: DialogKi
         const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
         if (!blob) throw new Error("encode");
         downloadBlob(exportFilename(one ? one.name || one.type : "selection", "png"), blob);
+        reportActivity("design_exported", useEditor.getState().doc.title, { format: "png" });
         showToast("Downloading selection");
       } catch {
         showToast("Couldn't download this element");

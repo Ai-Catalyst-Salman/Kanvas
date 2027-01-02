@@ -9,6 +9,8 @@
  * hundred MB deck never sits in memory as bitmaps.
  */
 import { pdfRenderScale, pdfSlideSize } from "./uploadImport";
+import { useEditor } from "@/store/editor";
+import { reportActivity } from "./activity";
 
 export const PDFJS_BASE = "/pdfjs/";
 export const PDF_JPEG_QUALITY = 0.86;
@@ -73,6 +75,7 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
     maxImageSize: 64_000_000,
   });
   const doc = await task.promise;
+  let reported = false;
   return {
     pageCount: doc.numPages,
     async pageSize(n) {
@@ -85,6 +88,9 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
     },
     async renderSlide(n) {
       const r = await drawPage(doc, n, (w, h) => pdfRenderScale(w, h), PDF_JPEG_QUALITY);
+      // Batch 37: slides are rendered only by an import (previews use `thumbnail`): one activity line per opened PDF.
+      if (!reported) reportActivity("pdf_imported", useEditor.getState().doc.title);
+      reported = true;
       return { src: r.src, width: r.width, height: r.height, slide: pdfSlideSize(r.pt.width, r.pt.height) };
     },
     destroy() {

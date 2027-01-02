@@ -36,6 +36,7 @@ import { showToast } from "@/store/app";
 import { DOC_STORAGE_KEY, PREVIEW_STORAGE_KEY } from "@/lib/viewSource";
 import { clearSessionHint, fetchPersistedSession, forgetPersistedSession, persistSession, saveSessionHint } from "@/lib/drive/persist";
 import { setAiTokenProvider } from "@/lib/image/aiToken";
+import { reportActivity } from "@/lib/activity";
 
 /**
  * Batch 5 runtime: the one place that holds the Drive session and runs Drive
@@ -779,6 +780,7 @@ async function runSave(forceThumb: boolean): Promise<boolean> {
       recreated = true;
     }
     lastSavedDoc = doc;
+    reportActivity(!fileId || recreated ? "design_created" : "design_saved", doc.title, { docId: doc.id }); // Batch 37: admin Team Activity
     noteAccess(file);
     if (useEditor.getState().doc.id === doc.id) bind(doc.id, file);
     const changedSince = useEditor.getState().doc !== doc;
@@ -882,6 +884,7 @@ export async function saveAs(name: string, folder?: FolderRef | null) {
     const d = useDrive.getState();
     if (folder) rememberFolderName(folder.id, folder.name);
     const file = await getRepo().saveDesign(copy, { parentId: folder?.id ?? d.folderId ?? d.rootId, thumbnail: await makeThumbnail(copy) });
+    reportActivity("design_created", copy.title, { docId: copy.id });
     noteAccess(file);
     boundDocId = copy.id;
     // Batch 26: the copy's JSON sits in <folder>/.easel/; the folder the user works in is the visible one.
@@ -997,6 +1000,7 @@ export const listPermissions = (fileId: string) => getRepo().client.listPermissi
 export async function saveCopyToDrive(doc: EditorDocument): Promise<string> {
   const copy: EditorDocument = { ...doc, id: newId("doc"), title: `Copy of ${doc.title || "design"}`.slice(0, 200) };
   const f = await getRepo().saveDesign(copy, { parentId: defaultSaveFolder()?.id ?? undefined });
+  reportActivity("design_created", copy.title, { docId: copy.id });
   useDrive.getState().bumpLists();
   return f.id;
 }

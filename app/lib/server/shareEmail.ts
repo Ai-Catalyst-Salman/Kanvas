@@ -394,7 +394,11 @@ export async function handleShareNotifyRequest(request: Request, deps: NotifyDep
       if (!file.json || file.json.id !== fileId) return notifyError(502, "UPSTREAM_ERROR");
       const owners = Array.isArray(file.json.owners) ? file.json.owners : [];
       const owned = file.json.ownedByMe === true || owners.some((o) => normalizeEmail((o as { emailAddress?: unknown })?.emailAddress) === sender);
-      if (!owned) return notifyError(403, "NOT_OWNER");
+      if (!owned) {
+        // Batch 37: a refused or failed share is activity too (the title only, never the recipient).
+        recordAuditEvent({ actorEmail: sender, actorName: headerSafe(who.json.name, 80), category: "security", action: "blocked_access", status: "blocked", summary: "Was blocked from sharing a design they don't own", targetId: fileId });
+        return notifyError(403, "NOT_OWNER");
+      }
       if (recipientEmail === sender) return notifyError(400, "INVALID_RECIPIENT");
       const perms = Array.isArray(file.json.permissions) ? (file.json.permissions as { type?: unknown; role?: unknown; emailAddress?: unknown }[]) : [];
       const grant = perms.find((p) => (p?.type === "user" || p?.type === "group") && normalizeEmail(p?.emailAddress) === recipientEmail);
@@ -412,6 +416,7 @@ export async function handleShareNotifyRequest(request: Request, deps: NotifyDep
         return reply(200, { sent: true });
       }
 
+      recordAuditEvent({ actorEmail: sender, actorName: sharerName, category: "share", action: "share_email", status: "error", summary: `The share email for "${designTitle}" couldn't be sent`, targetName: designTitle, targetId: fileId, meta: { code: out.code } });
       return out.code === "SMTP_NOT_CONFIGURED" ? notifyError(503, "SMTP_NOT_CONFIGURED") : notifyError(502, "SEND_FAILED");
     } finally {
       release();

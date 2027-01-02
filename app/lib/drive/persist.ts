@@ -42,8 +42,16 @@ const store = (): Storage | null => {
   }
 };
 
+/** Batch 37: has the server got this browser's session cookie? (A restored session came from it: true without a POST.) */
+let persisted: Promise<boolean> = Promise.resolve(true);
+export const sessionPersisted = () => persisted;
+
 /** Store the verified session server-side. Resolves true when the cookie was set (never throws). */
-export async function persistSession(s: DriveSession): Promise<boolean> {
+export function persistSession(s: DriveSession): Promise<boolean> {
+  return (persisted = postSession(s));
+}
+
+async function postSession(s: DriveSession): Promise<boolean> {
   try {
     const res = await fetch(SESSION_ENDPOINT, {
       ...OPTS,
